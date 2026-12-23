@@ -1,0 +1,16 @@
+# The Japanese program has a newer libgpu than the American: American address, Japanese.
+# its table of the lowest layer is at 8010E188, in the same order as the American one at 8010DF6C
+800CFF7C 800CFDEC   # GpuQueue
+800CF734 800CF5EC   # GpuClear
+800CFE50 800CFCD8   # GpuControl
+800CFE8C 800CFD10   # GpuWrite
+800CFEDC 800CFD50   # GpuList
+800CFBCC 800CFA58   # GpuStore
+800CF990 800CF81C   # GpuLoad
+800D025C 800D009C   # GpuRunQueue
+800CF64C 800CF50C   # GpuClearOTagR
+800D0548 800D02FC   # GpuReset
+800D06A4 800D044C   # GpuSync
+8010DFBC 8010E1D8   # beside that table, as in the American one
+8010DFC0 8010E1DC
+8012C374 8012C708   # what GpuControl writes to

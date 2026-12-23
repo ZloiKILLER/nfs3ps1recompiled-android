@@ -1,0 +1,534 @@
+// What the two GLES backends (gpu_gles.cpp, gpu_gles2.cpp) share. Include a GL header before it.
+#pragma once
+#include <EGL/egl.h>
+
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+#include <cstdlib>
+#include <cstring>
+#include <vector>
+
+#include "gpu_gles.h"
+#include "port.h"
+
+constexpr int VRAM_W = 1024, VRAM_H = 512;
+// 1440 lines of the game's 240. The picture is 1024 x 512 times this, 4 bytes a pixel: 75 MB at 6.
+constexpr int MAX_SCALE = 6;
+
+// How a batch is blended.
+enum Kind : uint8_t {
+    OPAQUE,                     // no blending, the shader's alpha is bit 15
+    ADD_TEXTURED,               // modes 0, 1, 3: colour = F + B * alpha; the alpha kept is the factor, not 0 exactly where bit 15 is set
+    ADD_FLAT,                   // the same untextured, where the alpha kept is 0 (bit 15 clear)
+    SUB_TEXTURED,               // mode 2: first the opaque texels, then the others are subtracted
+    SUB_FLAT
+};
+
+inline Kind kind_of(bool textured, bool semi, int mode)
+{
+    if (!semi)
+        return OPAQUE;
+    if (mode == 2)
+        return textured ? SUB_TEXTURED : SUB_FLAT;
+    return textured ? ADD_TEXTURED : ADD_FLAT;
+}
+
+// What of a style may have pixels that are drawn in part: only blending can do that, and it spoils bit 15.
+inline Kind kind_in_part(const GpuStyle &s, bool merge)
+{
+    const Kind kind = kind_of(s.textured, s.semi, s.blend);
+    return kind == OPAQUE && merge && (s.sharp || s.holes) ? ADD_TEXTURED : kind;
+}
+
+// The haze of a batch: its colour, and bit 24 if there is any.
+inline uint32_t haze_of(const GpuStyle &s, const GpuVertex v[3])
+{
+    return v[0].haze | v[1].haze | v[2].haze ? 1u << 24 | uint32_t(s.haze[0]) << 16 | uint32_t(s.haze[1]) << 8 | s.haze[2] : 0;
+}
+
+// Two batches may be one if one of them has none, or both the same.
+inline bool join_haze(uint32_t &open, uint32_t next)
+{
+    if (open && next && open != next)
+        return false;
+    open |= next;
+    return true;
+}
+
+// The passes a batch takes: draw(pass, whether it is blended). Pass 0 is everything, 1 only what is not semi-transparent, 2 only what is,
+// 3 only bit 15. Blending is off before and after.
+template <class F> void draw_kind(Kind kind, bool mask_pass, F draw)
+{
+    // the source's colour is taken whole (ONE), what is there times the source's alpha
+    auto blend = [](GLenum equation, GLenum destination, GLenum alpha_source) {
+        glEnable(GL_BLEND);
+        glBlendEquationSeparate(equation, GL_FUNC_ADD);
+        glBlendFuncSeparate(GL_ONE, destination, alpha_source, GL_ZERO);
+    };
+    switch (kind) {
+    case OPAQUE:
+        draw(0, false);
+        break;
+    case ADD_TEXTURED:
+        blend(GL_FUNC_ADD, GL_SRC_ALPHA, GL_ONE);
+        draw(0, true);
+        break;
+    case ADD_FLAT:
+        blend(GL_FUNC_ADD, GL_SRC_ALPHA, GL_ZERO);
+        draw(0, true);
+        break;
+    case SUB_TEXTURED:
+        draw(1, false);
+        blend(GL_FUNC_REVERSE_SUBTRACT, GL_ONE, GL_ONE);
+        draw(2, true);
+        break;
+    case SUB_FLAT:
+        blend(GL_FUNC_REVERSE_SUBTRACT, GL_ONE, GL_ZERO);
+        draw(0, true);
+        break;
+    }
+    if (kind != OPAQUE)
+        glDisable(GL_BLEND);
+    if (mask_pass) {
+        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_TRUE);
+        draw(3, false);
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    }
+}
+
+// ---- instruments -------------------------------------------------------------------------
+// The second level of the xBR filter (Hyllian, 2011): it looks at the 21 texels around a place for edges that go aslant in steps, and draws
+// them straight. For both backends' shaders. They have before it: vec4 near(vec2 i, float none), texel i of the sprite, its alpha 0 where nothing
+// is drawn, a half, or 1 with bit 15; beside the sprite nothing if `none` is 1, else what is at its edge.
+constexpr const char *SHARP_GLSL = R"(
+float light(vec4 c)
+{
+    return c.a < 0.25 ? 408.0 : dot(c.rgb, vec3(76.245, 149.685, 29.07));     // what is not drawn is a colour of its own
+}
+
+vec4 lights(vec4 a, vec4 b, vec4 c, vec4 d)
+{
+    return vec4(light(a), light(b), light(c), light(d));
+}
+
+vec4 differ(vec4 a, vec4 b)
+{
+    return vec4(notEqual(a, b));
+}
+
+vec4 alike(vec4 a, vec4 b)
+{
+    return 1.0 - step(15.0, abs(a - b));
+}
+
+vec4 unlike(vec4 f, vec4 a, vec4 b)
+{
+    return (1.0 - alike(f, a)) * (1.0 - alike(f, b));
+}
+
+vec4 apart(vec4 a, vec4 b, vec4 c, vec4 d, vec4 e, vec4 f, vec4 g, vec4 h)
+{
+    return abs(a - b) + abs(a - c) + abs(d - e) + abs(d - f) + 4.0 * abs(g - h);
+}
+
+// at: in texels; size: pixels for one of them. The colour where anything is drawn; rest: how much of the pixel that is, and how much of it has bit 15
+vec4 sharp_texel(vec2 at, float size, out vec2 rest)
+{
+    vec2 i = floor(at);
+    vec2 p = at - i;
+    vec4 E = near(i, 0.0);
+    float none = 1.0 - step(0.25, E.a);
+    vec4 B = near(i + vec2(0.0, -1.0), none);
+    vec4 D = near(i + vec2(-1.0, 0.0), none);
+    vec4 F = near(i + vec2(1.0, 0.0), none);
+    vec4 H = near(i + vec2(0.0, 1.0), none);
+    vec4 e = vec4(light(E));
+    vec4 b = lights(B, D, H, F);
+    vec4 q = E;
+    float w = 0.0;
+    vec4 corner = differ(e, b.wxyz) * differ(e, b.zwxy);
+    if (dot(corner, vec4(1.0)) > 0.0) {
+        vec4 c = lights(near(i + vec2(1.0, -1.0), none), near(i + vec2(-1.0, -1.0), none), near(i + vec2(-1.0, 1.0), none), near(i + vec2(1.0, 1.0), none));
+        vec4 i4 = lights(near(i + vec2(2.0, 1.0), none), near(i + vec2(1.0, -2.0), none), near(i + vec2(-2.0, -1.0), none), near(i + vec2(-1.0, 2.0), none));
+        vec4 i5 = lights(near(i + vec2(1.0, 2.0), none), near(i + vec2(2.0, -1.0), none), near(i + vec2(-1.0, -2.0), none), near(i + vec2(-2.0, 1.0), none));
+        vec4 h5 = lights(near(i + vec2(0.0, 2.0), none), near(i + vec2(2.0, 0.0), none), near(i + vec2(0.0, -2.0), none), near(i + vec2(-2.0, 0.0), none));
+        vec4 d = b.yzwx;
+        vec4 f = b.wxyz;
+        vec4 g = c.zwxy;
+        vec4 h = b.zwxy;
+        vec4 k = c.wxyz;
+        vec4 f4 = h5.yzwx;
+        vec4 some = max(max(unlike(f, b, c), unlike(h, d, g)), max(alike(e, k) * max(unlike(f, f4, i4), unlike(h, h5, i5)), max(alike(e, g), alike(e, c))));
+        vec4 edge = corner * some * vec4(lessThan(apart(e, c, g, k, h5, f4, h, f), apart(h, d, i5, f, i4, b, e, k)));
+        vec4 flatter = step(2.0 * abs(f - g), abs(h - c)) * differ(e, g) * differ(d, g);
+        vec4 steeper = step(2.0 * abs(h - c), abs(f - g)) * differ(e, c) * differ(b, c);
+        vec4 y = vec4(1.0, -1.0, -1.0, 1.0) * p.y;
+        vec4 m = clamp((y + vec4(1.0, 1.0, -1.0, -1.0) * p.x - vec4(1.5, 0.5, -0.5, 0.5)) * size / 1.42 + 0.5, 0.0, 1.0);
+        m = max(m, flatter * clamp((y + vec4(0.5, 2.0, -0.5, -2.0) * p.x - vec4(1.0, 1.0, -0.5, 0.0)) * size / 1.2 + 0.5, 0.0, 1.0));
+        m = max(m, steeper * clamp((y + vec4(2.0, 0.5, -2.0, -0.5) * p.x - vec4(2.0, 0.0, -1.0, 0.5)) * size / 2.24 + 0.5, 0.0, 1.0));
+        m *= edge;
+        vec4 nearer = step(abs(e - f), abs(e - h));
+        w = m.x;
+        q = nearer.x > 0.5 ? F : H;
+        if (m.y > w) {
+            w = m.y;
+            q = nearer.y > 0.5 ? B : F;
+        }
+        if (m.z > w) {
+            w = m.z;
+            q = nearer.z > 0.5 ? D : B;
+        }
+        if (m.w > w) {
+            w = m.w;
+            q = nearer.w > 0.5 ? H : D;
+        }
+    }
+    vec4 sum = vec4(E.rgb, 1.0) * ((1.0 - none) * (1.0 - w)) + vec4(q.rgb, 1.0) * (step(0.25, q.a) * w);
+    float of15 = step(0.75, E.a) * (1.0 - w) + step(0.75, q.a) * w;
+    float all = max(sum.a, 0.0001);
+    rest = vec2(sum.a, of15 / all);
+    return vec4(sum.rgb / all, 1.0);
+}
+)";
+
+// ---- as an old television -----------------------------------------------------------------
+// Dark lines, hardly visible columns, and red and blue a little to the left and the right of green. A line is a whole number of the window's
+// pixels: else some come out thicker than others. How dark they are is measured on a picture the filter was made after: most in the shadows,
+// less the brighter it is, c + c * (1 - c) * wave, so that the picture is as bright as without them and white stays white.
+// The waves come from a texture and not from the pixel's place: chips with 16 bits in a fragment shader cannot count so far.
+struct Television {
+    static constexpr float SHIFT = 0.003f;      // of red and blue, in heights of the picture
+    GLuint waves = 0;                           // a pixel for each of the window: red the lines from the top, green the columns
+    int w = 0, h = 0, n = 0;
+
+    // Binds the waves for a picture of this size to the unit. share: how much of the texture its width and its height are.
+    void use(int unit, int new_w, int new_h, float share[2])
+    {
+        glActiveTexture(GLenum(GL_TEXTURE0 + unit));
+        if (!waves)
+            glGenTextures(1, &waves);
+        glBindTexture(GL_TEXTURE_2D, waves);
+        if (new_w != w || new_h != h) {
+            w = new_w, h = new_h;
+            GLint largest = 0;
+            glGetIntegerv(GL_MAX_TEXTURE_SIZE, &largest);
+            n = std::min(std::max(w, h), int(largest));
+            const long line = std::max(lroundf(float(h) / 204), 2l), column = std::max(lroundf(float(h) / 284), 2l);
+            auto wave = [](long i, long period, float depth) {
+                return uint8_t(lroundf(127.5f + 127.5f * depth * cosf(6.2831853f * float(i % period) / float(period))));
+            };
+            std::vector<uint8_t> all(size_t(n) * 4, 255);
+            for (int i = 0; i < n; i++)
+                all[size_t(i) * 4] = wave(i, line, 0.55f), all[size_t(i) * 4 + 1] = wave(i, column, 0.08f);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, n, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, all.data());
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        }
+        share[0] = float(w) / float(n), share[1] = float(h) / float(n);
+    }
+
+    void destroy(bool context_alive)
+    {
+        if (context_alive)
+            glDeleteTextures(1, &waves);
+        *this = Television();
+    }
+};
+
+struct GlesBackend : GpuBackend {
+    int scale = 1;
+    GpuBetter better;               // as it was asked for
+    int window_w = 0, window_h = 0;
+    bool stretch = false;
+    GpuDisplay last = {};
+    Television television;
+    std::vector<uint16_t> saved;    // VRAM while the application is away
+    // Opaque and semi-transparent primitives in one draw: the result is the same but for bit 15 of what is drawn. Ends till the next race when somebody
+    // asks for that: checks the mask, or looks at what was drawn as a texture.
+    bool merge = true, may_merge = true;
+    // The menu looks at bit 15 of what it has drawn. A race does not, it starts anew.
+    void race() override { merge = may_merge; }
+    void stop_merging(const char *why)
+    {
+        if (merge)
+            port_log("gpu_gles: draws are no longer merged: %s", why);
+        merge = false;
+    }
+
+    // Which kinds may share a draw, see Kind; false if these two may not.
+    bool join(Kind &open, Kind next) const
+    {
+        const bool subtracts = open >= SUB_TEXTURED || next >= SUB_TEXTURED;
+        if (open == next)
+            return true;
+        if (!merge || subtracts)
+            return false;
+        open = ADD_TEXTURED;
+        return true;
+    }
+
+    virtual bool create() = 0;                      // at `scale`; what is there before is not freed
+    virtual void destroy(bool context_alive) = 0;   // forgets the names of a context that is gone, or deletes them
+    virtual bool alive() const = 0;
+
+    // create() at this scale or, if there is no memory for that, at the highest lower one that works.
+    bool create_at_most()
+    {
+        while (!create()) {
+            destroy(true);
+            if (scale == 1)
+                return false;
+            scale--;
+            port_log("gpu_gles: once more with scale %d", scale);
+        }
+        return true;
+    }
+
+    // Where in the window the picture goes: 4:3 in its middle, as wide as gpu_wide() has made it, or all of it.
+    void place(const GpuDisplay &d, int &w, int &h) const
+    {
+        w = window_w, h = window_h;
+        if (stretch)
+            return;
+        const float shape = 4.0f / 3.0f / d.wide;       // a wide one has the window's, but for a pixel or a window just resized
+        if (float(w) > float(h) * shape)
+            w = std::min(w, int(lroundf(float(h) * shape)));
+        else
+            h = std::min(h, int(lroundf(float(w) / shape)));
+    }
+};
+
+GlesBackend *gpu_gles2_new();
+extern int g_highest_scale;             // see gpu_gles_pretend
+extern bool g_snapshot_fits, g_few_bits;
+
+struct Box {
+    int x0, y0, x1, y1;         // x1, y1 are past the end
+    bool empty() const { return x0 >= x1 || y0 >= y1; }
+    bool meets(const Box &o) const { return x0 < o.x1 && o.x0 < x1 && y0 < o.y1 && o.y0 < y1; }
+    Box cut(const Box &o) const { return {std::max(x0, o.x0), std::max(y0, o.y0), std::min(x1, o.x1), std::min(y1, o.y1)}; }
+};
+
+inline Box clip_of(const GpuStyle &s)
+{
+    return Box{s.clip_x0, s.clip_y0, s.clip_x1 + 1, s.clip_y1 + 1}.cut({0, 0, VRAM_W, VRAM_H});
+}
+
+// A rectangle of VRAM that may run over the edges, as up to four that do not: f(x, y, w, h, offset x, offset y).
+template <class F> void wrapped(int x, int y, int w, int h, F f)
+{
+    x &= VRAM_W - 1;
+    y &= VRAM_H - 1;
+    w = std::min(w, VRAM_W);
+    h = std::min(h, VRAM_H);
+    for (int oy = 0; oy < h;) {
+        int ty = (y + oy) % VRAM_H, th = std::min(h - oy, VRAM_H - ty);
+        for (int ox = 0; ox < w;) {
+            int tx = (x + ox) % VRAM_W, tw = std::min(w - ox, VRAM_W - tx);
+            f(tx, ty, tw, th, ox, oy);
+            ox += tw;
+        }
+        oy += th;
+    }
+}
+
+// Half of an upright rectangle where u goes with x alone and v with y: the instruments, the letters, the pictures of the menus.
+inline bool is_flat(const GpuVertex v[3])
+{
+    bool same_x = false, same_y = false;
+    for (int i = 0; i < 3; i++) {
+        const GpuVertex &a = v[i], &b = v[(i + 1) % 3];
+        if ((a.x == b.x && a.u != b.u) || (a.y == b.y && a.v != b.v))
+            return false;
+        same_x |= a.x == b.x;
+        same_y |= a.y == b.y;
+    }
+    return same_x && same_y;
+}
+
+// The pixels of a line: one for each step along its longer axis, place and colour rounded to the nearest, halves up, as in the software
+// backend. Drawn as small rectangles they are the same ones whatever GL would make of a line. f(x, y, r, g, b)
+template <class F> void line_pixels(const GpuVertex &a, const GpuVertex &b, F f)
+{
+    const int steps = std::max(std::abs(b.x - a.x), std::abs(b.y - a.y));
+    for (int i = 0; i <= steps; i++) {
+        auto mix = [&](int from, int to) {
+            if (!steps)
+                return from;
+            int n = 2 * i * (to - from) + steps, d = 2 * steps;
+            return from + n / d - (n % d < 0);
+        };
+        f(mix(a.x, b.x), mix(a.y, b.y), uint8_t(mix(a.r, b.r)), uint8_t(mix(a.g, b.g)), uint8_t(mix(a.b, b.b)));
+    }
+}
+
+// attributes: names for the places 0, 1, ... of GLES 2 shaders, which cannot say them themselves; ends with nullptr
+inline GLuint gles_program(const char *vs, const char *fs, const char *name, const char *const *attributes = nullptr)
+{
+    auto compile = [&](GLenum type, const char *source) {
+        GLuint shader = glCreateShader(type);
+        glShaderSource(shader, 1, &source, nullptr);
+        glCompileShader(shader);
+        GLint ok = 0;
+        glGetShaderiv(shader, GL_COMPILE_STATUS, &ok);
+        if (!ok) {
+            char log[2048] = "";
+            glGetShaderInfoLog(shader, sizeof log, nullptr, log);
+            port_log("gpu_gles: shader %s does not compile: %s", name, log);
+        }
+        return shader;
+    };
+    // whether it links is what counts: some drivers complain only then
+    GLuint v = compile(GL_VERTEX_SHADER, vs), f = compile(GL_FRAGMENT_SHADER, fs), program = glCreateProgram();
+    glAttachShader(program, v);
+    glAttachShader(program, f);
+    for (GLuint i = 0; attributes && attributes[i]; i++)
+        glBindAttribLocation(program, i, attributes[i]);
+    glLinkProgram(program);
+    glDeleteShader(v);
+    glDeleteShader(f);
+    GLint ok = 0;
+    glGetProgramiv(program, GL_LINK_STATUS, &ok);
+    if (!ok) {
+        char log[2048] = "";
+        glGetProgramInfoLog(program, sizeof log, nullptr, log);
+        port_log("gpu_gles: program %s does not link: %s", name, log);
+        glDeleteProgram(program);
+        return 0;
+    }
+    return program;
+}
+
+inline bool gl_ok(const char *where)
+{
+    bool ok = true;
+    // bounded: a lost context may report for ever
+    for (int i = 0; i < 8; i++) {
+        GLenum e = glGetError();
+        if (e == GL_NO_ERROR)
+            break;
+        port_log("gpu_gles: GL error %04X %s", e, where);
+        ok = false;
+    }
+    return ok;
+}
+
+inline GLuint gles_framebuffer(GLuint t)
+{
+    GLuint f = 0;
+    glGenFramebuffers(1, &f);
+    glBindFramebuffer(GL_FRAMEBUFFER, f);
+    glFramebufferTexture2D(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, t, 0);
+    GLenum status = glCheckFramebufferStatus(GL_FRAMEBUFFER);
+    if (status != GL_FRAMEBUFFER_COMPLETE) {
+        port_log("gpu_gles: framebuffer incomplete, status %04X", status);
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glDeleteFramebuffers(1, &f);
+        return 0;
+    }
+    return f;
+}
+
+// ---- smooth edges -----------------------------------------------------------------------
+// GL_EXT_multisampled_render_to_texture: the chip draws with several samples for a pixel in the small memory it has for a tile, and what comes
+// out into the texture is their average. No memory for the samples is needed, and what the texture had before stays where nothing is drawn.
+// Without the extension there are no smooth edges: textures of samples would take four times the memory of the picture, which is large already.
+struct Multisample {
+    using Attach = void(GL_APIENTRY *)(GLenum, GLenum, GLenum, GLuint, GLint, GLsizei);
+    Attach attach = nullptr;
+    GLsizei samples = 0;
+
+    static Multisample find()
+    {
+        Multisample m;
+        const char *all = reinterpret_cast<const char *>(glGetString(GL_EXTENSIONS));
+        GLint most = 0;
+        if (all && strstr(all, "GL_EXT_multisampled_render_to_texture")) {
+            m.attach = reinterpret_cast<Attach>(eglGetProcAddress("glFramebufferTexture2DMultisampleEXT"));
+            glGetIntegerv(0x8D57, &most);       // GL_MAX_SAMPLES_EXT
+        } else if (all && strstr(all, "GL_IMG_multisampled_render_to_texture")) {
+            m.attach = reinterpret_cast<Attach>(eglGetProcAddress("glFramebufferTexture2DMultisampleIMG"));
+            glGetIntegerv(0x9135, &most);       // GL_MAX_SAMPLES_IMG
+        }
+        m.samples = std::min(most, 4);
+        if (m.samples < 2)
+            m.attach = nullptr;
+        return m;
+    }
+
+    GLuint framebuffer(GLuint texture) const
+    {
+        GLuint f = 0;
+        glGenFramebuffers(1, &f);
+        glBindFramebuffer(GL_FRAMEBUFFER, f);
+        attach(GL_FRAMEBUFFER, GL_COLOR_ATTACHMENT0, GL_TEXTURE_2D, texture, 0, samples);
+        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE)
+            return f;
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        glDeleteFramebuffers(1, &f);
+        return 0;
+    }
+
+    // Tried out on a small picture, as some drivers have the extension and draw wrong with it (Adreno 4xx and 5xx with Android 5 to 8, says
+    // Chromium's list of driver faults). What is there has to stay, a slanting edge has to have pixels between the two colours, and a second
+    // round has to find the first one's picture. The caller has set the plain state, with vertex array 0.
+    bool works() const
+    {
+        constexpr int SIZE = 64;
+        const char *const name[] = {"a_pos", nullptr};
+        const GLuint program = gles_program("attribute vec2 a_pos; void main() { gl_Position = vec4(a_pos, 0.0, 1.0); }",
+                                            "precision mediump float; void main() { gl_FragColor = vec4(1.0); }", "edges", name);
+        GLuint t = 0;
+        glActiveTexture(GL_TEXTURE0);
+        glGenTextures(1, &t);
+        glBindTexture(GL_TEXTURE_2D, t);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, SIZE, SIZE, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        const GLuint plain = gles_framebuffer(t), smooth = framebuffer(t);
+        bool good = program && plain && smooth;
+        if (good) {
+            glViewport(0, 0, SIZE, SIZE);
+            glBindFramebuffer(GL_FRAMEBUFFER, plain);
+            glClearColor(0, 0, 1, 1);
+            glClear(GL_COLOR_BUFFER_BIT);
+            glBindFramebuffer(GL_FRAMEBUFFER, smooth);
+            const float corners[6] = {-1, -1, 0.9f, -1, -1, 0.7f};
+            glUseProgram(program);
+            glBindBuffer(GL_ARRAY_BUFFER, 0);
+            glEnableVertexAttribArray(0);
+            glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, corners);
+            glDrawArrays(GL_TRIANGLES, 0, 3);
+            glDisableVertexAttribArray(0);
+            glBindFramebuffer(GL_FRAMEBUFFER, plain);
+            uint8_t pixels[SIZE * SIZE * 4] = {};
+            glPixelStorei(GL_PACK_ALIGNMENT, 4);
+            glReadPixels(0, 0, 1, 1, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+            glBindFramebuffer(GL_FRAMEBUFFER, smooth);
+            glEnable(GL_SCISSOR_TEST);
+            glScissor(48, 48, 16, 16);
+            glClearColor(1, 0, 0, 1);
+            glClear(GL_COLOR_BUFFER_BIT);
+            glDisable(GL_SCISSOR_TEST);
+            glBindFramebuffer(GL_FRAMEBUFFER, plain);
+            glReadPixels(0, 0, SIZE, SIZE, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+            auto is = [&](int x, int y, int r, int g, int b) {
+                const uint8_t *p = &pixels[(y * SIZE + x) * 4];
+                return std::abs(p[0] - r) < 2 && std::abs(p[1] - g) < 2 && std::abs(p[2] - b) < 2;
+            };
+            int between = 0;
+            for (int i = 0; i < SIZE * SIZE; i++)
+                between += pixels[i * 4 + 1] > 40 && pixels[i * 4 + 1] < 215;
+            good = is(4, 4, 255, 255, 255) && is(40, 60, 0, 0, 255) && is(60, 40, 0, 0, 255) && is(56, 56, 255, 0, 0) && between > 20 && between < 200;
+        }
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        const GLuint both[2] = {plain, smooth};
+        glDeleteFramebuffers(2, both);
+        glDeleteTextures(1, &t);
+        glDeleteProgram(program);
+        return gl_ok("trying smooth edges") && good;
+    }
+};

@@ -1,0 +1,16 @@
+# numbers in the game's code that the port may change: address of the instruction, field of g_tune (runtime/psx.h). Its first value is the game's.
+
+# the world's depth table: the last depth that is drawn, and the same as the code subtracts it
+800A5B2C depth_last
+800A5B48 depth_last_less
+# the squared distance up to which the finest things of the track are drawn
+800B4BCC fine_things
+# the depth up to which the ground is split into parts near the camera: 0 for the checks (tools/headless), which compare them with the whole
+800B0114 split_ground
+# how far to the side of the camera a block may lie, right and left
+80066E34 aside
+80066BAC aside_less
+# how far cars are drawn, for one player
+80098A14 car_range
+# and for two of them
+80098A74 car_range_two

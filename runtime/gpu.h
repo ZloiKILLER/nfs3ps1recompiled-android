@@ -1,0 +1,114 @@
+// The PS1's GPU as the game sees it: a list of GP0 commands goes in, a backend draws. The state (texture page, window, clip, offset) is
+// kept here, so a backend gets primitives that stand on their own.
+#pragma once
+#include <algorithm>
+#include <cmath>
+#include <cstdint>
+
+#include "gte.h"
+
+struct GpuVertex {
+    int16_t x, y;               // in VRAM, the drawing offset is already added
+    uint8_t r, g, b;
+    uint8_t u, v;
+    Exact exact;                // the same point before the GTE cut it to whole pixels, and its depth; see gpu_exact()
+    uint8_t haze;               // how much of the colour there gives way to GpuStyle::haze, of 255
+
+    float fine_u() const { return (float)u + (float)exact.u / 256; }        // of a triangle with exact points
+    float fine_v() const { return (float)v + (float)exact.v / 256; }
+};
+
+// The texels that a triangle can show, inclusive.
+struct GpuTexels {
+    int u0, v0, u1, v1;
+    explicit GpuTexels(const GpuVertex p[3])
+    {
+        const auto least = [](float a, float b, float c) { return (int)std::floor(std::min({a, b, c})); };
+        const auto most = [](float a, float b, float c) { return (int)std::ceil(std::max({a, b, c})); };
+        u0 = least(p[0].fine_u(), p[1].fine_u(), p[2].fine_u()), v0 = least(p[0].fine_v(), p[1].fine_v(), p[2].fine_v());
+        u1 = most(p[0].fine_u(), p[1].fine_u(), p[2].fine_u()), v1 = most(p[0].fine_v(), p[1].fine_v(), p[2].fine_v());
+    }
+};
+
+// How a primitive is drawn.
+struct GpuStyle {
+    bool textured;
+    bool raw_texture;           // the texel as it is, not multiplied by the colour
+    bool semi;                  // semi-transparent: all of an untextured one, of a textured one the texels with bit 15 set
+    bool dither;
+    uint8_t blend;              // 0: B/2+F/2, 1: B+F, 2: B-F, 3: B+F/4
+    uint8_t depth;              // texture: 0 4-bit, 1 8-bit, 2 15-bit
+    uint16_t page_x, page_y;    // the texture page's corner in VRAM
+    uint16_t clut_x, clut_y;
+    uint8_t window_mask_x, window_mask_y, window_x, window_y;   // the four 5-bit fields of E2h, in steps of 8 texels
+    int16_t clip_x0, clip_y0, clip_x1, clip_y1;                 // inclusive
+    bool set_mask, check_mask;
+    bool sharp;                 // an instrument, for GpuExtras::sharp
+    bool holes;                 // it may have texels that are not drawn, for GpuExtras::soft_holes
+    uint8_t haze[3];
+};
+
+struct GpuDisplay {
+    int x, y, w, h;             // the part of VRAM that is shown; w in pixels of the picture
+    bool rgb24;                 // 3 bytes a pixel, from x on
+    bool enabled;               // false: a black screen
+    float wide = 1;             // how much of its width the picture has (gpu_wide): it is shown 1/wide times as wide as 4:3
+};
+
+// All coordinates in VRAM pixels, 1024x512, 16 bits: bit 15 mask, then 5 bits each of blue, green, red (red lowest).
+// Areas of fill, upload, copy and read wrap round at the edges and take no notice of the clip.
+struct GpuBackend {
+    virtual ~GpuBackend() {}
+    // With exact points (z is not 0, in all three or in none) the triangle is not the PS1's: pixel n covers n..n+1, one is drawn if its middle
+    // is inside, and texture and colour go with the depth.
+    virtual void triangle(const GpuStyle &s, const GpuVertex v[3]) = 0;
+    virtual void rect(const GpuStyle &s, const GpuVertex &corner, int w, int h) = 0;    // u, v go up by 1 a pixel, and wrap at 256
+    virtual void line(const GpuStyle &s, const GpuVertex &a, const GpuVertex &b) = 0;   // both ends are drawn
+    virtual void fill(int x, int y, int w, int h, uint16_t colour) = 0;
+    virtual void upload(int x, int y, int w, int h, const uint16_t *pixels) = 0;
+    virtual void copy(int from_x, int from_y, int x, int y, int w, int h) = 0;
+    virtual void read(int x, int y, int w, int h, uint16_t *pixels) = 0;
+    // What follows is drawn width times as wide, with the column `still` (in VRAM) where it was. (1, 0) ends it.
+    virtual void squeeze(float width, float still) { (void)width, (void)still; }
+    // A race begins: nothing of what the menu has drawn is looked at any more.
+    virtual void race() {}
+    virtual void present(const GpuDisplay &d) = 0;                                      // the picture is ready: show it
+};
+
+void gpu_init(GpuBackend *backend);             // and the state as after GP1(00h)
+GpuBackend *gpu_backend();
+// GP0 commands, whole ones: a packet of a list or several commands in a row. A0h, 80h, C0h, 02h, primitives, E1h-E6h.
+// exact: for each word that is a point on the screen the exact one, as the GTE gives it; z is 0 where there is none.
+void gpu_gp0(const uint32_t *words, int count, const Exact *exact = nullptr);
+// Whether polygons are drawn with exact points where all of theirs are known: without the jitter of points that jump from pixel to pixel
+// and of textures that take no notice of the depth. Off: as the PS1 draws. Lists take the points from ScreenPoint, psx.h.
+void gpu_exact(bool on);
+// What a race may have that the PS1's has not. The first two are made here, for any backend; for the others it is told what is to be drawn so.
+struct GpuExtras {
+    bool haze = false;          // the world fades towards the horizon
+    bool soft_lights = false;   // the cars' shadows and the glow of their lights without hard edges
+    bool sharp = false;         // the instruments with smooth outlines in place of large pixels
+    bool soft_holes = false;    // fences, trees: smooth where the texture ends. Only with gpu_exact()
+};
+void gpu_extras(const GpuExtras &extras);
+void gpu_haze_depth(float depth);               // how far the world is drawn, as Exact::z has it
+// The sky and the hills around the track have depths of their own, unlike the world's. They are told by this: theirs are so many times as large.
+constexpr float SKY_FAR = 1048576;
+void gpu_load_memory(const uint16_t *vram);     // for a recording: 1024x512, what was loaded before it began
+// For a window wider than 4:3: in a race the GTE gives a picture of `width` of its width (gte_width), and the window stretches it back. Then the
+// instruments, which are flat, are drawn squeezed by as much, each group of them with the edge or the middle it belongs to.
+void gpu_wide(float width);                     // 1: the picture is 4:3
+void gpu_wide_view(bool mirror = false);        // a view of the race begins: from here on the GTE has that width. The mirror is an instrument
+void gpu_wide_over(int x, int y, int w, int h); // a picture has been put or filled in there
+// The pause's window is not drawn: the game puts its pixels into the picture. In a wide one they are drawn squeezed, round its middle.
+// false: there is no wide picture there, nothing has been done.
+bool gpu_wide_put(int x, int y, int w, int h, const uint16_t *pixels);
+void gpu_wide_race(bool on);                    // whether there is a race: all else stays 4:3
+float gpu_picture_width(const GpuDisplay &d);   // for GpuDisplay::wide
+// A list as the game links it: a word at each address has the number of words that follow (bits 24-31) and the next address (bits 0-23),
+// FFFFFFh ends it. The addresses are the game's, in RAM or scratchpad. Stops with psx_fatal() on a list that never ends.
+void gpu_list(uint32_t address);
+// For a recording: gets all that goes to gpu_gp0(), from lists as well. nullptr: nobody.
+extern void (*gpu_listener)(const uint32_t *words, int count, const Exact *exact);
+void gpu_save_state(void *to96bytes);           // for a record of a run: the state above, in 96 bytes
+void gpu_load_state(const void *from96bytes);

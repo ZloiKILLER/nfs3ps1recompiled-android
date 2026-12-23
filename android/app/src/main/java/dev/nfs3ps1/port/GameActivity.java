@@ -1,0 +1,316 @@
+package dev.nfs3ps1.port;
+
+import android.app.AlertDialog;
+import android.content.Context;
+import android.os.Build;
+import android.os.Bundle;
+import android.os.Handler;
+import android.os.Looper;
+import android.view.InputDevice;
+import android.view.KeyEvent;
+import android.view.MotionEvent;
+import android.view.View;
+import android.widget.RelativeLayout;
+
+import org.libsdl.app.SDLActivity;
+import org.libsdl.app.SDLSurface;
+
+import java.util.ArrayList;
+import java.util.Arrays;
+import java.util.List;
+
+/** The game: SDL's activity with the on-screen buttons over its surface. The rest is native (runtime/android_main.cpp). */
+public final class GameActivity extends SDLActivity
+{
+    /** The buttons held on the screen, as the PS1 pad's bits. */
+    static native void nativeSetButtons(int mask);
+    /** The game stands while the pause's window is open. */
+    private static native void nativeSetPaused(boolean paused);
+
+    private static final int START = 0x0008, CROSS = 0x4000, TRIANGLE = 0x1000;
+
+    /** ms, of a press of a remote. */
+    private static final int SHORTEST = 80;
+
+    private TouchPadView touchPad;
+    private AlertDialog pause;
+    /** The settings of the buttons on the screen, over the standing game; opened from the pause. */
+    private TouchEditor editor;
+    private boolean racing;
+    /** The buttons held on the screen and on a TV's remote. */
+    private int touched, remote;
+    /** SELECT and START of a gamepad, held together for a second, open the pause: a TV has no button on its screen for it. */
+    private boolean selectHeld, startHeld;
+    private final Handler handler = new Handler(Looper.getMainLooper());
+    private final Runnable openPause = () -> openPause(false);
+
+    @Override
+    protected void attachBaseContext(Context context)
+    {
+        super.attachBaseContext(Language.wrap(context));
+    }
+
+    /** Each edition of the game is a program of its own, so a library of its own: CMakeLists.txt. */
+    @Override
+    protected String[] getLibraries()
+    {
+        String serial = GameImage.serial(this);
+        return new String[] {"SDL3", serial.equals("SLES-01154") ? "main_europe" : serial.equals("SLPS-01593") ? "main_japan" : "main"};
+    }
+
+    @Override
+    protected String[] getArguments()
+    {
+        List<String> list = new ArrayList<>(Arrays.asList(GamePreferences.arguments(this)));
+        for (String text : Texts.of(this))
+        {
+            list.add("--text");
+            list.add(text);
+        }
+        return list.toArray(new String[0]);
+    }
+
+    @Override
+    protected void onCreate(Bundle savedInstanceState)
+    {
+        super.onCreate(savedInstanceState);
+        // mLayout is not there if SDL could not load its libraries; it has said so itself.
+        if (mLayout == null || mBrokenLibraries)
+            return;
+        touchPad = new TouchPadView(this, false, new TouchPadView.Listener()
+        {
+            @Override public void held(int bits)
+            {
+                touched = bits;
+                nativeSetButtons(touched | remote);
+            }
+            @Override public void pause() { openPause(false); }
+        });
+        mLayout.addView(touchPad, new RelativeLayout.LayoutParams(
+            RelativeLayout.LayoutParams.MATCH_PARENT, RelativeLayout.LayoutParams.MATCH_PARENT));
+        GameKeepAlive.start(this);
+    }
+
+    @Override
+    protected SDLSurface createSDLSurface(Context context)
+    {
+        SDLSurface surface = new GameSurface(context);
+        // A pad's press leaves touch mode, and the system would draw a highlight round the whole window.
+        if (Build.VERSION.SDK_INT >= 26)
+            surface.setDefaultFocusHighlightEnabled(false);
+        return surface;
+    }
+
+    /* SDL's surface has a protected constructor. */
+    private static final class GameSurface extends SDLSurface
+    {
+        GameSurface(Context context) { super(context); }
+    }
+
+    @Override
+    public boolean dispatchKeyEvent(KeyEvent event)
+    {
+        int key = event.getKeyCode();
+        if (editor != null)
+        {
+            if (key != KeyEvent.KEYCODE_BACK)
+                return super.dispatchKeyEvent(event);
+            if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled())
+                closeEditor();
+            return true;
+        }
+        boolean gamepad = GamepadSlots.isGamepad(event.getDevice()), down = event.getAction() == KeyEvent.ACTION_DOWN;
+        // Back of the phone or of a remote, not of a gamepad: that one is a button of the game.
+        if (key == KeyEvent.KEYCODE_BACK && touchPad != null && !gamepad)
+        {
+            if (event.getAction() == KeyEvent.ACTION_UP && !event.isCanceled())
+                openPause(event.getDevice() != null && event.getDevice().supportsSource(InputDevice.SOURCE_DPAD));
+            return true;
+        }
+        int bits = gamepad ? 0 : remoteButton(key);
+        if (touchPad != null && bits != 0)
+        {
+            touchPad.hideForGamepad();
+            // Some remotes let go at once, sooner than the game looks at its pad.
+            long held = event.getEventTime() - event.getDownTime();
+            if (!down && held < SHORTEST)
+                handler.postDelayed(() -> setRemote(bits, false), SHORTEST - held);
+            else
+                setRemote(bits, down);
+            return true;
+        }
+        if (gamepad && (key == KeyEvent.KEYCODE_BUTTON_SELECT || key == KeyEvent.KEYCODE_BUTTON_START))
+        {
+            if (key == KeyEvent.KEYCODE_BUTTON_SELECT)
+                selectHeld = down;
+            else
+                startHeld = down;
+            if (!selectHeld || !startHeld)
+                handler.removeCallbacks(openPause);
+            else if (event.getRepeatCount() == 0)
+                handler.postDelayed(openPause, 1000);
+        }
+        boolean dpad = key >= KeyEvent.KEYCODE_DPAD_UP && key <= KeyEvent.KEYCODE_DPAD_CENTER;
+        if (touchPad != null && (dpad || KeyEvent.isGamepadButton(key)) && gamepad)
+            touchPad.hideForGamepad();
+        return super.dispatchKeyEvent(event);
+    }
+
+    @Override
+    public boolean dispatchGenericMotionEvent(MotionEvent event)
+    {
+        if (touchPad != null && event.isFromSource(InputDevice.SOURCE_JOYSTICK) && GamepadSlots.isGamepad(event.getDevice()) && pushed(event))
+            touchPad.hideForGamepad();
+        return super.dispatchGenericMotionEvent(event);
+    }
+
+    private void setRemote(int bits, boolean down)
+    {
+        remote = down ? remote | bits : remote & ~bits;
+        nativeSetButtons(touched | remote);
+    }
+
+    /* The keys of a TV's remote, or the arrows of a keyboard, as the pad's; 0 for others. */
+    private static int remoteButton(int key)
+    {
+        switch (key)
+        {
+        case KeyEvent.KEYCODE_DPAD_UP: return 0x0010;
+        case KeyEvent.KEYCODE_DPAD_RIGHT: return 0x0020;
+        case KeyEvent.KEYCODE_DPAD_DOWN: return 0x0040;
+        case KeyEvent.KEYCODE_DPAD_LEFT: return 0x0080;
+        case KeyEvent.KEYCODE_DPAD_CENTER: return CROSS;
+        case KeyEvent.KEYCODE_MENU:
+        case KeyEvent.KEYCODE_MEDIA_PLAY_PAUSE: return START;
+        default: return 0;
+        }
+    }
+
+    private void releaseAll()
+    {
+        remote = 0;
+        selectHeld = startHeld = false;
+        handler.removeCallbacks(openPause);
+        if (touchPad != null)
+            touchPad.releaseAll();
+        if (!mBrokenLibraries)
+            nativeSetButtons(touched);
+    }
+
+    /* A remote has one button to go back with, and it opens this: so the way back in the game's own menus is in here too. */
+    private void openPause(boolean byRemote)
+    {
+        if (pause != null || editor != null || isFinishing() || touchPad == null)
+            return;
+        releaseAll();
+        nativeSetPaused(true);
+        AlertDialog.Builder window = new AlertDialog.Builder(this, android.R.style.Theme_DeviceDefault_Dialog_Alert);
+        if (Device.touches(this))
+            window.setNeutralButton(R.string.pause_touch, (dialog, which) -> openEditor());
+        else if (byRemote && !racing)
+            window.setNeutralButton(R.string.pause_menu_back, (dialog, which) ->
+            {
+                handler.postDelayed(() -> nativeSetButtons(touched | remote | TRIANGLE), 100);
+                handler.postDelayed(() -> nativeSetButtons(touched | remote), 250);
+            });
+        pause = window
+            .setTitle(R.string.pause_title)
+            .setMessage(R.string.pause_note)
+            .setPositiveButton(R.string.pause_back, null)
+            .setNegativeButton(R.string.pause_leave, (dialog, which) -> finish())
+            .setOnDismissListener(dialog ->
+            {
+                pause = null;
+                if (!isFinishing() && editor == null)
+                    nativeSetPaused(false);
+            })
+            .show();
+    }
+
+    private void openEditor()
+    {
+        editor = new TouchEditor(this, !racing, this::closeEditor);
+        editor.setBackgroundColor(0x80000000);
+        touchPad.setVisibility(View.INVISIBLE);
+        mLayout.addView(editor, new RelativeLayout.LayoutParams(
+            RelativeLayout.LayoutParams.MATCH_PARENT, RelativeLayout.LayoutParams.MATCH_PARENT));
+        editor.requestApplyInsets();            // the cutout's
+    }
+
+    /* Back to the pause's window: the game does not go on before the player says so. */
+    private void closeEditor()
+    {
+        mLayout.removeView(editor);
+        editor = null;
+        touchPad.readSettings();
+        touchPad.setVisibility(View.VISIBLE);
+        openPause(false);
+    }
+
+    /* A stick, a trigger or the hat moved far enough to be meant: sticks at rest drift. */
+    private static boolean pushed(MotionEvent event)
+    {
+        int[] axes = { MotionEvent.AXIS_X, MotionEvent.AXIS_Y, MotionEvent.AXIS_Z, MotionEvent.AXIS_RZ,
+            MotionEvent.AXIS_HAT_X, MotionEvent.AXIS_HAT_Y, MotionEvent.AXIS_LTRIGGER, MotionEvent.AXIS_RTRIGGER,
+            MotionEvent.AXIS_BRAKE, MotionEvent.AXIS_GAS };
+        for (int axis : axes)
+            if (Math.abs(event.getAxisValue(axis)) > 0.5f)
+                return true;
+        return false;
+    }
+
+    @Override
+    public void onWindowFocusChanged(boolean focus)
+    {
+        if (!focus && touchPad != null)
+            releaseAll();
+        super.onWindowFocusChanged(focus);
+    }
+
+    @Override
+    protected void onPause()
+    {
+        if (touchPad != null)
+            releaseAll();
+        super.onPause();
+    }
+
+    /** From native code: a race is driven now, or not any more. */
+    public void setRacing(boolean racing)
+    {
+        runOnUiThread(() ->
+        {
+            this.racing = racing;
+            if (touchPad != null)
+                touchPad.setRacing(racing);
+        });
+    }
+
+    /** From native code: whether the device with this sum of its descriptor is a gamepad and not a TV's remote. */
+    public boolean isGamepad(int sum)
+    {
+        for (GamepadSlots.Pad pad : GamepadSlots.attached())
+            if (GamepadSlots.sum(pad.descriptor) == sum)
+                return true;
+        return false;
+    }
+
+    /** From native code, when the game cannot go on: back to the launcher. */
+    public void gameOver()
+    {
+        runOnUiThread(this::finish);
+    }
+
+    @Override
+    protected void onDestroy()
+    {
+        handler.removeCallbacksAndMessages(null);
+        if (pause != null)
+            pause.dismiss();
+        GameKeepAlive.stop(this);
+        super.onDestroy();
+        /* SDL and the game keep static state and cannot start a second time in one process: the process ends with the
+         * activity, whatever ended it. It is the game's own (":game"), so the launcher stays. */
+        System.exit(0);
+    }
+}

@@ -1,0 +1,68 @@
+plugins {
+    id 'com.android.application'
+    id 'org.jetbrains.kotlin.plugin.compose'
+}
+
+android {
+    namespace = "dev.nfs3ps1.port"
+    compileSdk = 36
+    ndkVersion = "28.2.13676358"
+
+    defaultConfig {
+        applicationId = "dev.nfs3ps1.port"
+        minSdk = 23
+        targetSdk = 36
+        versionCode = 1
+        versionName = "0.01"
+        ndk {
+            abiFilters 'arm64-v8a', 'armeabi-v7a'
+        }
+        externalNativeBuild {
+            cmake {
+                arguments "-DANDROID_STL=c++_shared", "-DSDL_ASSERTIONS=release", "-DSDL_TEST_LIBRARY=OFF"
+                // libmain.so and what it needs, and the launcher's libimage.so; the root CMakeLists.txt has targets for the computer too.
+                targets "main", "main_europe", "main_japan", "image"
+                abiFilters 'arm64-v8a', 'armeabi-v7a'
+            }
+        }
+    }
+
+    // The only build that is used. It comes out unsigned and is signed afterwards (TECHNICAL.md, Building).
+    buildTypes {
+        release {
+            minifyEnabled = false
+        }
+    }
+
+    buildFeatures {
+        compose = true
+    }
+
+    compileOptions {
+        sourceCompatibility JavaVersion.VERSION_11
+        targetCompatibility JavaVersion.VERSION_11
+    }
+
+    externalNativeBuild {
+        cmake {
+            path 'jni/CMakeLists.txt'
+        }
+    }
+
+    lint {
+        abortOnError = false
+    }
+}
+
+// The launcher's; the same versions as in nfs3recompiled.
+dependencies {
+    implementation 'androidx.activity:activity-compose:1.13.0'
+    implementation 'androidx.compose.ui:ui:1.11.4'
+    implementation 'androidx.compose.foundation:foundation:1.11.4'
+    implementation 'androidx.compose.material3:material3:1.4.0'
+    implementation 'androidx.compose.material:material-icons-core:1.7.8'
+    constraints {
+        // Not used here, but Compose brings 1.0.0, and the Gradle cache holds only this one.
+        implementation 'androidx.documentfile:documentfile:1.0.1'
+    }
+}

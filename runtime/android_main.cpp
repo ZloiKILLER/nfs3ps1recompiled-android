@@ -1,0 +1,713 @@
+// The Android side of the port: the window, the disc image, the pads, the log. The buttons drawn on the screen are Java
+// (android/.../TouchPadView.java) and arrive here through JNI.
+#include <SDL3/SDL.h>
+#include <SDL3/SDL_main.h>
+#include <EGL/egl.h>
+#include <EGL/eglext.h>
+#include <android/native_window.h>
+#include <dlfcn.h>
+#include <jni.h>
+#include <unistd.h>
+
+#include <algorithm>
+#include <atomic>
+#include <chrono>
+#include <cmath>
+#include <cstdarg>
+#include <cstdio>
+#include <cstring>
+#include <string>
+
+#include "disc.h"
+#include "events.h"
+#include "gpu.h"
+#include "gpu_gles.h"
+#include "journal.h"
+#include "memcard.h"
+#include "pace.h"
+#include "port.h"
+#include "texts.h"
+
+namespace {
+
+const char *const TITLE = "NFS III PS1";
+
+std::atomic<uint32_t> g_touch{0};       // the buttons held on the screen, from Java's UI thread
+
+SDL_Window *g_window = nullptr;
+SDL_AudioStream *g_sound = nullptr;     // what waits for the phone's sound; no sound without it
+SDL_Gamepad *g_pads[2] = {};            // by port
+std::string g_chosen[2];                // the pad the player has given to the port, by Android's descriptor of it; "" is any
+bool g_suspended = false;               // VRAM is put away, the game's clock stands
+bool g_context_lost = false;
+bool g_no_graphics = false;             // the new context cannot draw
+bool g_redraw = false;                  // the window has lost its picture; while the game stands nothing else brings it back
+int g_gone = 0;                         // calls of host_pad that still report the first player's pad as unplugged
+std::atomic<bool> g_paused{false};      // the pause's window is open, from Java's UI thread
+int g_back = 0;                         // calls of host_pad that still report Back
+
+void say(const char *format, ...) __attribute__((format(printf, 1, 2)));
+void say(const char *format, ...)
+{
+    char line[1024];
+    va_list args;
+    va_start(args, format);
+    vsnprintf(line, sizeof line, format, args);
+    va_end(args);
+    host_log(line);
+}
+
+// Asks Android for the refresh of the screen that a picture is to come at (pace.h), and hears from it when the earlier ones did.
+class Shows {
+public:
+    void ask()
+    {
+        const EGLDisplay display = eglGetCurrentDisplay();
+        const EGLSurface surface = eglGetCurrentSurface(EGL_DRAW);
+        if (surface != surface_)
+            begin(display, surface);
+        if (!able_)
+            return;
+        answers(display, surface);
+        const unsigned half = port_halves();
+        const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
+        const int64_t wanted = pacer_.next(now, (int)(half - half_));
+        half_ = half;
+        const u64 length = (u64)std::llround(pacer_.beat());
+        if (count_ % 32 == 0 && length && length != length_)
+            ev_set_beat(length_ = length);
+        if (wanted)
+            presentation_time(display, surface, wanted);
+        EGLuint64KHR id;
+        if (next_frame_id(display, surface, &id))
+            asked_[count_++ % KEPT] = {id, wanted, true};
+    }
+    void handed(double ns)
+    {
+        if (able_)
+            pacer_.handed(ns);
+    }
+    void restart() { surface_ = EGL_NO_SURFACE; }
+
+    // What the player has chosen: 1, 2 or 4 halves of a beat for a picture
+    unsigned chosen = 2;
+
+private:
+    static constexpr unsigned KEPT = 16;
+    struct Asked { EGLuint64KHR id; int64_t wanted; bool open; };
+
+    void begin(EGLDisplay display, EGLSurface surface)
+    {
+        surface_ = surface;
+        pacer_.restart();
+        for (Asked &a : asked_)
+            a.open = false;
+        const char *have = eglQueryString(display, EGL_EXTENSIONS);
+        able_ = have && strstr(have, "EGL_ANDROID_presentation_time") && strstr(have, "EGL_ANDROID_get_frame_timestamps");
+        if (able_) {
+            presentation_time = (PFNEGLPRESENTATIONTIMEANDROIDPROC)eglGetProcAddress("eglPresentationTimeANDROID");
+            next_frame_id = (PFNEGLGETNEXTFRAMEIDANDROIDPROC)eglGetProcAddress("eglGetNextFrameIdANDROID");
+            timestamps = (PFNEGLGETFRAMETIMESTAMPSANDROIDPROC)eglGetProcAddress("eglGetFrameTimestampsANDROID");
+            compositor = (PFNEGLGETCOMPOSITORTIMINGANDROIDPROC)eglGetProcAddress("eglGetCompositorTimingANDROID");
+            auto told = (PFNEGLGETFRAMETIMESTAMPSUPPORTEDANDROIDPROC)eglGetProcAddress("eglGetFrameTimestampSupportedANDROID");
+            able_ = presentation_time && next_frame_id && timestamps && compositor && told
+                && eglSurfaceAttrib(display, surface, EGL_TIMESTAMPS_ANDROID, EGL_TRUE) && told(display, surface, EGL_DISPLAY_PRESENT_TIME_ANDROID);
+        }
+        say(able_ ? "pictures are given their refresh" : "pictures come when they are ready");
+        eglGetError();
+        // Android may keep the screen at 60 Hz to save the battery: it is told that more is wanted (from Android 11 on)
+        if (chosen == 1) {
+            auto window = (ANativeWindow *)SDL_GetPointerProperty(SDL_GetWindowProperties(g_window), SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr);
+            auto ask = (int32_t (*)(ANativeWindow *, float, int8_t))dlsym(RTLD_DEFAULT, "ANativeWindow_setFrameRate");
+            if (window && ask)
+                ask(window, 120, 0);
+        }
+        const SDL_DisplayMode *mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(g_window));
+        if (mode && mode->refresh_rate > 1)
+            fit(1e9 / mode->refresh_rate);
+    }
+    // More pictures than the screen can show would only make the game wait.
+    void fit(double refresh)
+    {
+        const unsigned halves = chosen == 1 && refresh > 9.5e6 ? 2 : chosen;
+        if (halves != g_picture_halves)
+            say("the screen has %.0f Hz: %u pictures a second", 1e9 / refresh, 120 / halves);
+        g_picture_halves = halves;
+    }
+    void answers(EGLDisplay display, EGLSurface surface)
+    {
+        const EGLint length = EGL_COMPOSITE_INTERVAL_ANDROID, shown = EGL_DISPLAY_PRESENT_TIME_ANDROID;
+        EGLnsecsANDROID time = 0;
+        if (count_ % 32 == 0 && compositor(display, surface, 1, &length, &time) && time > 1000000)
+            pacer_.refresh((double)time), fit((double)time);
+        for (unsigned i = 0; i < KEPT; i++) {       // the oldest first
+            Asked &a = asked_[(count_ + i) % KEPT];
+            if (!a.open || (timestamps(display, surface, a.id, 1, &shown, &time) && time == EGL_TIMESTAMP_PENDING_ANDROID))
+                continue;
+            a.open = false;
+            if (eglGetError() == EGL_SUCCESS && time > 0)
+                pacer_.shown(time, a.wanted);
+        }
+    }
+
+    PFNEGLPRESENTATIONTIMEANDROIDPROC presentation_time = nullptr;
+    PFNEGLGETNEXTFRAMEIDANDROIDPROC next_frame_id = nullptr;
+    PFNEGLGETFRAMETIMESTAMPSANDROIDPROC timestamps = nullptr;
+    PFNEGLGETCOMPOSITORTIMINGANDROIDPROC compositor = nullptr;
+    Pacer pacer_;
+    EGLSurface surface_ = EGL_NO_SURFACE;
+    Asked asked_[KEPT] = {};
+    unsigned count_ = 0, half_ = 0;
+    u64 length_ = 0;
+    bool able_ = false;
+} g_shows;
+
+// For the debug mode: a line each second about the pictures and the sound, and one for each change of the buttons.
+class Seconds {
+public:
+    void picture(double waited_ms)
+    {
+        const auto now = std::chrono::steady_clock::now();
+        const double since = std::chrono::duration<double, std::milli>(now - last_).count();
+        last_ = now;
+        if (since < 1000)       // else the game was away or paused, or this is the first one
+            longest_ = std::max(longest_, since), all_ += since, waited_ += waited_ms, pictures_++;
+        if (all_ < 1000)
+            return;
+        say("%s: %d pictures a second, the longest %.1f ms; each %.1f ms, %.1f of them waiting for the screen; %u draws, %u changes to the textures; %d ms of sound wait",
+            port_racing() ? "race" : "menu", (int)std::lround(pictures_ * 1000 / all_), longest_, all_ / pictures_, waited_ / pictures_,
+            gpu_gles_work.batches / (unsigned)pictures_, gpu_gles_work.turns / (unsigned)pictures_, sound_ms);
+        gpu_gles_work = {};
+        longest_ = all_ = waited_ = 0, pictures_ = 0;
+    }
+    void buttons(int port, const HostPad &pad)
+    {
+        const int now = pad.connected ? pad.buttons : -1;
+        if (now == held_[port])
+            return;
+        held_[port] = now;
+        if (now < 0)
+            say("pad %d: none", port + 1);
+        else
+            say("pad %d: %04x", port + 1, now);
+    }
+    int sound_ms = 0;
+
+private:
+    std::chrono::steady_clock::time_point last_;
+    double longest_ = 0, all_ = 0, waited_ = 0;
+    int pictures_ = 0, held_[2] = {-1, -1};
+} g_seconds;
+
+// SDL's own complaints belong in game.log too.
+void SDLCALL sdl_log(void *, int, SDL_LogPriority, const char *message) { say("SDL: %s", message); }
+
+void message(const std::string &what)
+{
+    host_log(what.c_str());
+    journal_keep();
+    if (!SDL_ShowSimpleMessageBox(SDL_MESSAGEBOX_ERROR, TITLE, what.c_str(), g_window))
+        say("no message box: %s", SDL_GetError());
+}
+
+void window_size()
+{
+    int w = 0, h = 0;
+    if (SDL_GetWindowSizeInPixels(g_window, &w, &h) && w > 0 && h > 0) {
+        gpu_gles_window(w, h);
+        if (g_look.wide)            // the window's shape against 4:3
+            gpu_wide(4.0f * (float)h / (3.0f * (float)w));
+    }
+}
+
+// SDL's Android backend blocks inside the event pump while the app is away (SDL_HINT_ANDROID_BLOCK_ON_PAUSE). The events about
+// leaving and coming back are not queued: a watch gets them, on the pumping thread, which is the game's. At "will enter background"
+// the context is still current (SDL lets go of it right after); at "did enter foreground" SDL has made it current again, or has
+// made a new one and said so with "render device reset" just before.
+bool SDLCALL lifecycle(void *, SDL_Event *event)
+{
+    switch (event->type) {
+    case SDL_EVENT_WILL_ENTER_BACKGROUND:
+        if (!g_suspended) {
+            say("to the background");
+            g_suspended = true;
+            g_context_lost = false;
+            port_pause();
+            gpu_gles_suspend();
+            g_shows.restart();
+        }
+        break;
+    case SDL_EVENT_RENDER_DEVICE_RESET:
+        g_context_lost = true;
+        break;
+    case SDL_EVENT_DID_ENTER_FOREGROUND:
+        if (g_suspended) {
+            say("back%s", g_context_lost ? ", the GL context was lost" : "");
+            g_suspended = false;
+            SDL_GL_SetSwapInterval(1);
+            g_no_graphics = !gpu_gles_resume(g_context_lost);
+            g_redraw = true;
+            window_size();
+            port_resume();
+        }
+        break;
+    default:
+        break;
+    }
+    return true;
+}
+
+// SDL keeps a sum of Android's descriptor in the pad's GUID.
+bool is_chosen(SDL_JoystickID pad, int port)
+{
+    Uint16 sum = 0;
+    SDL_GetJoystickGUIDInfo(SDL_GetGamepadGUIDForID(pad), nullptr, nullptr, nullptr, &sum);
+    return !g_chosen[port].empty() && sum == SDL_crc16(0, g_chosen[port].data(), g_chosen[port].size());
+}
+
+// SDL takes a TV's remote for a gamepad, and it is always the first one there. The launcher's rule decides (GamepadSlots.java); the remote's
+// keys are the activity's.
+bool is_gamepad(SDL_JoystickID pad)
+{
+    JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
+    jobject activity = (jobject)SDL_GetAndroidActivity();
+    if (!env || !activity)
+        return true;
+    Uint16 sum = 0;
+    SDL_GetJoystickGUIDInfo(SDL_GetGamepadGUIDForID(pad), nullptr, nullptr, nullptr, &sum);
+    jclass type = env->GetObjectClass(activity);
+    bool yes = true;
+    if (jmethodID id = env->GetMethodID(type, "isGamepad", "(I)Z"))
+        yes = env->CallBooleanMethod(activity, id, (jint)sum);
+    env->ExceptionClear();
+    env->DeleteLocalRef(type);
+    env->DeleteLocalRef(activity);
+    return yes;
+}
+
+// A pad goes to the port it is chosen for, or takes the first free one that waits for none, and keeps it till it is gone; a third one waits
+// for a port to come free. The launcher shows the same (GamepadSlots.java).
+void assign_pads()
+{
+    int count = 0;
+    SDL_JoystickID *ids = SDL_GetGamepads(&count);
+    for (int i = 0; ids && i < count; i++) {
+        SDL_Gamepad *open = SDL_GetGamepadFromID(ids[i]);
+        if ((open && (open == g_pads[0] || open == g_pads[1])) || !is_gamepad(ids[i]))
+            continue;
+        int port = -1;
+        for (int p = 1; p >= 0; p--)
+            if (!g_pads[p] && g_chosen[p].empty())
+                port = p;
+        for (int p = 0; p < 2; p++)
+            if (!g_pads[p] && is_chosen(ids[i], p))
+                port = p;
+        if (port < 0)
+            continue;
+        g_pads[port] = SDL_OpenGamepad(ids[i]);
+        if (g_pads[port])
+            say("gamepad \"%s\" is port %d", SDL_GetGamepadName(g_pads[port]), port);
+        else
+            say("gamepad not opened: %s", SDL_GetError());
+    }
+    SDL_free(ids);
+}
+
+void events()
+{
+    SDL_Event event;
+    while (SDL_PollEvent(&event)) {
+        switch (event.type) {
+        case SDL_EVENT_QUIT:
+            // The activity is being destroyed. port_run() does not come back, so the process ends here.
+            say("quit");
+            _exit(0);
+        case SDL_EVENT_GAMEPAD_ADDED:
+            assign_pads();
+            break;
+        case SDL_EVENT_GAMEPAD_REMOVED:
+            for (int port = 0; port < 2; port++) {
+                if (g_pads[port] && SDL_GetGamepadID(g_pads[port]) == event.gdevice.which) {
+                    say("gamepad of port %d is gone", port);
+                    SDL_CloseGamepad(g_pads[port]);
+                    g_pads[port] = nullptr;
+                    if (port == 0)
+                        g_gone = 60;
+                }
+            }
+            assign_pads();
+            break;
+        case SDL_EVENT_KEY_DOWN:
+            // Back of a gamepad that has it for a button (the phone's own opens the pause, GameActivity) is the menus' way back. Down
+            // and up come together, so it is held here for long enough that the game sees it.
+            if (event.key.scancode == SDL_SCANCODE_AC_BACK && !event.key.repeat)
+                g_back = 6;
+            break;
+        case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
+            if (!g_suspended)
+                window_size();
+            g_redraw = true;
+            break;
+        default:
+            break;
+        }
+    }
+}
+
+// Calls a method of the activity that takes nothing or, with "(Z)V", a yes or no.
+void tell_activity(const char *method, const char *signature, bool what = false)
+{
+    JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
+    jobject activity = (jobject)SDL_GetAndroidActivity();
+    if (!env || !activity)
+        return;
+    jclass type = env->GetObjectClass(activity);
+    if (jmethodID id = env->GetMethodID(type, method, signature))
+        env->CallVoidMethod(activity, id, (jboolean)what);
+    env->ExceptionClear();
+    env->DeleteLocalRef(type);
+    env->DeleteLocalRef(activity);
+}
+
+void pump()
+{
+    static bool racing = false;
+    events();
+    if (racing != port_racing())
+        tell_activity("setRacing", "(Z)V", racing = !racing);   // the buttons on the screen change their places
+    if (g_no_graphics)
+        host_stop(words(Text::stopped_graphics));
+    if (!g_paused)
+        return;
+    say("paused");
+    g_redraw = false;
+    port_pause();
+    while (g_paused) {
+        SDL_Delay(10);
+        events();
+        if (g_no_graphics)
+            break;                      // the next pump() says so
+        if (g_redraw && !g_suspended) {
+            gpu_gles_again();
+            SDL_GL_SwapWindow(g_window);
+            g_redraw = false;
+        }
+    }
+    port_resume();
+    say("goes on");
+}
+
+uint16_t gamepad_buttons(SDL_Gamepad *pad)
+{
+    static const struct { SDL_GamepadButton sdl; uint16_t psx; } map[] = {
+        {SDL_GAMEPAD_BUTTON_BACK, 0x0001},          {SDL_GAMEPAD_BUTTON_LEFT_STICK, 0x0002},
+        {SDL_GAMEPAD_BUTTON_RIGHT_STICK, 0x0004},   {SDL_GAMEPAD_BUTTON_START, 0x0008},
+        {SDL_GAMEPAD_BUTTON_DPAD_UP, 0x0010},       {SDL_GAMEPAD_BUTTON_DPAD_RIGHT, 0x0020},
+        {SDL_GAMEPAD_BUTTON_DPAD_DOWN, 0x0040},     {SDL_GAMEPAD_BUTTON_DPAD_LEFT, 0x0080},
+        {SDL_GAMEPAD_BUTTON_LEFT_SHOULDER, 0x0400}, {SDL_GAMEPAD_BUTTON_RIGHT_SHOULDER, 0x0800},
+        {SDL_GAMEPAD_BUTTON_NORTH, 0x1000},         {SDL_GAMEPAD_BUTTON_EAST, 0x2000},
+        {SDL_GAMEPAD_BUTTON_SOUTH, 0x4000},         {SDL_GAMEPAD_BUTTON_WEST, 0x8000},
+    };
+    uint16_t buttons = 0;
+    for (const auto &b : map)
+        if (SDL_GetGamepadButton(pad, b.sdl))
+            buttons |= b.psx;
+    if (SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_LEFT_TRIGGER) > 8000)
+        buttons |= 0x0100;
+    if (SDL_GetGamepadAxis(pad, SDL_GAMEPAD_AXIS_RIGHT_TRIGGER) > 8000)
+        buttons |= 0x0200;
+    return buttons;
+}
+
+uint16_t keyboard_buttons()
+{
+    static const struct { SDL_Scancode key; uint16_t psx; } map[] = {
+        {SDL_SCANCODE_RSHIFT, 0x0001}, {SDL_SCANCODE_BACKSPACE, 0x0001}, {SDL_SCANCODE_RETURN, 0x0008},
+        {SDL_SCANCODE_UP, 0x0010},     {SDL_SCANCODE_RIGHT, 0x0020},     {SDL_SCANCODE_DOWN, 0x0040},
+        {SDL_SCANCODE_LEFT, 0x0080},   {SDL_SCANCODE_1, 0x0100},         {SDL_SCANCODE_3, 0x0200},
+        {SDL_SCANCODE_Q, 0x0400},      {SDL_SCANCODE_E, 0x0800},         {SDL_SCANCODE_W, 0x1000},
+        {SDL_SCANCODE_D, 0x2000},      {SDL_SCANCODE_S, 0x4000},         {SDL_SCANCODE_A, 0x8000},
+    };
+    int count = 0;
+    const bool *down = SDL_GetKeyboardState(&count);
+    uint16_t buttons = 0;
+    for (const auto &k : map)
+        if ((int)k.key < count && down[k.key])
+            buttons |= k.psx;
+    return buttons;
+}
+
+// -32768..32767 to 0..255 with 80h in the middle
+uint8_t stick(SDL_Gamepad *pad, SDL_GamepadAxis axis) { return (uint8_t)((SDL_GetGamepadAxis(pad, axis) + 32768) >> 8); }
+
+void close_window()
+{
+    SDL_GL_DestroyContext(SDL_GL_GetCurrentContext());
+    SDL_DestroyWindow(g_window);
+    g_window = nullptr;
+}
+
+bool open_window(int gles)
+{
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_PROFILE_MASK, SDL_GL_CONTEXT_PROFILE_ES);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MAJOR_VERSION, gles);
+    SDL_GL_SetAttribute(SDL_GL_CONTEXT_MINOR_VERSION, 0);
+    SDL_GL_SetAttribute(SDL_GL_DOUBLEBUFFER, 1);
+    SDL_GL_SetAttribute(SDL_GL_RED_SIZE, 8);
+    SDL_GL_SetAttribute(SDL_GL_GREEN_SIZE, 8);
+    SDL_GL_SetAttribute(SDL_GL_BLUE_SIZE, 8);
+    SDL_GL_SetAttribute(SDL_GL_DEPTH_SIZE, 0);      // the game sorts its primitives itself
+    SDL_GL_SetAttribute(SDL_GL_STENCIL_SIZE, 0);
+    // full screen is immersive on Android: the system's bars are hidden
+    g_window = SDL_CreateWindow(TITLE, 1280, 720, SDL_WINDOW_OPENGL | SDL_WINDOW_FULLSCREEN);
+    if (!g_window || !SDL_GL_CreateContext(g_window)) {
+        say("no window or context of OpenGL ES %d: %s", gles, SDL_GetError());
+        return false;
+    }
+    if (!SDL_GL_SetSwapInterval(1))
+        say("no vsync: %s", SDL_GetError());
+    // what a report of a picture gone wrong has to say
+    if (const auto text = (const char *(*)(unsigned))SDL_GL_GetProcAddress("glGetString"))
+        say("%s, %s, driver %s; drawn with OpenGL ES %d", text(0x1F00), text(0x1F01), text(0x1F02), gles);
+    return true;
+}
+
+// With the chosen version, or, where that does not start, with the other one.
+GpuBackend *open_graphics(int gles, int scale, const GpuBetter &better)
+{
+    for (int version : {gles, 5 - gles}) {
+        if (open_window(version))
+            if (GpuBackend *gpu = gpu_gles_create(scale, version == 2, better))
+                return gpu;
+        close_window();
+    }
+    return nullptr;
+}
+
+void open_sound()
+{
+    const SDL_AudioSpec spec = {SDL_AUDIO_S16, 2, 44100};
+    if (SDL_InitSubSystem(SDL_INIT_AUDIO))
+        g_sound = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
+    if (!g_sound || !SDL_ResumeAudioStreamDevice(g_sound))
+        say("no sound: %s", SDL_GetError());
+}
+
+// Ends the activity, and with it the process. Leaving at once instead would make Android start the activity again.
+[[noreturn]] void end_game()
+{
+    tell_activity("gameOver", "()V");
+    // The activity's destruction arrives as a quit event, which pump() ends the process on.
+    for (int i = 0; i < 300; i++) {
+        if (SDL_IsMainThread())
+            pump();
+        SDL_Delay(10);
+    }
+    _exit(1);
+}
+
+}  // namespace
+
+extern "C" JNIEXPORT void JNICALL Java_dev_nfs3ps1_port_GameActivity_nativeSetButtons(JNIEnv *, jclass, jint mask)
+{
+    g_touch.store((uint32_t)mask, std::memory_order_relaxed);
+}
+
+extern "C" JNIEXPORT void JNICALL Java_dev_nfs3ps1_port_GameActivity_nativeSetPaused(JNIEnv *, jclass, jboolean paused)
+{
+    g_paused = paused != 0;
+}
+
+void host_log(const char *line) { journal_line(line); }
+
+void host_stop(const char *why)
+{
+    say("stopped: %s", why);
+    message(words(Text::stopped, {why}));
+    end_game();
+}
+
+static void read_pad(int port, HostPad &pad)
+{
+    // Called also while no picture is drawn: the system has to be answered then too.
+    pump();
+    pad.connected = false;
+    pad.buttons = 0;
+    pad.right_x = pad.right_y = pad.left_x = pad.left_y = 0x80;
+    if (port < 0 || port > 1)
+        return;
+    if (SDL_Gamepad *g = g_pads[port]) {
+        pad.connected = true;
+        pad.buttons = gamepad_buttons(g);
+        pad.right_x = stick(g, SDL_GAMEPAD_AXIS_RIGHTX);
+        pad.right_y = stick(g, SDL_GAMEPAD_AXIS_RIGHTY);
+        pad.left_x = stick(g, SDL_GAMEPAD_AXIS_LEFTX);
+        pad.left_y = stick(g, SDL_GAMEPAD_AXIS_LEFTY);
+    }
+    if (port == 0) {
+        // The screen and the keyboard are the first player's, so that pad is always there. But a gamepad that is lost is reported for a
+        // moment, and the game stops a race for it by itself.
+        if (g_gone > 0) {
+            g_gone--;
+            pad.connected = false;
+            return;
+        }
+        pad.connected = true;
+        pad.buttons |= (uint16_t)g_touch.load(std::memory_order_relaxed) | keyboard_buttons();
+        if (g_back > 0) {
+            g_back--;
+            pad.buttons |= 0x1000;      // Triangle
+        }
+    }
+}
+
+void host_pad(int port, HostPad &pad)
+{
+    read_pad(port, pad);
+    if (journal_debug() && (port == 0 || port == 1))
+        g_seconds.buttons(port, pad);
+}
+
+// The game plays by its own clock and the phone by the one of its sound chip, and they do not quite agree. So about 60 ms wait in between, and
+// the speed follows how many there are, by half a percent at the most. After a standstill it begins with a silence as long.
+void host_sound(const int16_t *samples, int count)
+{
+    constexpr int PAIR = 4, WANTED = 44100 * 60 / 1000;
+    static const int16_t silence[WANTED * 2] = {};
+    static float average = WANTED;
+    if (!g_sound)
+        return;
+    int waiting = std::max(0, SDL_GetAudioStreamQueued(g_sound)) / PAIR;
+    g_seconds.sound_ms = waiting * 1000 / 44100;
+    if (waiting > WANTED * 4)
+        SDL_ClearAudioStream(g_sound), waiting = 0;
+    if (!waiting) {
+        SDL_PutAudioStreamData(g_sound, silence, sizeof silence);
+        average = WANTED;
+    } else {
+        average += ((float)waiting - average) * 0.02f;
+    }
+    SDL_SetAudioStreamFrequencyRatio(g_sound, (float)ev_speed() + std::clamp((average - WANTED) / WANTED * 0.01f, -0.005f, 0.005f));
+    SDL_PutAudioStreamData(g_sound, samples, count * PAIR);
+}
+
+void host_frame()
+{
+    g_shows.ask();
+    const auto from = std::chrono::steady_clock::now();
+    SDL_GL_SwapWindow(g_window);
+    const double waited = std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - from).count();
+    g_shows.handed(waited);
+    if (journal_debug())
+        g_seconds.picture(waited / 1e6);
+    pump();
+}
+
+// --image PATH, --scale N, --exact, --detail, --far 2 or 4, --far-both, --wide or --stretch, --rate 30, 60 or 120 (pictures a second in a race), --no-movies, --pad1 and --pad2
+// with a gamepad's descriptor, --gles2, --full-colour, --soft-textures, --soft-edges, --soft-holes, --sharp-gauges, --soft-lights, --haze,
+// --television, --debug (journal.h): the launcher's settings (GamePreferences.java). --text TEXT, one after another: those of texts.h in the launcher's language (Texts.java)
+int main(int argc, char *argv[])
+{
+    int scale = 1, rate = 60, gles = 3, texts = 0;
+    bool exact = false, stretch = false, debug = false;
+    GpuBetter better;
+    GpuExtras extras;
+    std::string image;
+    for (int i = 1; i < argc; i++) {
+        const std::string option = argv[i];
+        if (option == "--scale" && i + 1 < argc)
+            scale = SDL_atoi(argv[++i]);
+        else if (option == "--image" && i + 1 < argc)
+            image = argv[++i];
+        else if ((option == "--pad1" || option == "--pad2") && i + 1 < argc)
+            g_chosen[option == "--pad2"] = argv[++i];
+        else if (option == "--rate" && i + 1 < argc)
+            rate = SDL_atoi(argv[++i]);
+        else if (option == "--gles2")
+            gles = 2;
+        else if (option == "--full-colour")
+            better.full_colour = true;
+        else if (option == "--soft-textures")
+            better.soft_textures = true;
+        else if (option == "--soft-edges")
+            better.soft_edges = true;
+        else if (option == "--soft-holes")
+            better.soft_holes = extras.soft_holes = true;
+        else if (option == "--sharp-gauges")
+            better.sharp = extras.sharp = true;
+        else if (option == "--soft-lights")
+            extras.soft_lights = true;
+        else if (option == "--haze")
+            better.haze = extras.haze = true;
+        else if (option == "--television")
+            better.television = true;
+        else if (option == "--no-movies")
+            g_movies = false;
+        else if (option == "--exact")
+            exact = true;
+        else if (option == "--detail")
+            g_look.detail = true;
+        else if (option == "--far" && i + 1 < argc)
+            g_look.reach = std::clamp(SDL_atoi(argv[++i]), 1, 4);
+        else if (option == "--far-both")
+            g_look.both = true;
+        else if (option == "--wide")
+            g_look.wide = true;
+        else if (option == "--stretch")
+            stretch = true;
+        else if (option == "--text" && i + 1 < argc && texts < (int)Text::COUNT)
+            g_texts[texts++] = argv[++i];
+        else if (option == "--debug")
+            debug = true;
+    }
+    g_picture_halves = g_shows.chosen = rate == 120 ? 1 : rate == 30 ? 4 : 2;
+    SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
+    SDL_SetHint(SDL_HINT_ANDROID_BLOCK_ON_PAUSE, "1");
+    SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI, "0");     // all pads through Android: is_chosen() knows them by its descriptor
+    SDL_SetHint(SDL_HINT_ANDROID_TRAP_BACK_BUTTON, "1");
+
+    const char *external = SDL_GetAndroidExternalStoragePath();     // getExternalFilesDir(null); it makes the folder
+    const std::string folder = std::string(external ? external : SDL_GetAndroidInternalStoragePath()) + "/";
+    journal_open((folder + "game.log").c_str(), debug);
+    SDL_SetLogOutputFunction(sdl_log, nullptr);
+    say("start, folder %s, scale %d%s%s%s%s%s", folder.c_str(), scale, exact ? ", exact points" : "", g_look.detail ? ", full detail" : "",
+        g_look.reach == 1 ? "" : g_look.reach == 2 ? ", twice as far" : ", four times as far", g_look.wide ? ", wide" : "", stretch ? ", stretched" : "");
+    say("extras:%s%s%s%s%s", extras.haze ? " haze" : "", extras.soft_lights ? " soft-lights" : "", extras.sharp ? " sharp-gauges" : "", extras.soft_holes ? " soft-holes" : "",
+        g_look.both ? " far-both" : "");
+    say("%d pictures a second%s", 120 / (int)g_picture_halves, g_movies ? "" : ", no movies");
+
+    if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
+        message(words(Text::start_failed, {SDL_GetError()}));
+        return 1;
+    }
+
+    Disc *disc = nullptr;
+    std::string error;
+    if (!image.empty())
+        disc = disc_open(image.c_str(), error);
+    if (!disc) {
+        message(image.empty() ? words(Text::start_no_image) : words(Text::start_failed, {error}));
+        SDL_Quit();
+        return 1;
+    }
+    say("image %s", image.c_str());
+    card_insert(0, folder + "card1.mcr");
+    card_insert(1, folder + "card2.mcr");
+
+    GpuBackend *gpu = open_graphics(gles, scale, better);
+    if (!gpu) {
+        message(words(Text::start_no_graphics));
+        disc_close(disc);
+        SDL_Quit();
+        return 1;
+    }
+    open_sound();
+    window_size();
+    gpu_gles_stretch(stretch);
+    gpu_init(gpu);
+    gpu_exact(exact);
+    gpu_extras(extras);
+    SDL_AddEventWatch(lifecycle, nullptr);
+    pump();     // the pads that are there already
+    port_run(disc);
+}

@@ -1,0 +1,226 @@
+<?xml version="1.0" encoding="utf-8"?>
+<resources>
+    <!-- Главное меню -->
+    <string name="play">Играть</string>
+    <string name="image_pick">Выбрать образ</string>
+    <string name="controls_hub">Управление</string>
+    <string name="display_settings">Экран</string>
+    <string name="data_settings">Данные</string>
+    <string name="language_label">Язык</string>
+    <string name="help">Помощь</string>
+    <string name="advanced">Дополнительно</string>
+
+    <!-- Образы -->
+    <string name="images_title">Образы диска</string>
+    <string name="image_none">Чтобы играть, добавьте образ диска Need for Speed III для PS1: американский (SLUS-00620), европейский (SLES-01154) или японский (SLPS-01593).</string>
+    <string name="image_several">У вас несколько образов. Выберите, какой запускать.</string>
+    <string name="image_folder">Образ можно и самому скопировать в папку игры:\n%1$s</string>
+    <string name="image_import">Импортировать образ</string>
+    <string name="image_kinds">Форматы: CHD, BIN, IMG, MDF, NRG, PBP, ECM, ISO или ZIP, в котором лежит один из них. Файл скопируется в папку игры.</string>
+    <string name="image_play">Выбрать</string>
+    <string name="image_playing">Выбран</string>
+    <string name="image_rename">Переименовать образ</string>
+    <string name="image_delete">Удалить «%1$s» (%2$s)? Файл будет удалён с устройства, сохранения останутся.</string>
+    <string name="image_not_deleted">Не удалось удалить %1$s.</string>
+    <string name="image_quiet">Ролики будут без звука: в ISO его нет. Всё остальное работает.</string>
+    <string name="images_saves">Карты памяти общие для всех версий, но каждая видит только свои сохранения.</string>
+    <string name="edition_america">Американская версия</string>
+    <string name="edition_europe">Европейская версия</string>
+    <string name="edition_japan">Over Drivin\' III (Япония)</string>
+    <string name="delete">Удалить</string>
+    <string name="replace">Заменить</string>
+    <string name="game_first">Сначала выйдите из игры.</string>
+    <string name="import_copying">Копируем образ: %1$d%%</string>
+    <string name="import_checking">Проверяем образ…</string>
+    <string name="import_not">Не удалось импортировать образ. %1$s</string>
+    <string name="import_archive">Архивы RAR и 7z не поддерживаются. Сначала распакуйте файл.</string>
+    <string name="import_empty_zip">В этом ZIP нет образа диска.</string>
+    <string name="import_bad_zip">ZIP повреждён или защищён паролем.</string>
+    <string name="import_no_room">Не хватает свободного места.</string>
+    <string name="import_no_folder">Не удалось открыть папку игры.</string>
+    <string name="import_failed">Не удалось скопировать файл: %1$s</string>
+    <string name="no_picker">На устройстве нет приложения для выбора файлов. Установите файловый менеджер и откройте образ из него или скопируйте образ в папку игры:\n%1$s</string>
+
+    <!-- Что не так с образом -->
+    <string name="image_broken">Образ повреждён или скопирован не полностью.</string>
+    <string name="image_not_ps1">Это не образ диска PlayStation.</string>
+    <string name="image_not_cd">Это не образ компакт-диска.</string>
+    <string name="image_discs">В этом PBP несколько дисков. Нужен образ только с этой игрой.</string>
+    <string name="image_pbp">В этом PBP нет игры для PlayStation.</string>
+    <string name="image_locked">Этот PBP из PlayStation Store. Он зашифрован, поэтому не подойдёт.</string>
+    <string name="image_archive">Это архив. Распакуйте его и выберите образ внутри.</string>
+    <string name="image_cso">CSO и ZSO – форматы для PSP и PS2. Конвертируйте образ в CHD или BIN.</string>
+    <string name="image_sheet">Этот файл только описывает образ. Выберите большой файл рядом с ним: BIN, IMG или MDF.</string>
+    <string name="image_missing">Файл образа не найден.</string>
+    <string name="image_closed">Не удалось открыть файл образа.</string>
+    <string name="image_unread">Не удалось прочитать файл образа.</string>
+    <string name="image_parent">Этот CHD работает только вместе с другим образом. Нужен полный.</string>
+    <string name="image_chd">Такой CHD не поддерживается.</string>
+    <string name="image_other">Это другая игра. Нужна Need for Speed III: Hot Pursuit (%1$s).</string>
+    <string name="image_edition">Эта версия (%1$s) не поддерживается. Подойдут: %2$s.</string>
+    <string name="image_damaged">Образ повреждён: часть файлов игры не читается. Попробуйте скопировать его заново.</string>
+    <string name="image_changed">Образ изменён (перевод или патч) или повреждён. Нужен оригинальный.</string>
+
+    <!-- Сохранения -->
+    <string name="saves_title">Сохранения</string>
+    <string name="saves_note">У игры две карты памяти. Можно импортировать сохранения из эмуляторов: файлы MCR, MCD, GME, VGS, MEM и VMP.</string>
+    <string name="import_saves">Импорт</string>
+    <string name="export_saves">Экспорт</string>
+    <string name="card_name">Карта памяти %1$d</string>
+    <string name="card_none">пустая</string>
+    <string name="card_bad">повреждена, игра не сможет её использовать</string>
+    <string name="card_used">занято блоков: %1$d из %2$d</string>
+    <string name="card_replace">Заменить все сохранения на карте памяти %1$d сохранениями из этого файла?</string>
+    <string name="card_imported">Сохранения импортированы на карту памяти %1$d. Занято блоков: %2$d.</string>
+    <string name="card_exported">Карта памяти %1$d экспортирована.</string>
+    <string name="card_wrong">Это не карта памяти PS1.</string>
+    <string name="card_place">На устройстве нет приложения для сохранения файлов. Карта памяти лежит здесь: %1$s</string>
+    <string name="went_wrong">Что-то пошло не так: %1$s</string>
+
+    <!-- Логи -->
+    <string name="logs_title">Логи</string>
+    <string name="logs_note">Если что-то сломалось, сохраните логи или отправьте их разработчику. В ZIP попадут лог игры, системный лог приложения, последние вылеты, модель устройства и настройки.</string>
+    <string name="logs_files">Файлов: %1$d (%2$s)</string>
+    <string name="logs_none">Логов пока нет</string>
+    <string name="logs_export">Экспорт в файл</string>
+    <string name="logs_share">Поделиться</string>
+    <string name="logs_send">Отправить разработчику</string>
+    <string name="logs_clear">Очистить логи</string>
+    <string name="logs_clear_question">Удалить все логи? Восстановить их не получится.</string>
+    <string name="logs_exported">Логи сохранены.</string>
+    <string name="logs_packed">Логи готовы к отправке.</string>
+    <string name="logs_cleared">Логи удалены.</string>
+    <string name="logs_place">На устройстве нет приложения для сохранения файлов. Лог игры лежит здесь: %1$s</string>
+    <string name="logs_mail">Логи во вложении.\n\nЧто случилось:\n</string>
+
+    <!-- Экран -->
+    <string name="display_note">Изменения вступят в силу при следующем запуске игры.</string>
+    <string name="resolution">Разрешение</string>
+    <string name="resolution_ps1">Как на PS1.</string>
+    <string name="resolution_times">Разрешение PS1 × %1$d. Чем больше, тем чётче картинка, но нужно устройство помощнее.</string>
+    <string name="steady">Без дрожания полигонов</string>
+    <string name="steady_note">На PS1 модели дрожат, а текстуры искажаются. Эта настройка исправляет и то и другое.</string>
+    <string name="full_colour">Полная глубина цвета</string>
+    <string name="full_colour_note">Убирает цветные полосы, которые на PS1 видны на переходах от света к тени.</string>
+    <string name="soft_textures">Фильтрация текстур</string>
+    <string name="soft_textures_note">Сглаживает крупные пиксели на дороге и машинах вблизи. Картинка станет чуть мягче, но меню и приборы останутся чёткими. Нужно устройство помощнее.</string>
+    <string name="soft_textures_steady">Работает, только если включено «%1$s».</string>
+    <string name="soft_edges">Сглаживание</string>
+    <string name="soft_edges_note">Убирает «лесенки» на краях машин, дороги и зданий. Нужно устройство помощнее, и поддерживают это не все видеочипы.</string>
+    <string name="soft_holes">Ровные заборы и деревья</string>
+    <string name="soft_holes_note">Убирает рваные края у заборов, деревьев и знаков.</string>
+    <string name="sharp_gauges">Чёткие приборы</string>
+    <string name="sharp_gauges_note">Спидометр, таймеры и карта с ровными контурами вместо крупных пикселей.</string>
+    <string name="soft_lights">Мягкие тени и огни</string>
+    <string name="soft_lights_note">У теней машин нет резких краёв, а фары и стоп-сигналы светятся ровным круглым ореолом.</string>
+    <string name="haze">Дымка вдалеке</string>
+    <string name="haze_note">Дальние холмы и дорога плавно тают в воздухе, как в жизни.</string>
+    <string name="television">Эффект старого телевизора</string>
+    <string name="television_note">Тёмные строки и лёгкая цветная кайма, как на кинескопе. Экранных кнопок не касается.</string>
+    <string name="detail">Максимальная детализация</string>
+    <string name="detail_note">На PS1 машины и трасса вдалеке упрощаются. С этой настройкой они всегда подробные. А вместе с «Без дрожания полигонов» перестаёт дёргаться и дорога перед машиной.</string>
+    <string name="distance">Дальность прорисовки</string>
+    <string name="distance_ps1">Как на PS1</string>
+    <string name="distance_ps1_note">340 м. На широком экране части трассы могут появляться по бокам прямо на глазах.</string>
+    <string name="distance_2_note">680 м, по бокам ничего не пропадает.</string>
+    <string name="distance_4_note">1360 м, по бокам ничего не пропадает. Лучше всего заметно на открытых трассах вроде Atlantica, но слабые устройства могут не потянуть.</string>
+    <string name="distance_both">Дальность в игре вдвоём</string>
+    <string name="distance_both_note">На разделённом экране оба игрока видят так же далеко, как в одиночной игре. Нужно устройство помощнее.</string>
+    <string name="format">Формат экрана</string>
+    <string name="format_4_3">4:3</string>
+    <string name="format_wide">Широкий</string>
+    <string name="format_stretched">Растянутый</string>
+    <string name="format_4_3_note">Как на PS1.</string>
+    <string name="format_wide_note">Картинка на весь экран без искажений, по бокам видно больше трассы. Меню остаются в 4:3. Лучше всего выглядит при 480p и выше.</string>
+    <string name="format_stretched_note">Картинка 4:3 растягивается на весь экран.</string>
+    <string name="rate">Частота кадров в гонке</string>
+    <string name="rate_30_note">Максимум PS1. Экономит заряд.</string>
+    <string name="rate_60_note">Вдвое плавнее, чем на PS1. Скорость игры не меняется.</string>
+    <string name="rate_120_note">Ещё плавнее, но устройство сильнее греется и быстрее разряжается.</string>
+    <string name="rate_120_screen">Экран поддерживает только %1$d Гц, поэтому в гонке будет 60 кадров в секунду.</string>
+    <string name="rate_120_steady">Включите «%1$s», иначе будет не больше 64 кадров в секунду.</string>
+    <string name="renderer">Графика</string>
+    <string name="renderer_2_note">Быстрее и работает на всех устройствах. Если не запустится, игра сама переключится на OpenGL ES 3.</string>
+    <string name="renderer_3_note">Точнее, но медленнее. Попробуйте, если с OpenGL ES 2 картинка выглядит неправильно.</string>
+    <string name="movies">Ролики</string>
+    <string name="movies_note">Логотипы, вступление и демо-ролики. Их можно пропустить кнопкой START.</string>
+    <string name="as_ps1">Сделать как на PS1</string>
+
+    <!-- Управление -->
+    <string name="touch_settings">Сенсорное управление</string>
+    <string name="touch_enabled">Кнопки на экране</string>
+    <string name="touch_enabled_note">Пропадают, когда вы играете с геймпада, и возвращаются, если коснуться экрана.</string>
+    <string name="touch_size">Размер кнопок</string>
+    <string name="touch_opacity">Непрозрачность</string>
+    <string name="touch_edit">Расположение кнопок</string>
+    <string name="touch_edit_note">Любую кнопку можно передвинуть, увеличить, уменьшить или скрыть.</string>
+    <string name="touch_edit_race">В гонке</string>
+    <string name="touch_edit_menu">В меню</string>
+    <string name="touch_choose">Нажмите на кнопку, чтобы её изменить</string>
+    <string name="touch_chosen">%1$s: %2$d%%</string>
+    <string name="touch_shown">Показывать в игре</string>
+    <string name="touch_reset">Сбросить</string>
+    <string name="touch_reset_question">Вернуть все кнопки на место?</string>
+    <string name="touch_done">Готово</string>
+    <string name="touch_dpad">Крестовина</string>
+    <string name="touch_triangle">Треугольник</string>
+    <string name="touch_circle">Круг</string>
+    <string name="touch_cross">Крестик</string>
+    <string name="touch_square">Квадрат</string>
+    <string name="touch_pause">Пауза</string>
+    <string name="gamepads_title">Геймпады</string>
+    <string name="gamepads_hint">Первый игрок всегда может играть кнопками на экране, поэтому на двоих хватит одного геймпада: назначьте его второму игроку.</string>
+    <string name="gamepads_pause">Чтобы открыть паузу, удерживайте SELECT и START около секунды.</string>
+    <string name="gamepad_player">Игрок %1$d</string>
+    <string name="gamepad_press">Нажмите любую кнопку на геймпаде</string>
+    <string name="gamepad_absent">%1$s (не подключён)</string>
+    <string name="gamepad_auto_now">Автоматически: %1$s</string>
+    <string name="gamepad_auto_none">Автоматически: геймпад не подключён</string>
+    <string name="gamepad_assign">Назначить геймпад</string>
+    <string name="gamepad_auto">Автоматически</string>
+
+    <!-- Язык -->
+    <string name="language_system">Язык системы</string>
+    <string name="language_note">Меняется только язык лаунчера. Язык самой игры зависит от диска.</string>
+
+    <!-- Дополнительно -->
+    <string name="debug">Режим отладки</string>
+    <string name="debug_note">Игра ведёт подробный лог: нажатия кнопок, частота кадров и всё остальное. Если режим выключен, записываются только вылеты. Включится при следующем запуске игры.</string>
+    <string name="debug_file">Сохранить или отправить лог можно в разделе «Данные» → «Логи».</string>
+
+    <!-- Во время игры -->
+    <string name="game_running_title">Игра запущена</string>
+    <string name="game_running_text">Нажмите, чтобы вернуться</string>
+    <string name="pause_title">Пауза</string>
+    <string name="pause_note">Если выйти сейчас, текущая гонка не сохранится.</string>
+    <string name="pause_back">Продолжить</string>
+    <string name="pause_leave">Выйти в лаунчер</string>
+    <string name="pause_touch">Настроить кнопки</string>
+    <string name="pause_menu_back">Предыдущее меню</string>
+    <string name="stopped">Игра остановилась.\n%1$s\n\nЛоги можно отправить разработчику: «Данные» → «Логи».</string>
+    <string name="stopped_graphics">Не удалось восстановить графику после возврата в игру.</string>
+    <string name="start_failed">Не удалось запустить игру: %1$s</string>
+    <string name="start_no_image">Образ диска не выбран. Выберите его в лаунчере.</string>
+    <string name="start_no_graphics">Не удалось запустить графику. Логи можно отправить разработчику: «Данные» → «Логи».</string>
+
+    <!-- Помощь -->
+    <string name="help_start_title">С чего начать</string>
+    <string name="help_start">1. Найдите образ диска Need for Speed III для PS1. В приложении его нет. Подойдёт американская, европейская или японская версия.\n2. Нажмите <b>Выбрать образ</b> и укажите файл.\n3. Дождитесь, пока он скопируется, и нажмите <b>Играть</b>.\n\nДобавить ещё один образ или переключиться на другой можно в разделе <b>Данные</b> → <b>Образы диска</b>.</string>
+    <string name="help_buttons_title">В гонке</string>
+    <string name="help_buttons">← → – руль\n✕ – газ\n□ – тормоз и задний ход\n○ – ручник\nR1, R2 – передача вверх и вниз\n△ – сменить камеру\nL2 – посмотреть назад\n↑ – сигнал и дальний свет\nL1 – вернуть машину на дорогу\nSTART – пауза\n\nКнопки можно поменять в самой игре: Options → Controllers.</string>
+    <string name="help_menus_title">В меню игры</string>
+    <string name="help_menus">↑ ↓ – перейти к другому пункту\n← → – изменить настройку\n✕ – выбрать\n△ – назад\n○ – подсказка\nSTART – дальше\n\nВ японской версии ○ – выбрать, ✕ – назад, △ – подсказка.\n\nСохраниться можно в меню Options → Memory Card.</string>
+    <string name="help_pause_title">Пауза и выход</string>
+    <string name="help_pause">Нажмите кнопку паузы на экране или «Назад» на устройстве, а на геймпаде удерживайте SELECT и START около секунды. В паузе можно продолжить игру, настроить кнопки на экране или выйти в лаунчер. Если выйти посреди гонки, она не сохранится.</string>
+    <string name="help_two_title">Игра вдвоём</string>
+    <string name="help_two">Вдвоём можно играть на разделённом экране. Выберите двух игроков в первом меню игры. Первый может играть кнопками на экране, а второму нужен геймпад. Если геймпад один, назначьте его второму игроку: <b>Управление</b> → <b>Геймпады</b>.</string>
+    <string name="help_controls"><b>Сенсорное управление</b> – включить или убрать кнопки на экране, поменять их размер и непрозрачность, расставить как удобно. Для гонки и меню раскладки разные. Настроить кнопки можно и прямо из паузы.\n<b>Геймпады</b> – выбрать, кто каким геймпадом играет.</string>
+    <string name="help_controls_tv"><b>Геймпады</b> – выбрать, кто каким геймпадом играет.\n\nИграть можно и пультом от телевизора: стрелки работают как крестовина, центральная кнопка – как ✕.</string>
+    <string name="help_display"><b>Разрешение</b> – чем выше, тем чётче, но тем больше нагрузка.\n<b>Формат экрана</b> – оригинальный 4:3, широкий или растянутый.\n<b>Частота кадров в гонке</b> – 30, 60 или 120 кадров в секунду. Скорость игры не меняется.\n<b>Графика</b> – OpenGL ES 2 быстрее, OpenGL ES 3 точнее.\n<b>Ролики</b> – отключите их, чтобы быстрее попадать в меню.</string>
+    <string name="help_better_title">Улучшения графики</string>
+    <string name="help_better"><b>Без дрожания полигонов</b> – модели не дрожат, текстуры не искажаются.\n<b>Полная глубина цвета</b> – плавные переходы без полос.\n<b>Фильтрация текстур</b> – вблизи не видно крупных пикселей.\n<b>Сглаживание</b> – ровные края без «лесенок».\n<b>Ровные заборы и деревья</b> – без рваных краёв даже вблизи.\n<b>Чёткие приборы</b> – спидометр, таймеры и карта с ровными контурами.\n<b>Мягкие тени и огни</b> – тени и свет фар без резких краёв.\n<b>Дымка вдалеке</b> – дорога и холмы плавно тают вдали.\n<b>Эффект старого телевизора</b> – строки и цветная кайма, как на кинескопе.\n<b>Максимальная детализация</b> – машины и трасса вдалеке такие же подробные, как вблизи.\n<b>Дальность прорисовки</b> – трассу видно в два или четыре раза дальше.\n<b>Дальность в игре вдвоём</b> – та же дальность на разделённом экране.\n\n<b>Сделать как на PS1</b> – отключить всё это сразу.</string>
+    <string name="help_data"><b>Образы диска</b> – добавить, выбрать, переименовать или удалить образ.\n<b>Сохранения</b> – перенести сохранения из эмулятора или сделать копию своих.\n<b>Логи</b> – отправить разработчику, если что-то сломалось.\n\nЕсли удалить приложение, вместе с ним удалятся образы и сохранения. Сначала сделайте копию сохранений.</string>
+    <string name="help_advanced"><b>Режим отладки</b> – подробный лог, который помогает найти причину сбоя. Для обычной игры он не нужен.</string>
+    <string name="help_trouble_title">Если что-то не работает</string>
+    <string name="help_trouble"><b>Игра тормозит или устройство греется.</b> Уменьшите разрешение, поставьте 60 или 30 кадров в секунду, отключите сглаживание и фильтрацию текстур.\n\n<b>Картинка выглядит неправильно.</b> Попробуйте другую версию OpenGL ES.\n\n<b>Образ не импортируется.</b> Проверьте, что это игра для PS1, а не для ПК.\n\n<b>Игра вылетает.</b> Включите режим отладки, повторите то же самое и отправьте логи разработчику.</string>
+</resources>

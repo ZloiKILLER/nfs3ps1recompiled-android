@@ -1,0 +1,378 @@
+// Where things are, finer than the game tells the GTE: it cuts matrices to 1/4096 and places to 1/64 m, which on the PS1's picture is less than
+// a pixel and at six times its size makes all that is near tremble. The game still gets the same whole numbers; the exact points
+// (psx.h, "screen points") are worked out from what they were cut from. Only while gte_fine is on. The horizon and the clouds are here, too, at all times.
+#include <algorithm>
+#include <cmath>
+#include <cstdlib>
+
+#include "addresses.h"
+#include "events.h"
+#include "gpu.h"
+#include "gte.h"
+#include "port.h"
+#include "psx.h"
+
+namespace {
+constexpr float ONE = 65536.0f;                 // the game's own numbers have 16 bits behind the point
+
+float number(u32 a) { return (float)(s32)LW(a); }
+
+// A matrix of the game goes to the GTE lying on its side
+void upright(u32 matrix, float *m)
+{
+    for (u32 row = 0; row < 3; row++)
+        for (u32 i = 0; i < 3; i++)
+            m[3 * row + i] = number(matrix + 12 * i + 4 * row) / ONE;
+}
+void turn(Ctx &c, u32 matrix)
+{
+    if (!gte_fine)
+        return;
+    float m[9];
+    upright(matrix, m);
+    gte_fine_turn(c.gte.c, m);
+}
+void move(Ctx &c, u32 place)
+{
+    if (!gte_fine)
+        return;
+    const float t[3] = {number(place) / 1024, number(place + 4) / 1024, number(place + 8) / 1024};
+    gte_fine_move(c.gte.c + 5, t);
+}
+
+// (part, workspace): the part's matrix is at +0Ch, its place before the camera at +30h. The functions for cars load them in their own ways:
+// with the screen's y downwards or upwards, in 1/64 or 1/256 m.
+void car(u32 part)
+{
+    if (!gte_fine)
+        return;
+    float m[9];
+    upright(part + 0x0C, m);
+    s32 cut[9];
+    for (u32 row = 0; row < 3; row++)
+        for (u32 i = 0; i < 3; i++)
+            cut[3 * row + i] = (s32)LW(part + 0x0C + 12 * i + 4 * row) >> 4;
+    for (int down = 0; down < 2; down++) {
+        const auto two = [&](int a, int b) { return (u32)(cut[a] & 0xFFFF) | (u32)cut[b] << 16; };
+        const u32 words[5] = {two(0, 1), two(2, 3), two(4, 5), two(6, 7), (u32)(s32)(s16)cut[8]};
+        gte_fine_turn(words, m);
+        for (u32 shift : {8u, 10u}) {
+            const float unit = (float)(1u << shift);
+            u32 place[3];
+            float t[3];
+            for (u32 i = 0; i < 3; i++) {
+                const float sign = i == 1 && down ? -1.0f : 1.0f;
+                place[i] = LW(part + 0x30 + 4 * i);
+                t[i] = sign * (float)(s32)place[i] / unit;
+                place[i] = (u32)((s32)place[i] >> shift);
+                if (i == 1 && down)
+                    place[i] = 0u - place[i];
+            }
+            gte_fine_move(place, t);
+        }
+        for (int i = 3; i < 6; i++)
+            cut[i] = -cut[i], m[i] = -m[i];
+    }
+}
+}
+
+// ---- the loaders ---------------------------------------------------------------
+void T_LoadTurn(Ctx &c);
+void T_LoadMove(Ctx &c);
+void T_LoadTurnMove(Ctx &c);
+void T_LoadMoveOnly(Ctx &c);
+void T_LoadTurnOnly(Ctx &c);
+void T_LoadTurnToo(Ctx &c);
+void N_LoadTurn(Ctx &c)                         // (matrix, where it goes)
+{
+    const u32 matrix = c.r[4];
+    T_LoadTurn(c);
+    turn(c, matrix);
+}
+void N_LoadMove(Ctx &c)                         // (place, where it goes)
+{
+    const u32 place = c.r[4];
+    T_LoadMove(c);
+    move(c, place);
+}
+void N_LoadTurnMove(Ctx &c)                     // (matrix, place or 0)
+{
+    const u32 matrix = c.r[4];
+    T_LoadTurnMove(c);                              // the place goes by the next one
+    turn(c, matrix);
+}
+void N_LoadMoveOnly(Ctx &c)
+{
+    const u32 place = c.r[4];
+    T_LoadMoveOnly(c);
+    move(c, place);
+}
+void N_LoadTurnOnly(Ctx &c)
+{
+    const u32 matrix = c.r[4];
+    T_LoadTurnOnly(c);
+    turn(c, matrix);
+}
+void N_LoadTurnToo(Ctx &c)
+{
+    const u32 matrix = c.r[4];
+    T_LoadTurnToo(c);
+    turn(c, matrix);
+}
+
+// (place, to): turns a place by the matrix in the GTE, by which it comes out in whole 1/64 m
+void T_TurnedPlace(Ctx &c);
+void N_TurnedPlace(Ctx &c)
+{
+    const u32 from = c.r[4], to = c.r[5];
+    const float v[3] = {number(from), number(from + 4), number(from + 8)};
+    T_TurnedPlace(c);
+    float m[9];
+    if (!gte_fine || !gte_fine_now(c.gte, m))
+        return;
+    for (u32 i = 0; i < 3; i++) {
+        const float moved = (float)(s32)c.gte.c[5 + i] * 1024;
+        const float is = m[3 * i] * v[0] + m[3 * i + 1] * v[1] + m[3 * i + 2] * v[2] + moved, was = number(to + 4 * i);
+        if (std::fabs(is - was) < 0x2000)       // farther than 512 m the GTE's own numbers have run over: then as it was
+            SW(to + 4 * i, (u32)(s32)std::lround(is));
+    }
+}
+
+// (view + 44h, view + 38h, how many, places in the world, [sp+10h] where they go): what lies on the ground, as the cars' shadows
+void T_PlacesInView(Ctx &c);
+void N_PlacesInView(Ctx &c)
+{
+    const u32 matrix = c.r[4], camera = c.r[5] - 0x30, count = c.r[6], places = c.r[7], to = LW(c.r[29] + 0x10);
+    T_PlacesInView(c);
+    if (!gte_fine || matrix != camera + 0x3C)
+        return;
+    float m[9];
+    upright(matrix, m);
+    for (u32 n = 0; n < count; n++) {
+        float v[3], place[3];
+        for (u32 i = 0; i < 3; i++)
+            v[i] = (float)(s32)(LW(places + 12 * n + 4 * i) - LW(camera + 4 * i)) / 1024;
+        for (u32 i = 0; i < 3; i++)
+            place[i] = m[3 * i] * v[0] + m[3 * i + 1] * v[1] + m[3 * i + 2] * v[2];
+        gte_fine_vertex((s16)LH(to + 8 * n), (s16)LH(to + 8 * n + 2), (s16)LH(to + 8 * n + 4), place);
+    }
+}
+
+// ---- the cars ------------------------------------------------------------------
+void T_CarPlain(Ctx &c);
+void T_CarNear(Ctx &c);
+void T_CarMirror(Ctx &c);
+void N_CarPlain(Ctx &c) { car(c.r[4]), T_CarPlain(c); }
+void N_CarNear(Ctx &c) { car(c.r[4]), T_CarNear(c); }
+void N_CarMirror(Ctx &c) { car(c.r[4]), T_CarMirror(c); }
+
+// ---- the sky -------------------------------------------------------------------
+// A panorama of the horizon on a ring of 16 flat pieces around the camera, and above it a dome of 16 by 4 pieces with the clouds. The PS1 puts
+// a piece's texture evenly over the screen, though one end is farther than the other, so that it does not turn as fast as the world does; of
+// the panorama it projects only the lower edge and shifts it by as many pixels as the upper one is higher in the middle; the dome lies lower
+// than it should and is shifted up again on the screen. As exact points all of it is where a camera would see it, and what is right in front
+// stays where it was.
+namespace {
+constexpr u32 GP = at(0x80125830), RING = GP + 0x9C4, LOWER = GP + 0x9D4, HEIGHT = GP + 0x9D8, FLAT_CLOUDS = GP + 0x9DC;
+constexpr u32 DOME = at(0x8010B368), NO_MOVE = at(0x800485E8), DOME_MOVE = at(0x800485F4);
+constexpr u32 LOWER_ROW = 0x7C, UPPER_ROW = 0x38, EDGE_ROW = 0xC0, DOME_POINTS = 0x38;
+
+u32 sky_workspace;                              // 0: no sky is being drawn
+float sky_turn[9];
+
+Exact seen(const Ctx &c, float x, float y, float z)
+{
+    const float *m = sky_turn;
+    const float depth = m[6] * x + m[7] * y + m[8] * z;
+    if (depth <= 0)
+        return {0, 0, 0};
+    const float q = (float)(c.gte.c[26] & 0xFFFF) / depth;
+    return {(m[0] * x + m[1] * y + m[2] * z) * q * ((float)gte_width / 4096.0f) + (float)(s32)c.gte.c[24] / ONE,
+            (m[3] * x + m[4] * y + m[5] * z) * q + (float)(s32)c.gte.c[25] / ONE, depth};
+}
+void put(u32 a, const Exact &exact)
+{
+    if (ScreenPoint *p = psx_point(a))
+        *p = {LW(a), exact};
+}
+Exact between(const Exact &a, const Exact &b, float way)
+{
+    const float za = a.z * (1 - way), zb = b.z * way, z = za + zb;
+    if (a.z <= 0 || b.z <= 0 || z <= 0)
+        return {0, 0, 0};
+    return {(a.x * za + b.x * zb) / z, (a.y * za + b.y * zb) / z, z};
+}
+}
+
+// (view, workspace)
+void T_Horizon(Ctx &c);
+void N_Horizon(Ctx &c)
+{
+    const u32 packets = c.r[5] + 4, first = LW(packets);
+    sky_workspace = c.r[5];                 // even if the picture is not drawn with them: the haze looks at the sky by its points
+    upright(c.r[4] + 0x44, sky_turn);
+    for (int i = 3; i < 6; i++)
+        sky_turn[i] = -sky_turn[i];
+    T_Horizon(c);
+    sky_workspace = 0;
+    for (u32 a = first; a < LW(packets); a += 4) {          // for the haze: this is the sky and not the world
+        ScreenPoint *p = psx_point(a);
+        if (p && p->word == LW(a) && p->exact.z > 0 && p->exact.z < SKY_FAR)
+            p->exact.z *= SKY_FAR;
+    }
+}
+
+// (to, from, towards, how far, [sp+10h] how many, [sp+14h] whether each has its own way): points on the way between two rows
+void T_HorizonRow(Ctx &c);
+void N_HorizonRow(Ctx &c)
+{
+    const u32 to = c.r[4], from = c.r[5], towards = c.r[6], way = c.r[7], count = LW(c.r[29] + 0x10), own = LW(c.r[29] + 0x14);
+    T_HorizonRow(c);
+    if (!sky_workspace)
+        return;
+    if (to == sky_workspace + EDGE_ROW)         // the first call: both edges are there
+        for (u32 i = 0; i < 17; i++) {
+            const u32 p = LW(RING) + 8 * i;
+            const float x = (s16)LH(p), z = (s16)LH(p + 4), low = number(LOWER), high = low + number(HEIGHT);
+            put(sky_workspace + LOWER_ROW + 4 * i, seen(c, x, low, z));
+            put(sky_workspace + UPPER_ROW + 4 * i, seen(c, x, high, z));
+        }
+    for (u32 i = 0; i < count; i++) {
+        const ScreenPoint *a = psx_point(from + 4 * i), *b = psx_point(towards + 4 * i);
+        if (a && b && a->word == LW(from + 4 * i) && b->word == LW(towards + 4 * i))
+            put(to + 4 * i, between(a->exact, b->exact, number(own ? way + 4 * i : way) / ONE));
+    }
+}
+
+// (workspace)
+void T_Clouds(Ctx &c);
+void N_Clouds(Ctx &c)
+{
+    const u32 workspace = c.r[4], first = LW(workspace + 4);
+    T_Clouds(c);
+    if (!sky_workspace)
+        return;
+    const bool lowered = !LW(FLAT_CLOUDS);
+    const u32 move = lowered ? DOME_MOVE : NO_MOVE;
+    Exact points[85];
+    for (u32 i = 0; i < 85; i++) {
+        const u32 p = DOME + 8 * i;
+        const float x = (float)(s16)LH(p) + number(move) / 1024, z = (float)(s16)LH(p + 4) + number(move + 8) / 1024;
+        float y = (float)(s16)LH(p + 2) + number(move + 4) / 1024;
+        if (lowered)
+            y -= number(move + 4) / 4096 / (float)(c.gte.c[26] & 0xFFFF) * std::hypot(x, z);
+        points[i] = seen(c, x, y, z);
+    }
+    // what is out of sight has no packet: they are told by their words
+    const u32 end = LW(workspace + 4);
+    u32 packet = first;
+    for (u32 n = 0; n < 64; n++) {
+        const u32 corner = n + n / 16, corners[4] = {corner + 17, corner + 18, corner, corner + 1};
+        for (u32 at = packet; at < packet + 0x40 && at + 0x24 <= end; at += 4) {
+            bool same = true;
+            for (u32 i = 0; i < 4; i++)
+                same = same && LW(at + 8 + 8 * i) == LW(workspace + DOME_POINTS + 4 * corners[i]);
+            if (!same)
+                continue;
+            for (u32 i = 0; i < 4; i++)
+                put(at + 8 + 8 * i, points[corners[i]]);
+            packet = at + 0x24;
+            break;
+        }
+    }
+}
+
+// ---- between two steps ---------------------------------------------------------
+// The race goes on in steps, 64 a second, but a phone shows 60 pictures a second: four times a second the world would go two steps at once.
+// Besides, all turn only at every other step. So while a picture is drawn the cars and the cameras are put to where they were at a moment
+// that goes on evenly, 0.7 of a step ago, taking the middle of it and of the one a step before. Then they get their own places back: the
+// race itself knows nothing of it.
+namespace {
+constexpr u32 STEPS = at(0x801083E0), CARS = at(0x800F8218), CAR_COUNT = at(0x80125F98);
+constexpr u32 CAMERA_PLACE = at(0x800F7A9C), CAMERA_TURN = at(0x800F7AB4), CAMERA_BYTES = 0x144;       // one for each player
+constexpr double STEPS_A_HALF = 32.0 * (double)VBLANK_CYCLES / (double)CPU_HZ;
+constexpr double DELAY = 0.7, MOST_DELAY = 1.6;
+
+constexpr u32 HISTORY = 8;                      // steps
+struct Mover {
+    u32 place = 0, turn = 0;                    // where the game has them, 3 and 9 words
+    s32 past[HISTORY][12];
+    u32 known = 0;
+
+    u32 word(u32 i) const { return i < 3 ? place + 4 * i : turn + 4 * (i - 3); }
+    void add(s64 step)
+    {
+        for (u32 i = 0; i < 12; i++)
+            past[step % HISTORY][i] = (s32)LW(word(i));
+        known = std::min(known + 1, HISTORY);
+    }
+    // Where it was at that step. False: nothing to go by, or it has not moved there but has been put there.
+    bool at(double step, s64 latest, double *to) const
+    {
+        const s64 before = (s64)std::floor(step), after = std::min(before + 1, latest);
+        if (before < 0 || latest - before >= (s64)known)
+            return false;
+        for (u32 i = 0; i < 12; i++) {
+            const s32 a = past[before % HISTORY][i], b = past[after % HISTORY][i];
+            const double by = (double)b - (double)a;
+            if (std::fabs(by) > (i < 3 ? 8 * 65536.0 : 32768.0))
+                return false;
+            to[i] = (double)a + by * (step - (double)before);
+        }
+        return true;
+    }
+};
+Mover movers[2 + 16];
+s64 last_step = -1;
+double moment;
+u32 moment_half;
+
+u32 mover_count() { return 2 + std::min(LW(CAR_COUNT), 16u); }
+u32 mover_place(u32 i) { return i < 2 ? CAMERA_PLACE + CAMERA_BYTES * i : LW(CARS + 4 * (i - 2)) + 0x98; }
+}
+
+void T_Step(Ctx &c);
+void N_Step(Ctx &c)
+{
+    T_Step(c);
+    const s64 step = (s32)LW(STEPS);
+    const bool goes_on = step == last_step + 1;
+    last_step = step;
+    for (u32 i = 0; step >= 0 && i < mover_count(); i++) {
+        Mover &m = movers[i];
+        const u32 place = mover_place(i);
+        if (!goes_on || m.place != place)
+            m = Mover{}, m.place = place, m.turn = i < 2 ? CAMERA_TURN + CAMERA_BYTES * i : place - 0x98 + 0xE4;
+        m.add(step);
+    }
+}
+
+// (whether the game is paused): a picture of the race, of both views if there are two
+void T_Picture(Ctx &c);
+void N_Picture(Ctx &c)
+{
+    const double latest = (double)last_step;
+    const u32 half = port_halves(), went = half - moment_half;
+    moment += went * STEPS_A_HALF;
+    moment_half = half;
+    moment += 0.01 * std::min(went, 4u) * (latest - DELAY - moment);
+    moment = std::min(std::max(moment, latest - MOST_DELAY), latest);
+    if (!gte_fine || c.r[4] || (s32)LW(STEPS) != last_step + 1)
+        return T_Picture(c);
+    const u32 count = mover_count();
+    bool moved[2 + 16];
+    u32 own[2 + 16][12];
+    for (u32 i = 0; i < count; i++) {
+        const Mover &m = movers[i];
+        double now[12], before[12];
+        moved[i] = m.place == mover_place(i) && m.at(moment, last_step, now) && m.at(moment - 1, last_step, before);
+        for (u32 k = 0; moved[i] && k < 12; k++) {
+            own[i][k] = LW(m.word(k));
+            SW(m.word(k), (u32)(s32)std::lround((now[k] + before[k]) / 2));
+        }
+    }
+    T_Picture(c);
+    for (u32 i = 0; i < count; i++)
+        for (u32 k = 0; moved[i] && k < 12; k++)
+            SW(movers[i].word(k), own[i][k]);
+}

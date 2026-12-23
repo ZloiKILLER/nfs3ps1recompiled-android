@@ -1,0 +1,33 @@
+# Disc images, the game's program and everything made from it: local only.
+*.chd
+*.bin
+*.cue
+*.iso
+*.img
+*.pbp
+*.zip
+*.7z
+/work/
+/build/
+
+# Python
+__pycache__/
+.pytest_cache/
+*.pyc
+
+# Android/Gradle build outputs and machine-specific config.
+android/local.properties
+android/.gradle/
+android/.idea/
+android/build/
+android/app/build/
+android/app/.cxx/
+
+# Signed builds and the signing key.
+APK/
+*.apk
+*.keystore
+*.jks
+
+# Working notes and investigation reports.
+/docs/

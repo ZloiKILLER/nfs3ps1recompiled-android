@@ -1,0 +1,146 @@
+# NFS III: Hot Pursuit (PS1) — Android: technical details
+
+An Android port of the PlayStation version of **Need for Speed III: Hot
+Pursuit**, made by static recompilation. The game's program is translated from
+the console's MIPS machine code to C++ on a computer, and that C++ is compiled
+for the phone. Nothing is interpreted or translated while the game runs.
+
+The launcher and the application around the game come from
+[nfs3recompiled-android](https://github.com/ZloiKILLER/nfs3recompiled-android),
+the port of the PC version.
+
+## How the port is made
+
+1. `tools/recomp/extract.py` takes the two files with the game's code (the
+   program and `FRONT.BIN`) out of a disc image and checks their SHA-256.
+2. `tools/recomp/gen.py` finds the functions and writes one C++ function for each,
+   `F_<address>(Ctx &)`, into `work/gen`. The console's registers are locals, its
+   memory is one array.
+3. Functions that talk to the hardware or draw the world are replaced by the
+   port's own: `tools/recomp/native.txt` lists them, `runtime/native_*.cpp` has
+   them. A replaced function can still call the translated one (`T_...`).
+4. `tools/recomp/tuned.txt` lists numbers inside the game's code that a setting may
+   change, such as how far away a car is still drawn.
+
+The generated code is not in the repository. It is made from your own disc.
+
+| Part | Files |
+|---|---|
+| Processor's registers, memory, helpers of the generated code | `runtime/psx.*`, `runtime/ops.h` |
+| Geometry chip (GTE) | `runtime/gte.*` |
+| Graphics chip: commands to primitives | `runtime/gpu.*` |
+| Drawing with OpenGL ES 3 and 2 | `runtime/gpu_gles.cpp`, `runtime/gpu_gles2.cpp`, `runtime/gles_common.h` |
+| Sound chip | `runtime/spu.*` |
+| BIOS functions, start, events, memory cards, movies | `runtime/bios.cpp`, `boot.cpp`, `events.*`, `memcard.*`, `movie.*` |
+| Disc images and editions | `runtime/disc.*`, `runtime/edition.cpp` |
+| World and cars farther, wider and finer | `runtime/native_world.cpp`, `runtime/native_fine.cpp` |
+| Window, pads, sound output, log | `runtime/android_main.cpp`, `runtime/journal.*` |
+| Launcher, touch controls, settings | `android/app/src/main/java/dev/nfs3ps1/port` |
+
+## Editions
+
+| Edition | Serial | Library |
+|---|---|---|
+| USA, also Greatest Hits and the Collectors' Edition | SLUS-00620 | `libmain.so` |
+| Europe, six languages | SLES-01154 | `libmain_europe.so` |
+| Japan, "Over Drivin' III" | SLPS-01593 | `libmain_japan.so` |
+
+Each has a program of its own, so each has a translation of its own. The launcher
+tells them by the serial in `SYSTEM.CNF`. The program and `FRONT.BIN` are also
+compared by CRC-32: a patched image is refused, because the code in it is not the
+translated one. The Japanese trial disc (SLPM-80298) is not supported.
+
+All addresses in the sources are those of the American edition.
+`tools/recomp/editions.py` finds the same places in the others by the code around
+them, and `places_japan.txt` has the ones it cannot find.
+
+The European edition runs at 60 beats a second here instead of 50, so it plays as
+fast as the American one.
+
+## Disc images
+
+What a file is gets decided by what is in it, not by its name.
+
+| Format | Notes |
+|---|---|
+| CHD | |
+| BIN, IMG, MDF, NRG | sectors of 2352, 2368 or 2448 bytes, or of 2336 |
+| ISO | 2048 bytes a sector; such an image has no sound for the movies |
+| PBP | one disc, not encrypted |
+| ECM | |
+| ZIP | the launcher takes the image out while importing |
+
+A CUE, CCD or MDS file only describes the image beside it and is not needed. 7z,
+RAR, CSO and ZSO are refused with a message that says why.
+
+Images are kept in `/sdcard/Android/data/dev.nfs3ps1.port/files`. They can also be
+copied there by hand.
+
+Memory cards are plain 128 KB files (`.mcr`, `.mcd`, `.mc`). The launcher also
+imports `.gme`, `.vgs` and `.mem`.
+
+## The picture
+
+Each of these has its own switch in Display, and **Make it look like the PS1**
+turns them all back.
+
+- **Resolution:** 1 to 6 times the original.
+- **No polygon jitter:** the GTE rounds points to whole pixels and textures ignore
+  depth. The port keeps the exact point beside each rounded one. The game itself
+  still gets the rounded numbers.
+- **Widescreen:** the camera's matrix is squeezed, not the finished picture, so the
+  game also keeps what is at the sides. Gauges stay at their edges.
+- **Draw distance:** 680 m or 1360 m, with every block of the track to the sides.
+  With its own switch it also applies to both halves of the split screen.
+- **Maximum detail:** the finest form of cars and scenery at any distance.
+- **True color, texture filtering, anti-aliasing.** Anti-aliasing on OpenGL ES 2
+  needs `GL_EXT_multisampled_render_to_texture`.
+- **Smooth fences and trees:** the edges inside a texture with holes are blended with
+  what is behind. Needs **No polygon jitter**.
+- **Smooth gauges:** an xBR filter for the 16-color pictures of the instruments.
+- **Soft shadows and lights:** a car's shadow and a light's glow are drawn as finer
+  meshes with soft edges.
+- **Distance haze:** its color is taken from the sky and the hills of the track.
+- **Old TV effect:** scan lines and color fringes, off by default.
+- **Frame rate:** the game thinks 30 times a second. The pictures in between are
+  drawn by the port, so a race goes the same at 30, 60 and 120.
+
+OpenGL ES 2 is the default: it is faster on the tested phone and works on more
+devices. If it cannot start, the game goes over to OpenGL ES 3.
+
+## Logs
+
+The log is `game.log` in the folder of the images. With **Debug mode** (Advanced) on
+it has everything: a line a second about pictures and sound, and one for each press.
+With it off, it is written only when the game stops with a message or crashes.
+**Data → Logs** exports or shares it as a ZIP together with information about the
+device.
+
+## Building
+
+On Windows, with Python 3, CMake, Ninja, LLVM, JDK 17, the Android SDK
+(`ANDROID_HOME`, or its path in `android/local.properties`) and NDK 28.2.13676358:
+
+```
+python tools/recomp/extract.py "path to the disc image"
+python build.py gen
+python build.py apk
+```
+
+`extract.py` takes several images. Editions whose image was not given are left out
+of the application; the American one is always needed. `gen` writes the C++ into
+`work/gen*`. `apk` builds the release for arm64-v8a and armeabi-v7a, signs it with
+the computer's Android debug key and puts it at `build/nfs3ps1.apk`.
+
+Gradle is called with `--offline`. For the first build run
+`gradlew.bat assembleRelease` once in `android`, so that it can fetch the libraries.
+
+SDL3 and libchdr are in `third_party`.
+
+## Checks
+
+`python build.py test` builds the port without a window and plays the game with it:
+menus, races to the finish, two players, saves, movies, for every edition there is.
+The disc images have to be in the project's folder for that. `python build.py
+compare` builds `gpu_compare`, which runs on a phone and compares what its graphics
+chip draws with the software renderer.

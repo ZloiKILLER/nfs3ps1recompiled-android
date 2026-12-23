@@ -1,0 +1,4 @@
+# As native.txt, but functions that only the Japanese program has: its own addresses.
+
+# The newer library puts a function of its own into the BIOS's table of devices before it looks for a file. The port has no such table.
+800C759C FirstFile

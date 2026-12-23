@@ -1,0 +1,6 @@
+# functions of the game the port calls: address name, there as G_name
+800D3E24 DecodeCodes    # libpress' DecDCTvlc (bits, codes)
+800DE180 AskPads    # the pads are asked
+8001CFE8 PadButtons    # (pad, 0 or 4) its buttons
+800CDE24 SetDispMask    # libgpu
+800CE78C PutDispEnv    # libgpu

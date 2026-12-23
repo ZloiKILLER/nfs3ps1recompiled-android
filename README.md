@@ -1,0 +1,62 @@
+# NFS III: Hot Pursuit (PS1) — Android
+
+Need for Speed III: Hot Pursuit, the 1998 PlayStation game, running natively on
+Android phones.
+
+This is not an emulator. The game's PlayStation program is translated to C++ ahead
+of time and runs on the phone's own processor. What it asked of the console (the
+graphics and sound chips, the pads, the disc, the memory cards) is answered by the
+port on SDL3 and OpenGL ES. Around it is a launcher with touch controls, two
+gamepads with split screen, widescreen races at up to 120 pictures a second, and
+an improved picture. Every improvement has its own switch, and one button brings
+back the look of the PS1.
+
+The PC version of the game is a separate project:
+[nfs3recompiled-android](https://github.com/ZloiKILLER/nfs3recompiled-android).
+
+<img src="screenshots/title.jpg" alt="the title screen" width="49%">
+<img src="screenshots/launcher.jpg" alt="the launcher" width="49%">
+<img src="screenshots/car-select.jpg" alt="choosing a car" width="49%">
+<img src="screenshots/race-touch.jpg" alt="racing on the touch controls" width="49%">
+<img src="screenshots/race-camera.jpg" alt="a widescreen race" width="49%">
+<img src="screenshots/split-screen.jpg" alt="split screen for two players" width="49%">
+<img src="screenshots/old-tv.jpg" alt="the old TV effect" width="49%">
+<img src="screenshots/display.jpg" alt="the display settings" width="49%">
+
+## What it adds
+
+- **Picture:** 240p to 1440p, true color, texture filtering, anti-aliasing, steady
+  polygons without warped textures, smooth fences, trees and gauges, soft shadows
+  and lights, distance haze, an old TV effect.
+- **View:** real widescreen without stretching, cars and scenery always in full
+  detail, draw distance two or four times the original, for two players as well.
+- **Speed:** 30, 60 or 120 pictures a second. The race itself stays the same.
+- **Controls:** on-screen buttons you can move and resize, also during a race; two
+  gamepads; Android TV remotes.
+- **Launcher:** 19 languages, several disc images side by side, import and export of
+  memory card saves, export of logs.
+
+## Playing
+
+You need:
+
+- a device with Android 6.0 or newer, an ARMv7 or ARMv8 processor, and OpenGL ES 2.0
+  graphics or better;
+- an image of your own disc: the American (SLUS-00620), European (SLES-01154) or
+  Japanese (SLPS-01593) release. CHD, BIN, ISO, IMG, PBP, ECM and ZIP files all work.
+
+1. Copy the image to the phone.
+2. Install the app from
+   [Releases](https://github.com/ZloiKILLER/nfs3ps1recompiled-android/releases),
+   open it, tap **Choose disc image** and pick the file.
+3. Play.
+
+Split screen needs a gamepad for the second player.
+
+This is an early version. It has been tested on one phone, a Galaxy S20+ with
+Android 13.
+
+How it works, building it, and the formats it reads: [TECHNICAL.md](TECHNICAL.md).
+
+Need for Speed III: Hot Pursuit is the property of Electronic Arts. This
+repository contains no game content.

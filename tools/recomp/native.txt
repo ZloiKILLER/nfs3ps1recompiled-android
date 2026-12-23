@@ -1,0 +1,94 @@
+# functions of the game the port has its own version of: address name
+
+# libetc: interrupts and the screen's beat (runtime/native_system.cpp)
+800CC300 VSync
+800CC4F4 ResetCallback
+800CC524 InterruptCallback
+800CC554 DMACallback
+800E6C64 SetRCnt
+800E6D38 StartRCnt
+800C6EE4 KernelPadPatch
+
+# libgpu: only the lowest layer, what its table at 8010DF6C points to; all above it stays the game's own (runtime/native_gpu.cpp)
+800CFF7C GpuQueue
+800CFE50 GpuControl
+800CFE8C GpuWrite
+800CFEDC GpuList
+800CFBCC GpuStore
+800CF990 GpuLoad
+800CF734 GpuClear
+800CF64C GpuClearOTagR
+800D025C GpuRunQueue
+800D0548 GpuReset
+800D06A4 GpuSync
+
+# EA's sector reader (runtime/native_disc.cpp)
+800E7688 DiscStart
+800E78CC DiscSeek
+800E7E54 DiscRead
+8003E630 MoviePlay
+
+# EA's pad driver and the memory card's start (runtime/native_system.cpp)
+800DF8E8 PadInit
+800DF908 PadStart
+800DF928 PadStop
+800C8018 CardInit
+800C8070 CardStart
+800C80A8 CardAuto
+
+# libgte's patch of the console's kernel
+800D19D0 KernelGtePatch
+
+# waits that go round in circles till an interrupt: the port sleeps in them (runtime/native_system.cpp)
+800D9964 WaitFlip
+800E70AC Delay
+800E7830 DiscReadAndWait
+800E5AC0 Service
+800F3330 SoundSent
+
+# the world's drawing: near polygons in smaller pieces (runtime/native_gpu.cpp)
+800B1168 SplitNear
+800B06C4 MiddlePoint
+
+# the race from its first picture to its last: only there the picture may be a wide one (runtime/native_gpu.cpp)
+8009C4E8 Race
+
+# finer and farther than on the PS1 (runtime/native_world.cpp)
+80066B5C TrackBlocks
+8006645C CameraMatrix
+800B1F1C Ground
+800AFB5C GroundNear
+800B16D4 GroundFar
+800B2C18 Things
+800B4AF8 FineThings
+800B55BC LitThings
+800B71CC Glow
+8009D320 Particles
+80098A04 CarsInSight
+800653E0 BlockStore
+80066F60 TrackView
+80098948 CarForms
+800A5B08 View
+800A5744 DrawMemory
+800E19A4 GiveBack
+
+# places finer than 1/64 m, the horizon and the clouds (runtime/native_fine.cpp)
+800B23CC LoadTurn
+800B2468 LoadMove
+800C4ED4 LoadTurnMove
+800C4FC4 LoadMoveOnly
+800C5298 LoadTurnOnly
+800B6AB4 LoadTurnToo
+800C504C TurnedPlace
+800C519C PlacesInView
+
+800AB06C CarPlain
+800ACC94 CarNear
+800AE7A4 CarMirror
+800B97F8 Horizon
+800B81EC HorizonRow
+800B9128 Clouds
+
+# between two steps of the race: the cars go on evenly (runtime/native_fine.cpp)
+8009BF24 Step
+800992F8 Picture
