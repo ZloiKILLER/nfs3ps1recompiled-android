@@ -47,6 +47,9 @@ final class GamePreferences
     /** The game writes all it does to game.log, not only what went wrong (runtime/journal.h). */
     static final String DEBUG = "debug_mode";
 
+    /** The launcher asks GitHub for a newer version when it starts, on unless switched off; the version the player does not want (AppUpdater). */
+    static final String UPDATE_CHECK = "update_check", UPDATE_SKIPPED = "update_skipped";
+
     /** One of Language.ALL; not there: the system's. */
     static final String LANGUAGE = "language";
 

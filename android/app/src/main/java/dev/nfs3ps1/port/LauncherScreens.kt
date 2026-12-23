@@ -5,6 +5,7 @@ import android.text.Spanned
 import android.text.format.Formatter
 import android.text.style.StyleSpan
 import androidx.activity.compose.BackHandler
+import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.focusable
@@ -12,12 +13,14 @@ import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.BoxWithConstraints
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.PaddingValues
 import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxHeight
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.offset
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.windowInsetsPadding
@@ -35,6 +38,7 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.LinearProgressIndicator
 import androidx.compose.material3.MaterialTheme
+import androidx.compose.material3.OutlinedButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
@@ -95,7 +99,7 @@ fun LauncherScreens(a: LauncherActivity) {
     }
     BackHandler(enabled = screen != Screen.Main) { back() }
     // The copying of an image ends if the system puts the application to sleep.
-    LocalView.current.keepScreenOn = ImageImport.busy
+    LocalView.current.keepScreenOn = ImageImport.busy || a.updatePercent >= 0
     LaunchedEffect(ImageImport.busy) { if (!ImageImport.busy) a.lookAround() }
     when (screen) {
         Screen.Main -> MainScreen(a) { screen = it }
@@ -122,7 +126,11 @@ fun LauncherScreens(a: LauncherActivity) {
                 }, Modifier.focusRim(RoundedCornerShape(50))) { Text(question.yes, color = GameColors.Gold, fontWeight = FontWeight.Bold) }
             },
             dismissButton = { TextButton(close, Modifier.firstFocus().focusRim(RoundedCornerShape(50))) { Text(stringResource(android.R.string.cancel), color = GameColors.MenuBlue) } },
-            text = { Text(question.text, color = GameColors.Silver) },
+            title = question.title?.let { { Text(it, color = GameColors.Silver) } },
+            text = {
+                val scroll = rememberScrollState()          // what is new in a version may be long
+                Text(question.text, Modifier.scrollBar(scroll).focusRim(RoundedCornerShape(8.dp)).focusable(scroll.maxValue > 0).verticalScroll(scroll), color = GameColors.Silver)
+            },
             containerColor = MaterialTheme.colorScheme.surfaceContainerHigh,
         )
     }
@@ -135,7 +143,7 @@ private fun MainScreen(a: LauncherActivity, open: (Screen) -> Unit) {
     BoxWithConstraints(Modifier.fillMaxSize().windowInsetsPadding(LauncherInsets).padding(24.dp)) {
         val narrow = maxWidth < NARROW
         val trouble = trouble(a)
-        val tight = trouble != null || ImageImport.busy     // room for what is said under Play
+        val tight = trouble != null || ImageImport.busy || a.update != null     // room for what is said under Play
         val card = @Composable { modifier: Modifier ->
             Column(
                 modifier
@@ -146,19 +154,21 @@ private fun MainScreen(a: LauncherActivity, open: (Screen) -> Unit) {
                     .padding(if (tight) 20.dp else 28.dp),
                 verticalArrangement = Arrangement.Center,
             ) {
-                GameTitle()
-                Spacer(Modifier.height(if (tight) 16.dp else 40.dp))
+                val title = if (a.update == null) 46 else if (trouble == null) 32 else 24
+                key(title) { GameTitle(title) }         // BasicText keeps its old size when only the limit changes
+                Spacer(Modifier.height(if (a.update != null) 10.dp else if (tight) 16.dp else 40.dp))
                 // On a new phone the way to the game begins with its image.
                 GoldButton(
                     stringResource(if (none || several) R.string.image_pick else R.string.play),
                     onClick = { if (none) a.askForImage() else if (several) open(Screen.Images) else a.startGame() },
-                    enabled = !ImageImport.busy && (none || several || a.image?.file != null && a.check?.right != false),
+                    enabled = !ImageImport.busy && a.updatePercent < 0 && (none || several || a.image?.file != null && a.check?.right != false),
                     modifier = Modifier.fillMaxWidth().firstFocus(ImageImport.busy, a.question == null),
                     height = if (tight) 56.dp else 72.dp,
                 )
                 if (tight) Spacer(Modifier.height(10.dp))
                 if (ImageImport.busy) ImportProgress()
                 else if (trouble != null) Hint(trouble, color = GameColors.Gold)
+                UpdateOffer(a)
             }
         }
         val menu = @Composable { each: Modifier ->
@@ -200,9 +210,50 @@ private fun MainScreen(a: LauncherActivity, open: (Screen) -> Unit) {
     }
 }
 
+/* A newer version: what it is and what to do about it, or how far its download is. Nothing when there is none. */
+@Composable
+private fun UpdateOffer(a: LauncherActivity) {
+    val release = a.update ?: return
+    Text(stringResource(R.string.update_available, release.version, a.versionLabel()), Modifier.padding(vertical = 6.dp), color = GameColors.Gold, fontWeight = FontWeight.Bold)
+    if (a.updatePercent >= 0) {
+        Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(12.dp)) {
+            LinearProgressIndicator(
+                progress = { a.updatePercent.coerceIn(0, 100) / 100f },
+                modifier = Modifier.weight(1f),
+                color = GameColors.Gold,
+                trackColor = GameColors.Pill,
+            )
+            Hint("${a.updatePercent}%")
+            LowButton(stringResource(android.R.string.cancel), { a.cancelUpdate() })
+        }
+    } else {
+        Row(horizontalArrangement = Arrangement.spacedBy(8.dp)) {
+            LowButton(stringResource(R.string.update_download), { a.downloadUpdate() }, Modifier.weight(1f))
+            LowButton(stringResource(R.string.update_whats_new), { a.showUpdateNotes() }, Modifier.weight(1f))
+            LowButton(stringResource(R.string.update_skip), { a.skipUpdate() }, Modifier.weight(1f))
+        }
+    }
+}
+
+/* Lower than QuietButton: the card with Play has room for one short row. */
+@Composable
+private fun LowButton(text: String, onClick: () -> Unit, modifier: Modifier = Modifier) {
+    val shape = RoundedCornerShape(50)
+    OutlinedButton(
+        onClick = onClick,
+        modifier = modifier.focusRim(shape).heightIn(min = 40.dp),
+        shape = shape,
+        border = BorderStroke(1.dp, GameColors.PillEdge),
+        contentPadding = PaddingValues(horizontal = 10.dp, vertical = 4.dp),
+    ) {
+        BasicText(text, style = TextStyle(color = GameColors.MenuBlue, fontWeight = FontWeight.SemiBold), maxLines = 1,
+            overflow = TextOverflow.Ellipsis, autoSize = TextAutoSize.StepBased(minFontSize = 9.sp, maxFontSize = 14.sp))
+    }
+}
+
 /* The name as the game's title card has it: heavy white capitals in two lines, fitted to the card's width. */
 @Composable
-private fun GameTitle() {
+private fun GameTitle(largest: Int) {
     BasicText(
         "NEED FOR SPEED III\nHOT PURSUIT",
         modifier = Modifier.fillMaxWidth(),
@@ -213,7 +264,7 @@ private fun GameTitle() {
             textAlign = TextAlign.Center,
         ),
         maxLines = 2,
-        autoSize = TextAutoSize.StepBased(minFontSize = 16.sp, maxFontSize = 46.sp),
+        autoSize = TextAutoSize.StepBased(minFontSize = 16.sp, maxFontSize = largest.sp),
     )
 }
 
@@ -817,7 +868,25 @@ private fun marked(text: CharSequence): AnnotatedString = buildAnnotatedString {
 private fun AdvancedScreen(a: LauncherActivity, onBack: () -> Unit) {
     val preferences = remember { GamePreferences.get(a) }
     var debug by remember { mutableStateOf(preferences.getBoolean(GamePreferences.DEBUG, false)) }
+    var checks by remember { mutableStateOf(preferences.getBoolean(GamePreferences.UPDATE_CHECK, true)) }
+    LaunchedEffect(Unit) { a.updateNotice = null }
     ScreenFrame(stringResource(R.string.advanced), onBack = onBack) {
+        Panel {
+            Label(stringResource(R.string.update_section))
+            Hint(stringResource(R.string.update_version, a.versionLabel()))
+            SwitchRow(
+                stringResource(R.string.update_check_at_start),
+                checks,
+                {
+                    checks = it
+                    preferences.edit().putBoolean(GamePreferences.UPDATE_CHECK, it).commit()
+                },
+                stringResource(R.string.update_check_note),
+            )
+            MenuButton(stringResource(R.string.update_check_now), { a.checkForUpdate(true) }, Modifier.fillMaxWidth())
+            a.updateNotice?.let { Hint(it, color = GameColors.Gold) }
+            UpdateOffer(a)
+        }
         Panel {
             SwitchRow(
                 stringResource(R.string.debug),

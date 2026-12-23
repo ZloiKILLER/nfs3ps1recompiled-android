@@ -576,23 +576,43 @@ const uint8_t *list_host(uint32_t address)
 }
 }
 
+// Whether polygons are to know how deep they lie
+static bool wants_depth() { return use_exact || extras.haze || extras.soft_lights; }
+
+// A wide picture needs the points too: by them the world is told from what is flat.
+static void points_wanted()
+{
+    static bool used = false;
+    const bool wanted = wants_depth() || wide < 1;
+    if (wanted && !gte_points && used)
+        memset(static_cast<void *>(g_points), 0, sizeof g_points);         // those of long ago
+    used |= wanted;
+    gte_points = wanted;
+}
+
 void gpu_init(GpuBackend *b)
 {
     backend = b;
     memset(env, 0, sizeof env);
     pending.clear();
     pictures.clear();
+    points_wanted();
 }
 
 GpuBackend *gpu_backend() { return backend; }
 
-void gpu_exact(bool on) { use_exact = gte_fine = on; }
-void gpu_extras(const GpuExtras &e) { extras = e; }
+void gpu_exact(bool on)
+{
+    use_exact = gte_fine = on;
+    points_wanted();
+}
+void gpu_extras(const GpuExtras &e)
+{
+    extras = e;
+    points_wanted();
+}
 void gpu_haze_depth(float depth) { haze.depth = depth; }
 void gpu_load_memory(const uint16_t *vram) { memcpy(memory, vram, sizeof memory); }
-// Whether polygons are to know how deep they lie
-static bool wants_depth() { return use_exact || extras.haze || extras.soft_lights; }
-
 void (*gpu_listener)(const uint32_t *words, int count, const Exact *exact);
 
 void gpu_gp0(const uint32_t *words, int count, const Exact *exact)
@@ -765,6 +785,7 @@ Picture *picture_at(int x, int y)
 void gpu_wide(float width)
 {
     wide = std::min(std::max(width, 0.25f), 1.0f);         // the window may change in the middle of a view: the GTE learns of it at the next
+    points_wanted();
 }
 void gpu_wide_view(bool mirror) { gte_width = racing && !mirror ? (int)lroundf(wide * 4096) : 4096; }
 void gpu_wide_race(bool on)
@@ -886,6 +907,9 @@ void gpu_list(uint32_t address)
 {
     if (racing && wide < 1)
         return wide_list(address);
+    // Most of a list are the depths at which there is nothing, thousands of them: these two are not to be made anew for each.
+    static uint32_t words[255];
+    static Exact exact[255];
     for (int nodes = 0;; nodes++) {
         if (nodes >= 0x100000)
             psx_fatal(nullptr, "GPU: a list that never ends, at %08X", address);
@@ -894,9 +918,7 @@ void gpu_list(uint32_t address)
             psx_fatal(nullptr, "GPU: a list at %08X, which is not in memory", address);
         uint32_t header;
         memcpy(&header, host, 4);
-        uint32_t words[255];
-        Exact exact[255];
-        int count = (int)(header >> 24);
+        const int count = (int)(header >> 24);
         for (int i = 0; i < count; i++) {
             const uint8_t *word = list_host(address + 4 + 4 * i);
             if (!word)
@@ -907,7 +929,8 @@ void gpu_list(uint32_t address)
                 exact[i] = p.word == words[i] ? p.exact : Exact{};
             }
         }
-        gpu_gp0(words, count, wants_depth() ? exact : nullptr);
+        if (count)
+            gpu_gp0(words, count, wants_depth() ? exact : nullptr);
         address = header & 0xFFFFFF;
         if (address == 0xFFFFFF) {
             const GpuStyle s = style_now();

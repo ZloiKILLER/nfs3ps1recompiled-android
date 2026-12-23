@@ -175,6 +175,25 @@
     <string name="language_system">Systeemstandaard</string>
     <string name="language_note">Dit verandert alleen de taal van de launcher. De taal van de game hangt af van je disc.</string>
 
+    <string name="update_section">Updates</string>
+    <string name="update_available">Versie %1$s is uit (je hebt %2$s)</string>
+    <string name="update_title">Nieuw in %1$s</string>
+    <string name="update_whats_new">Wat is er nieuw</string>
+    <string name="update_download">Downloaden</string>
+    <string name="update_skip">Overslaan</string>
+    <string name="update_no_notes">Deze versie heeft geen beschrijving.</string>
+    <string name="update_failed">Updaten mislukt: %1$s</string>
+    <string name="update_wrong_file">Het gedownloade bestand is geen update van deze app</string>
+    <string name="update_permission_title">Updates laten installeren</string>
+    <string name="update_permission_message">Android vraagt één keer of de launcher apps mag installeren. Sta het toe op het volgende scherm en kom terug: de update gaat dan verder. Je schijfkopieën en saves blijven staan.</string>
+    <string name="update_permission_open">Instellingen openen</string>
+    <string name="update_version">Versie %1$s</string>
+    <string name="update_check_at_start">Bij het openen naar updates zoeken</string>
+    <string name="update_check_note">Eén keer per dag, bij de releases van het project op GitHub.</string>
+    <string name="update_check_now">Nu zoeken</string>
+    <string name="update_checking">Zoeken naar updates…</string>
+    <string name="update_check_failed">Zoeken naar updates mislukt: %1$s</string>
+    <string name="update_none">Je hebt de nieuwste versie.</string>
     <string name="debug">Debugmodus</string>
     <string name="debug_note">Houdt een uitgebreid log bij van alles wat de game doet, ook knoppen die je indrukt en de framerate. Staat dit uit, dan worden alleen crashes vastgelegd. Gaat in zodra je de game opnieuw start.</string>
     <string name="debug_file">Je kunt het log exporteren of versturen via Gegevens → Logs.</string>
@@ -209,7 +228,7 @@
     <string name="help_better_title">Mooiere graphics</string>
     <string name="help_better"><b>Geen trillende polygonen</b> – geen wiebelende modellen en vervormde textures meer.\n<b>True color</b> – vloeiende kleurovergangen zonder banden.\n<b>Texturefiltering</b> – geen blokkerige textures van dichtbij.\n<b>Anti-aliasing</b> – geen kartelrandjes.\n<b>Gladde hekken en bomen</b> – geen rafelranden, ook niet van dichtbij.\n<b>Gladde meters</b> – strakke contouren voor snelheidsmeter, tijden en kaart.\n<b>Zachte schaduwen en lichten</b> – geen harde randen aan schaduwen en lichtgloed.\n<b>Nevel in de verte</b> – de weg en de heuvels vervagen zachtjes in de verte.\n<b>Oude-tv-effect</b> – beeldlijnen en kleurranden, zoals op een oude beeldbuis.\n<b>Maximale details</b> – auto\'s en omgeving in de verte zien er net zo goed uit als dichtbij.\n<b>Zichtafstand</b> – kijk twee of vier keer zo ver vooruit.\n<b>Verder zicht met z\'n tweeën</b> – dezelfde zichtafstand op een gesplitst scherm.\n\n<b>Originele PS1-look</b> zet dit allemaal uit.</string>
     <string name="help_data"><b>Disc-images</b> – images toevoegen, kiezen, hernoemen of verwijderen.\n<b>Saves</b> – saves uit een emulator importeren of een back-up van je eigen saves maken.\n<b>Logs</b> – stuur ze naar de ontwikkelaar als er iets misgaat.\n\nVerwijder je de app, dan ben je ook je images en saves kwijt. Maak dus eerst een back-up van je saves.</string>
-    <string name="help_advanced"><b>Debugmodus</b> – houdt een uitgebreid log bij om problemen op te sporen. Om te spelen heb je dit niet nodig.</string>
+    <string name="help_advanced"><b>Updates</b> – eén keer per dag, bij de releases van het project op GitHub.\n<b>Debugmodus</b> – houdt een uitgebreid log bij om problemen op te sporen. Om te spelen heb je dit niet nodig.</string>
     <string name="help_trouble_title">Problemen oplossen</string>
     <string name="help_trouble"><b>De game is traag of het apparaat wordt heet.</b> Verlaag de resolutie, ga naar 60 of 30 fps en zet anti-aliasing en texturefiltering uit.\n\n<b>Het beeld klopt niet.</b> Probeer de andere versie van OpenGL ES.\n\n<b>Het importeren van de image lukt niet.</b> Controleer of het de PS1-game is en niet die voor de pc.\n\n<b>De game crasht.</b> Zet de debugmodus aan, speel tot het weer gebeurt en stuur de logs naar de ontwikkelaar.</string>
 </resources>

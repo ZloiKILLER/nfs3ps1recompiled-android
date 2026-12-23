@@ -175,6 +175,25 @@
     <string name="language_system">Język systemu</string>
     <string name="language_note">Zmienia tylko język launchera. Język gry zależy od twojej płyty.</string>
 
+    <string name="update_section">Aktualizacje</string>
+    <string name="update_available">Wyszła wersja %1$s (masz %2$s)</string>
+    <string name="update_title">Co nowego w %1$s</string>
+    <string name="update_whats_new">Co nowego</string>
+    <string name="update_download">Pobierz</string>
+    <string name="update_skip">Pomiń</string>
+    <string name="update_no_notes">Ta wersja nie ma opisu.</string>
+    <string name="update_failed">Aktualizacja się nie udała: %1$s</string>
+    <string name="update_wrong_file">Pobrany plik nie jest aktualizacją tej aplikacji</string>
+    <string name="update_permission_title">Zezwól na instalowanie aktualizacji</string>
+    <string name="update_permission_message">Android pyta raz, czy launcher może instalować aplikacje. Zezwól na to na następnym ekranie i wróć, a aktualizacja pójdzie dalej. Obrazy płyt i zapisy zostaną na miejscu.</string>
+    <string name="update_permission_open">Otwórz ustawienia</string>
+    <string name="update_version">Wersja %1$s</string>
+    <string name="update_check_at_start">Sprawdzaj aktualizacje po uruchomieniu</string>
+    <string name="update_check_note">Raz dziennie, wśród wydań projektu na GitHubie.</string>
+    <string name="update_check_now">Sprawdź teraz</string>
+    <string name="update_checking">Szukam aktualizacji…</string>
+    <string name="update_check_failed">Nie udało się sprawdzić aktualizacji: %1$s</string>
+    <string name="update_none">Masz najnowszą wersję.</string>
     <string name="debug">Tryb debugowania</string>
     <string name="debug_note">Zapisuje szczegółowy log wszystkiego, co robi gra, łącznie z naciśnięciami przycisków i FPS. Gdy jest wyłączony, do logu trafiają tylko crashe. Zadziała po ponownym uruchomieniu gry.</string>
     <string name="debug_file">Log możesz wyeksportować lub wysłać w Dane → Logi.</string>
@@ -209,7 +228,7 @@
     <string name="help_better_title">Lepsza grafika</string>
     <string name="help_better"><b>Bez drgania modeli</b> – modele się nie trzęsą, a tekstury nie falują.\n<b>True Color</b> – płynne cieniowanie bez pasów.\n<b>Filtrowanie tekstur</b> – koniec z kwadratami z bliska.\n<b>Wygładzanie krawędzi</b> – bez „schodków”.\n<b>Gładkie płoty i drzewa</b> – bez poszarpanych krawędzi, nawet z bliska.\n<b>Gładkie wskaźniki</b> – czyste kontury prędkościomierza, czasów i mapy.\n<b>Miękkie cienie i światła</b> – cienie i poświata bez ostrych krawędzi.\n<b>Mgiełka w oddali</b> – droga i wzgórza łagodnie rozpływają się w oddali.\n<b>Efekt starego telewizora</b> – linie i kolorowe obwódki, jak na starym telewizorze.\n<b>Maksymalne detale</b> – dalekie auta i otoczenie wyglądają tak dobrze jak bliskie.\n<b>Zasięg rysowania</b> – widzisz trasę dwa lub cztery razy dalej.\n<b>Dalszy widok dla dwojga</b> – ten sam zasięg na podzielonym ekranie.\n\n<b>Wygląd jak na PS1</b> wyłącza to wszystko.</string>
     <string name="help_data"><b>Obrazy płyt</b> – dodawanie, wybieranie, zmiana nazwy i usuwanie.\n<b>Zapisy gry</b> – wgrywanie zapisów z emulatora i kopia własnych.\n<b>Logi</b> – wyślij je autorowi, jeśli coś nie działa.\n\nOdinstalowanie aplikacji usunie też obrazy i zapisy. Najpierw zrób kopię zapisów.</string>
-    <string name="help_advanced"><b>Tryb debugowania</b> – szczegółowy log, który pomaga namierzyć błędy. Do samej gry nie jest potrzebny.</string>
+    <string name="help_advanced"><b>Aktualizacje</b> – raz dziennie, wśród wydań projektu na GitHubie.\n<b>Tryb debugowania</b> – szczegółowy log, który pomaga namierzyć błędy. Do samej gry nie jest potrzebny.</string>
     <string name="help_trouble_title">Rozwiązywanie problemów</string>
     <string name="help_trouble"><b>Gra się tnie albo urządzenie mocno się grzeje.</b> Zmniejsz rozdzielczość, przełącz na 60 lub 30 FPS i wyłącz wygładzanie krawędzi oraz filtrowanie tekstur.\n\n<b>Obraz wygląda źle.</b> Wypróbuj drugą wersję OpenGL ES.\n\n<b>Nie da się dodać obrazu.</b> Upewnij się, że to gra z PS1, a nie z PC.\n\n<b>Gra się wysypuje.</b> Włącz tryb debugowania, doprowadź do crasha jeszcze raz i wyślij logi autorowi.</string>
 </resources>

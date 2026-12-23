@@ -175,6 +175,25 @@
     <string name="language_system">Rendszer nyelve</string>
     <string name="language_note">Csak az indító nyelve változik. A játék nyelve a lemeztől függ.</string>
 
+    <string name="update_section">Frissítések</string>
+    <string name="update_available">Megjelent a(z) %1$s verzió (neked %2$s van)</string>
+    <string name="update_title">A(z) %1$s újdonságai</string>
+    <string name="update_whats_new">Újdonságok</string>
+    <string name="update_download">Letöltés</string>
+    <string name="update_skip">Kihagyás</string>
+    <string name="update_no_notes">Ehhez a verzióhoz nincs leírás.</string>
+    <string name="update_failed">A frissítés nem sikerült: %1$s</string>
+    <string name="update_wrong_file">A letöltött fájl nem ennek az appnak a frissítése</string>
+    <string name="update_permission_title">Frissítések telepítésének engedélyezése</string>
+    <string name="update_permission_message">Az Android egyszer megkérdezi, hogy a launcher telepíthet-e appokat. Engedélyezd a következő képernyőn, majd gyere vissza: a frissítés folytatódik. A lemezképek és a mentések a helyükön maradnak.</string>
+    <string name="update_permission_open">Beállítások megnyitása</string>
+    <string name="update_version">%1$s verzió</string>
+    <string name="update_check_at_start">Frissítés keresése indításkor</string>
+    <string name="update_check_note">Naponta egyszer, a projekt GitHub-kiadásai között.</string>
+    <string name="update_check_now">Keresés most</string>
+    <string name="update_checking">Frissítés keresése…</string>
+    <string name="update_check_failed">Nem sikerült frissítést keresni: %1$s</string>
+    <string name="update_none">A legújabb verziót használod.</string>
     <string name="debug">Hibakereső mód</string>
     <string name="debug_note">Részletes naplót vezet mindenről, amit a játék csinál, a gombnyomásokat és a képkockaszámot is beleértve. Kikapcsolva csak az összeomlásokat rögzíti. A játék következő indításakor lép életbe.</string>
     <string name="debug_file">A naplót itt exportálhatod vagy küldheted el: Adatok → Naplók.</string>
@@ -209,7 +228,7 @@
     <string name="help_better_title">Szebb grafika</string>
     <string name="help_better"><b>Remegésmentes poligonok</b> – nem remegnek a modellek, nem torzulnak a textúrák.\n<b>24 bites színek</b> – sima átmenetek, színsávok nélkül.\n<b>Textúraszűrés</b> – közelről sem kockásak a textúrák.\n<b>Élsimítás</b> – nincsenek recés szélek.\n<b>Sima kerítések és fák</b> – közelről sincs szaggatott szélük.\n<b>Sima műszerek</b> – sima körvonalú sebességmérő, időmérők és térkép.\n<b>Lágy árnyékok és fények</b> – éles szélek nélküli árnyékok és fények.\n<b>Pára a távolban</b> – az út és a dombok lágyan elhalványulnak a távolban.\n<b>Régi tévé hatás</b> – képsorok és színes szegélyek, mint egy régi tévén.\n<b>Maximális részletesség</b> – a távoli autók és a táj ugyanolyan szépek, mint a közeliek.\n<b>Látótávolság</b> – kétszer vagy négyszer messzebb látod a pályát.\n<b>Nagyobb látótáv kettőnek</b> – ugyanaz a látótávolság osztott képernyőn is.\n\nAz <b>Olyan, mint a PS1-en</b> gomb mindezt kikapcsolja.</string>
     <string name="help_data"><b>Lemezképek</b> – lemezképek hozzáadása, kiválasztása, átnevezése vagy törlése.\n<b>Mentések</b> – mentések importálása emulátorból, vagy a sajátjaid biztonsági mentése.\n<b>Naplók</b> – küldd el őket a fejlesztőnek, ha valami elromlik.\n\nHa törlöd az alkalmazást, a lemezképek és a mentések is törlődnek. Előtte mentsd ki a mentéseidet.</string>
-    <string name="help_advanced"><b>Hibakereső mód</b> – részletes napló a hibák felderítéséhez. A játékhoz nincs rá szükség.</string>
+    <string name="help_advanced"><b>Frissítések</b> – naponta egyszer, a projekt GitHub-kiadásai között.\n<b>Hibakereső mód</b> – részletes napló a hibák felderítéséhez. A játékhoz nincs rá szükség.</string>
     <string name="help_trouble_title">Hibaelhárítás</string>
     <string name="help_trouble"><b>Lassú a játék, vagy forrósodik az eszköz.</b> Vedd lejjebb a felbontást, válts 60 vagy 30 fps-re, és kapcsold ki az élsimítást és a textúraszűrést.\n\n<b>Hibás a kép.</b> Próbáld ki a másik OpenGL ES verziót.\n\n<b>A lemezkép nem importálható.</b> Ellenőrizd, hogy a PS1-es játék-e, nem a PC-s.\n\n<b>Összeomlik a játék.</b> Kapcsold be a hibakereső módot, idézd elő újra a hibát, és küldd el a naplókat a fejlesztőnek.</string>
 </resources>

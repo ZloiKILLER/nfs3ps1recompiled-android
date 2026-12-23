@@ -175,6 +175,25 @@
     <string name="language_system">Lingua di sistema</string>
     <string name="language_note">Cambia solo la lingua del launcher. Quella del gioco dipende dal tuo disco.</string>
 
+    <string name="update_section">Aggiornamenti</string>
+    <string name="update_available">È uscita la versione %1$s (hai la %2$s)</string>
+    <string name="update_title">Novità della %1$s</string>
+    <string name="update_whats_new">Novità</string>
+    <string name="update_download">Scarica</string>
+    <string name="update_skip">Salta</string>
+    <string name="update_no_notes">Questa versione non ha una descrizione.</string>
+    <string name="update_failed">Aggiornamento non riuscito: %1$s</string>
+    <string name="update_wrong_file">Il file scaricato non è un aggiornamento di questa app</string>
+    <string name="update_permission_title">Consenti di installare gli aggiornamenti</string>
+    <string name="update_permission_message">Android chiede una sola volta se il launcher può installare app. Consentilo nella schermata successiva e torna qui: l\'aggiornamento continuerà. Immagini disco e salvataggi restano al loro posto.</string>
+    <string name="update_permission_open">Apri impostazioni</string>
+    <string name="update_version">Versione %1$s</string>
+    <string name="update_check_at_start">Cerca aggiornamenti all\'avvio</string>
+    <string name="update_check_note">Una volta al giorno, tra le release del progetto su GitHub.</string>
+    <string name="update_check_now">Cerca ora</string>
+    <string name="update_checking">Cerco aggiornamenti…</string>
+    <string name="update_check_failed">Impossibile cercare aggiornamenti: %1$s</string>
+    <string name="update_none">Hai l\'ultima versione.</string>
     <string name="debug">Modalità debug</string>
     <string name="debug_note">Registra un log dettagliato di tutto quello che fa il gioco, compresi i tasti premuti e il frame rate. Se è disattivata, vengono registrati solo i crash. Vale dal prossimo avvio del gioco.</string>
     <string name="debug_file">Puoi esportare o inviare il log da Dati → Log.</string>
@@ -209,7 +228,7 @@
     <string name="help_better_title">Grafica migliorata</string>
     <string name="help_better"><b>Poligoni senza tremolio</b> – i modelli non tremano e le texture non si deformano.\n<b>True color</b> – sfumature morbide, senza bande.\n<b>Filtro texture</b> – niente più pixelloni da vicino.\n<b>Antialiasing</b> – niente bordi seghettati.\n<b>Recinzioni e alberi lisci</b> – niente bordi frastagliati, nemmeno da vicino.\n<b>Strumenti nitidi</b> – contorni puliti per tachimetro, tempi e mappa.\n<b>Ombre e luci morbide</b> – ombre e aloni senza bordi netti.\n<b>Foschia in lontananza</b> – strada e colline sfumano dolcemente in lontananza.\n<b>Effetto vecchia TV</b> – righe e aloni di colore, come su una vecchia TV.\n<b>Dettaglio massimo</b> – auto e paesaggio lontani sono curati come quelli vicini.\n<b>Distanza visiva</b> – vedi la pista due o quattro volte più lontano.\n<b>Più distanza in due</b> – la stessa distanza a schermo diviso.\n\n<b>Aspetto originale PS1</b> disattiva tutto questo.</string>
     <string name="help_data"><b>Immagini disco</b> – aggiungi, scegli, rinomina o elimina le immagini.\n<b>Salvataggi</b> – importali da un emulatore o fai una copia dei tuoi.\n<b>Log</b> – mandali allo sviluppatore se qualcosa non va.\n\nSe disinstalli l\'app, vengono eliminati anche immagini e salvataggi. Prima fai una copia dei salvataggi.</string>
-    <string name="help_advanced"><b>Modalità debug</b> – tiene un log dettagliato per scovare i problemi. Per giocare non serve.</string>
+    <string name="help_advanced"><b>Aggiornamenti</b> – una volta al giorno, tra le release del progetto su GitHub.\n<b>Modalità debug</b> – tiene un log dettagliato per scovare i problemi. Per giocare non serve.</string>
     <string name="help_trouble_title">Risoluzione dei problemi</string>
     <string name="help_trouble"><b>Il gioco va lento o il dispositivo scalda.</b> Abbassa la risoluzione, passa a 60 o 30 fps e disattiva antialiasing e filtro texture.\n\n<b>La grafica si vede male.</b> Prova l\'altra versione di OpenGL ES.\n\n<b>L\'immagine disco non si importa.</b> Controlla che sia il gioco per PS1 e non quello per PC.\n\n<b>Il gioco va in crash.</b> Attiva la modalità debug, fai ricapitare il problema e manda i log allo sviluppatore.</string>
 </resources>

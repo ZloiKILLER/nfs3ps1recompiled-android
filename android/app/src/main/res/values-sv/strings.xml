@@ -175,6 +175,25 @@
     <string name="language_system">Systemspråk</string>
     <string name="language_note">Ändrar bara språket i launchern. Spelets språk beror på din skiva.</string>
 
+    <string name="update_section">Uppdateringar</string>
+    <string name="update_available">Version %1$s är ute (du har %2$s)</string>
+    <string name="update_title">Nytt i %1$s</string>
+    <string name="update_whats_new">Nyheter</string>
+    <string name="update_download">Ladda ner</string>
+    <string name="update_skip">Hoppa över</string>
+    <string name="update_no_notes">Den här versionen har ingen beskrivning.</string>
+    <string name="update_failed">Uppdateringen misslyckades: %1$s</string>
+    <string name="update_wrong_file">Den nedladdade filen är ingen uppdatering av den här appen</string>
+    <string name="update_permission_title">Tillåt att uppdateringar installeras</string>
+    <string name="update_permission_message">Android frågar en gång om launchern får installera appar. Tillåt det på nästa skärm och kom tillbaka, så fortsätter uppdateringen. Dina skivavbilder och sparfiler ligger kvar.</string>
+    <string name="update_permission_open">Öppna inställningar</string>
+    <string name="update_version">Version %1$s</string>
+    <string name="update_check_at_start">Sök efter uppdateringar vid start</string>
+    <string name="update_check_note">En gång om dagen, bland projektets versioner på GitHub.</string>
+    <string name="update_check_now">Sök nu</string>
+    <string name="update_checking">Söker efter uppdateringar…</string>
+    <string name="update_check_failed">Det gick inte att söka efter uppdateringar: %1$s</string>
+    <string name="update_none">Du har den senaste versionen.</string>
     <string name="debug">Felsökningsläge</string>
     <string name="debug_note">Sparar en detaljerad logg över allt spelet gör, även knapptryckningar och bildfrekvens. När läget är av loggas bara krascher. Börjar gälla nästa gång du startar spelet.</string>
     <string name="debug_file">Du kan exportera eller skicka loggen under Data → Loggar.</string>
@@ -209,7 +228,7 @@
     <string name="help_better_title">Snyggare grafik</string>
     <string name="help_better"><b>Inget polygondarr</b> – modellerna darrar inte och texturerna vrider sig inte.\n<b>True color</b> – mjuka färgövergångar utan ränder.\n<b>Texturfiltrering</b> – inga kantiga texturer på nära håll.\n<b>Kantutjämning</b> – inga hackiga kanter.\n<b>Släta staket och träd</b> – inga trasiga kanter, inte ens på nära håll.\n<b>Släta mätare</b> – rena konturer på hastighetsmätare, tider och karta.\n<b>Mjuka skuggor och ljus</b> – inga hårda kanter på skuggor och ljussken.\n<b>Dis i fjärran</b> – vägen och kullarna tonar mjukt bort i fjärran.\n<b>Gammal tv-effekt</b> – bildlinjer och färgkanter, som på en gammal tjock-tv.\n<b>Maximal detaljnivå</b> – bilar och omgivningar långt bort ser lika bra ut som nära.\n<b>Ritavstånd</b> – se två eller fyra gånger längre fram längs banan.\n<b>Längre sikt för två</b> – samma ritavstånd på delad skärm.\n\n<b>Utseende som på PS1</b> stänger av allt det här.</string>
     <string name="help_data"><b>Skivavbilder</b> – lägg till, välj, byt namn på eller ta bort avbilder.\n<b>Sparfiler</b> – importera sparfiler från en emulator eller säkerhetskopiera dina egna.\n<b>Loggar</b> – skicka dem till utvecklaren om något krånglar.\n\nOm du avinstallerar appen försvinner även dina avbilder och sparfiler. Säkerhetskopiera sparfilerna först.</string>
-    <string name="help_advanced"><b>Felsökningsläge</b> – sparar en detaljerad logg för att spåra problem. Du behöver det inte för att spela.</string>
+    <string name="help_advanced"><b>Uppdateringar</b> – en gång om dagen, bland projektets versioner på GitHub.\n<b>Felsökningsläge</b> – sparar en detaljerad logg för att spåra problem. Du behöver det inte för att spela.</string>
     <string name="help_trouble_title">Felsökning</string>
     <string name="help_trouble"><b>Spelet går segt eller enheten blir varm.</b> Sänk upplösningen, byt till 60 eller 30 fps och stäng av kantutjämning och texturfiltrering.\n\n<b>Bilden ser konstig ut.</b> Testa den andra versionen av OpenGL ES.\n\n<b>Avbilden går inte att importera.</b> Kontrollera att det är PS1-spelet och inte PC-versionen.\n\n<b>Spelet kraschar.</b> Slå på felsökningsläget, spela tills det händer igen och skicka loggarna till utvecklaren.</string>
 </resources>

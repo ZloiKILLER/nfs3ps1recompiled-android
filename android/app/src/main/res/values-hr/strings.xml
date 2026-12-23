@@ -175,6 +175,25 @@
     <string name="language_system">Jezik sustava</string>
     <string name="language_note">Mijenja samo jezik launchera. Jezik igre ovisi o tvom disku.</string>
 
+    <string name="update_section">Ažuriranja</string>
+    <string name="update_available">Izašla je verzija %1$s (imaš %2$s)</string>
+    <string name="update_title">Novo u verziji %1$s</string>
+    <string name="update_whats_new">Što je novo</string>
+    <string name="update_download">Preuzmi</string>
+    <string name="update_skip">Preskoči</string>
+    <string name="update_no_notes">Ova verzija nema opis.</string>
+    <string name="update_failed">Ažuriranje nije uspjelo: %1$s</string>
+    <string name="update_wrong_file">Preuzeta datoteka nije ažuriranje ove aplikacije</string>
+    <string name="update_permission_title">Dopusti instaliranje ažuriranja</string>
+    <string name="update_permission_message">Android jednom pita smije li launcher instalirati aplikacije. Dopusti to na sljedećem zaslonu i vrati se: ažuriranje će se nastaviti. Slike diska i spremljene igre ostaju na mjestu.</string>
+    <string name="update_permission_open">Otvori postavke</string>
+    <string name="update_version">Verzija %1$s</string>
+    <string name="update_check_at_start">Traži ažuriranja pri pokretanju</string>
+    <string name="update_check_note">Jednom dnevno, među izdanjima projekta na GitHubu.</string>
+    <string name="update_check_now">Provjeri sada</string>
+    <string name="update_checking">Tražim ažuriranja…</string>
+    <string name="update_check_failed">Provjera ažuriranja nije uspjela: %1$s</string>
+    <string name="update_none">Imaš najnoviju verziju.</string>
     <string name="debug">Debug način rada</string>
     <string name="debug_note">U log se detaljno zapisuje sve što igra radi, uključujući pritiske tipki i FPS. Kad je isključen, bilježe se samo rušenja. Vrijedi od sljedećeg pokretanja igre.</string>
     <string name="debug_file">Log možeš izvesti ili poslati u Podaci → Logovi.</string>
@@ -209,7 +228,7 @@
     <string name="help_better_title">Ljepša grafika</string>
     <string name="help_better"><b>Bez podrhtavanja modela</b> – modeli se ne tresu i teksture se ne krive.\n<b>True Color</b> – glatko sjenčanje bez pruga.\n<b>Filtriranje tekstura</b> – nema kockica izbliza.\n<b>Zaglađivanje rubova</b> – nema nazubljenih rubova.\n<b>Glatke ograde i drveće</b> – bez iskrzanih rubova, čak i izbliza.\n<b>Glatki instrumenti</b> – glatki obrisi brzinomjera, vremena i karte.\n<b>Meke sjene i svjetla</b> – sjene i sjaj svjetala bez oštrih rubova.\n<b>Izmaglica u daljini</b> – cesta i brda blago se gube u daljini.\n<b>Efekt starog televizora</b> – linije i obojeni rubovi, kao na starom televizoru.\n<b>Maksimalni detalji</b> – udaljeni auti i okoliš izgledaju jednako dobro kao bliski.\n<b>Udaljenost iscrtavanja</b> – stazu vidiš dva ili četiri puta dalje.\n<b>Veća udaljenost za dvoje</b> – ista udaljenost i na podijeljenom zaslonu.\n\n<b>Izgled kao na PS1</b> sve to isključuje.</string>
     <string name="help_data"><b>Slike diska</b> – dodavanje, odabir, preimenovanje i brisanje.\n<b>Spremljene igre</b> – uvoz iz emulatora ili sigurnosna kopija tvojih.\n<b>Logovi</b> – pošalji ih programeru ako nešto ne radi.\n\nDeinstaliraš li aplikaciju, brišu se i slike i spremljene igre. Prije toga napravi kopiju.</string>
-    <string name="help_advanced"><b>Debug način rada</b> – detaljan log koji pomaže pronaći greške. Za igranje ti ne treba.</string>
+    <string name="help_advanced"><b>Ažuriranja</b> – jednom dnevno, među izdanjima projekta na GitHubu.\n<b>Debug način rada</b> – detaljan log koji pomaže pronaći greške. Za igranje ti ne treba.</string>
     <string name="help_trouble_title">Rješavanje problema</string>
     <string name="help_trouble"><b>Igra je spora ili se uređaj jako grije.</b> Smanji rezoluciju, prebaci na 60 ili 30 FPS i isključi zaglađivanje rubova i filtriranje tekstura.\n\n<b>Slika izgleda čudno.</b> Probaj drugu verziju OpenGL ES-a.\n\n<b>Slika diska se ne da dodati.</b> Provjeri je li to igra za PS1, a ne za PC.\n\n<b>Igra se ruši.</b> Uključi debug način rada, ponovi ono od čega se srušila i pošalji logove programeru.</string>
 </resources>

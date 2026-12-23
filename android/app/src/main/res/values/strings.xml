@@ -189,6 +189,25 @@
     <string name="language_note">This only changes the launcher. The language of the game depends on your disc.</string>
 
     <!-- Advanced -->
+    <string name="update_section">Updates</string>
+    <string name="update_available">Version %1$s is out (you have %2$s)</string>
+    <string name="update_title">What\'s new in %1$s</string>
+    <string name="update_whats_new">What\'s new</string>
+    <string name="update_download">Download</string>
+    <string name="update_skip">Skip</string>
+    <string name="update_no_notes">This version has no notes.</string>
+    <string name="update_failed">Update failed: %1$s</string>
+    <string name="update_wrong_file">The downloaded file isn\'t an update for this app</string>
+    <string name="update_permission_title">Allow installing updates</string>
+    <string name="update_permission_message">Android asks once whether the launcher may install apps. Allow it on the next screen and come back: the update will continue. Your disc images and saves stay in place.</string>
+    <string name="update_permission_open">Open settings</string>
+    <string name="update_version">Version %1$s</string>
+    <string name="update_check_at_start">Check for updates on launch</string>
+    <string name="update_check_note">Once a day, from the project\'s releases on GitHub.</string>
+    <string name="update_check_now">Check now</string>
+    <string name="update_checking">Checking for updates…</string>
+    <string name="update_check_failed">Couldn\'t check for updates: %1$s</string>
+    <string name="update_none">You have the latest version.</string>
     <string name="debug">Debug mode</string>
     <string name="debug_note">Keeps a detailed log of everything the game does, including button presses and frame rate. When it\'s off, only crashes are logged. Takes effect the next time you start the game.</string>
     <string name="debug_file">You can export or send the log in Data → Logs.</string>
@@ -225,7 +244,7 @@
     <string name="help_better_title">Better graphics</string>
     <string name="help_better"><b>No polygon jitter</b> – models don\'t shake and textures don\'t warp.\n<b>True color</b> – smooth shading without banding.\n<b>Texture filtering</b> – no blocky textures up close.\n<b>Anti-aliasing</b> – no jagged edges.\n<b>Smooth fences and trees</b> – no jagged outlines on them, even up close.\n<b>Smooth gauges</b> – clean outlines on the speedometer, timers and map.\n<b>Soft shadows and lights</b> – no hard edges on car shadows and light glow.\n<b>Distance haze</b> – the road and hills fade softly into the distance.\n<b>Old TV effect</b> – scan lines and color fringing, like on an old tube TV.\n<b>Maximum detail</b> – distant cars and scenery look as good as nearby ones.\n<b>Draw distance</b> – see the track two or four times farther ahead.\n<b>Longer view for two players</b> – the same draw distance in split screen.\n\n<b>Make it look like the PS1</b> turns all of this off.</string>
     <string name="help_data"><b>Disc images</b> – add, select, rename or delete images.\n<b>Saves</b> – import saves from an emulator or back up your own.\n<b>Logs</b> – send them to the developer if something goes wrong.\n\nIf you uninstall the app, your images and saves will be deleted too. Back up your saves first.</string>
-    <string name="help_advanced"><b>Debug mode</b> – keeps a detailed log for tracking down problems. You don\'t need it to play.</string>
+    <string name="help_advanced"><b>Updates</b> – once a day, from the project\'s releases on GitHub.\n<b>Debug mode</b> – keeps a detailed log for tracking down problems. You don\'t need it to play.</string>
     <string name="help_trouble_title">Troubleshooting</string>
     <string name="help_trouble"><b>The game is slow or the device gets hot.</b> Lower the resolution, switch to 60 or 30 fps, and turn off anti-aliasing and texture filtering.\n\n<b>The picture looks wrong.</b> Try the other OpenGL ES version.\n\n<b>The image won\'t import.</b> Make sure it\'s the PS1 game and not the PC one.\n\n<b>The game crashes.</b> Turn on debug mode, make it happen again and send the logs to the developer.</string>
 </resources>

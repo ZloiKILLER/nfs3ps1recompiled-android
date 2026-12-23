@@ -175,6 +175,25 @@
     <string name="language_system">Podle systému</string>
     <string name="language_note">Mění jen jazyk launcheru. Jazyk hry záleží na vašem disku.</string>
 
+    <string name="update_section">Aktualizace</string>
+    <string name="update_available">Vyšla verze %1$s (máte %2$s)</string>
+    <string name="update_title">Co je nového ve verzi %1$s</string>
+    <string name="update_whats_new">Co je nového</string>
+    <string name="update_download">Stáhnout</string>
+    <string name="update_skip">Přeskočit</string>
+    <string name="update_no_notes">Tato verze nemá popis.</string>
+    <string name="update_failed">Aktualizace se nezdařila: %1$s</string>
+    <string name="update_wrong_file">Stažený soubor není aktualizací této aplikace</string>
+    <string name="update_permission_title">Povolte instalaci aktualizací</string>
+    <string name="update_permission_message">Android se jednou zeptá, jestli smí launcher instalovat aplikace. Na další obrazovce to povolte a vraťte se, aktualizace bude pokračovat. Obrazy disků i uložené hry zůstanou na místě.</string>
+    <string name="update_permission_open">Otevřít nastavení</string>
+    <string name="update_version">Verze %1$s</string>
+    <string name="update_check_at_start">Hledat aktualizace při spuštění</string>
+    <string name="update_check_note">Jednou denně, mezi vydáními projektu na GitHubu.</string>
+    <string name="update_check_now">Zkontrolovat teď</string>
+    <string name="update_checking">Hledám aktualizace…</string>
+    <string name="update_check_failed">Aktualizace se nepodařilo zkontrolovat: %1$s</string>
+    <string name="update_none">Máte nejnovější verzi.</string>
     <string name="debug">Režim ladění</string>
     <string name="debug_note">Do logu se podrobně zapisuje všechno, co hra dělá, včetně stisků tlačítek a FPS. Když je režim vypnutý, zaznamenávají se jen pády. Projeví se po příštím spuštění hry.</string>
     <string name="debug_file">Log můžete exportovat nebo poslat v Data → Logy.</string>
@@ -209,7 +228,7 @@
     <string name="help_better_title">Lepší grafika</string>
     <string name="help_better"><b>Bez chvění polygonů</b> – modely se netřesou a textury se nevlní.\n<b>True Color</b> – plynulé stínování bez pruhů.\n<b>Filtrování textur</b> – zblízka žádné kostičky.\n<b>Vyhlazování hran</b> – žádné zubaté okraje.\n<b>Hladké ploty a stromy</b> – bez roztřepených okrajů i zblízka.\n<b>Hladké přístroje</b> – hladké obrysy tachometru, časomíry a mapy.\n<b>Měkké stíny a světla</b> – stíny a záře světel bez ostrých okrajů.\n<b>Opar v dálce</b> – silnice a kopce se v dálce zvolna ztrácejí.\n<b>Efekt staré televize</b> – řádky a barevné okraje jako na staré televizi.\n<b>Maximální detaily</b> – vzdálená auta a okolí vypadají stejně dobře jako blízké.\n<b>Dohlednost</b> – trať vidíte dvakrát nebo čtyřikrát dál.\n<b>Dohlednost pro dva hráče</b> – stejná dohlednost i na rozdělené obrazovce.\n\n<b>Vzhled jako na PS1</b> tohle všechno vypne.</string>
     <string name="help_data"><b>Obrazy disků</b> – přidávání, výběr, přejmenování a mazání.\n<b>Uložené pozice</b> – nahrání pozic z emulátoru nebo záloha vlastních.\n<b>Logy</b> – když něco nefunguje, pošlete je vývojáři.\n\nOdinstalováním aplikace se smažou i obrazy a uložené pozice. Pozice si předtím zálohujte.</string>
-    <string name="help_advanced"><b>Režim ladění</b> – podrobný log, který pomáhá najít chyby. Na samotné hraní ho nepotřebujete.</string>
+    <string name="help_advanced"><b>Aktualizace</b> – jednou denně, mezi vydáními projektu na GitHubu.\n<b>Režim ladění</b> – podrobný log, který pomáhá najít chyby. Na samotné hraní ho nepotřebujete.</string>
     <string name="help_trouble_title">Řešení potíží</string>
     <string name="help_trouble"><b>Hra se seká nebo se zařízení přehřívá.</b> Snižte rozlišení, přepněte na 60 nebo 30 FPS a vypněte vyhlazování hran a filtrování textur.\n\n<b>Obraz vypadá divně.</b> Zkuste druhou verzi OpenGL ES.\n\n<b>Obraz disku nejde přidat.</b> Zkontrolujte, že je to hra pro PS1, a ne pro PC.\n\n<b>Hra padá.</b> Zapněte režim ladění, vyvolejte pád znovu a pošlete logy vývojáři.</string>
 </resources>

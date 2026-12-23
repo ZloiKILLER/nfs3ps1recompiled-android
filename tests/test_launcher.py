@@ -13,10 +13,14 @@ SDK = pathlib.Path(os.environ.get("ANDROID_HOME", "D:/Android_SDK"))
 
 def test_launcher(tmp_path):
     jar = max((SDK / "platforms").glob("android-*/android.jar"))
-    code = [APP / "java/dev/nfs3ps1/port" / f"{name}.java" for name in ("ImageSource", "MemoryCard", "GamepadSlots", "GameImage", "GamePreferences", "Language")]
+    code = [APP / "java/dev/nfs3ps1/port" / f"{name}.java" for name in ("ImageSource", "MemoryCard", "GamepadSlots", "GameImage", "GamePreferences", "Language", "AppUpdater", "UpdateInstallReceiver")]
+    names = sorted(set(re.findall(r"R\.(\w+)\.(\w+)", "".join(p.read_text(encoding="utf-8") for p in code))) - {("string", "ok")})
+    kinds = "".join(f"static final class {kind} {{ static final int {', '.join(f'{n} = 0' for k, n in names if k == kind)}; }} " for kind in sorted({k for k, _ in names}))
+    (tmp_path / "R.java").write_text(f"package dev.nfs3ps1.port; final class R {{ {kinds}}}", encoding="utf-8")       # what the Android build makes
+    code.append(tmp_path / "R.java")
     made = subprocess.run([JAVA / "javac", "-encoding", "UTF-8", "-cp", jar, "-d", tmp_path, *code, ROOT / "tests/java/LauncherTest.java"], stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace")
     assert made.returncode == 0, made.stderr
-    run = subprocess.run([JAVA / "java", "-cp", f"{tmp_path}{os.pathsep}{jar}", "dev.nfs3ps1.port.LauncherTest"], stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace")
+    run = subprocess.run([JAVA / "java", f"-Droots={APP / 'res/raw/github_roots.pem'}", "-cp", f"{tmp_path}{os.pathsep}{jar}", "dev.nfs3ps1.port.LauncherTest"], stdin=subprocess.DEVNULL, capture_output=True, text=True, encoding="utf-8", errors="replace")
     assert run.returncode == 0, run.stdout + run.stderr
 
 

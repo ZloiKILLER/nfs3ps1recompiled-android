@@ -175,6 +175,25 @@
     <string name="language_system">Limba sistemului</string>
     <string name="language_note">Aici schimbi doar limba launcherului. Limba jocului depinde de disc.</string>
 
+    <string name="update_section">Actualizări</string>
+    <string name="update_available">A apărut versiunea %1$s (ai %2$s)</string>
+    <string name="update_title">Ce e nou în %1$s</string>
+    <string name="update_whats_new">Ce e nou</string>
+    <string name="update_download">Descarcă</string>
+    <string name="update_skip">Omite</string>
+    <string name="update_no_notes">Versiunea aceasta nu are descriere.</string>
+    <string name="update_failed">Actualizarea nu a reușit: %1$s</string>
+    <string name="update_wrong_file">Fișierul descărcat nu este o actualizare a acestei aplicații</string>
+    <string name="update_permission_title">Permite instalarea actualizărilor</string>
+    <string name="update_permission_message">Android întreabă o singură dată dacă launcherul poate instala aplicații. Permite pe ecranul următor și revino: actualizarea va continua. Imaginile de disc și salvările rămân la locul lor.</string>
+    <string name="update_permission_open">Deschide setările</string>
+    <string name="update_version">Versiunea %1$s</string>
+    <string name="update_check_at_start">Caută actualizări la pornire</string>
+    <string name="update_check_note">O dată pe zi, printre versiunile proiectului de pe GitHub.</string>
+    <string name="update_check_now">Caută acum</string>
+    <string name="update_checking">Caut actualizări…</string>
+    <string name="update_check_failed">Nu am putut căuta actualizări: %1$s</string>
+    <string name="update_none">Ai cea mai nouă versiune.</string>
     <string name="debug">Mod depanare</string>
     <string name="debug_note">Notează în detaliu tot ce face jocul, inclusiv apăsările de butoane și numărul de cadre pe secundă. Când e oprit, se înregistrează doar crash-urile. Se aplică la următoarea pornire a jocului.</string>
     <string name="debug_file">Poți exporta sau trimite logul din Date → Loguri.</string>
@@ -209,7 +228,7 @@
     <string name="help_better_title">Grafică mai frumoasă</string>
     <string name="help_better"><b>Poligoane stabile</b> – modelele nu mai tremură și texturile nu se mai strâmbă.\n<b>Culori pe 24 de biți</b> – treceri line, fără benzi.\n<b>Filtrarea texturilor</b> – fără pixeli mari de aproape.\n<b>Anti-aliasing</b> – fără margini zimțate.\n<b>Garduri și copaci netezi</b> – fără margini zdrențuite, nici de aproape.\n<b>Indicatoare netede</b> – contururi curate la vitezometru, cronometre și hartă.\n<b>Umbre și lumini difuze</b> – umbre și halouri fără margini dure.\n<b>Ceață în depărtare</b> – drumul și dealurile se pierd treptat în zare.\n<b>Efect de televizor vechi</b> – linii și margini colorate, ca pe un televizor vechi.\n<b>Detalii maxime</b> – mașinile și peisajul din depărtare arată la fel de bine ca de aproape.\n<b>Distanța de randare</b> – vezi traseul de două sau de patru ori mai departe.\n<b>Vedere lungă în doi</b> – aceeași distanță și pe ecran împărțit.\n\n<b>Arată ca pe PS1</b> le dezactivează pe toate.</string>
     <string name="help_data"><b>Imagini de disc</b> – adaugi, alegi, redenumești sau ștergi imagini.\n<b>Salvări</b> – imporți salvări dintr-un emulator sau faci o copie alor tale.\n<b>Loguri</b> – le trimiți dezvoltatorului dacă apare o problemă.\n\nDacă dezinstalezi aplicația, se șterg și imaginile și salvările. Fă mai întâi o copie a salvărilor.</string>
-    <string name="help_advanced"><b>Mod depanare</b> – păstrează un log detaliat pentru găsirea problemelor. Ca să joci nu ai nevoie de el.</string>
+    <string name="help_advanced"><b>Actualizări</b> – o dată pe zi, printre versiunile proiectului de pe GitHub.\n<b>Mod depanare</b> – păstrează un log detaliat pentru găsirea problemelor. Ca să joci nu ai nevoie de el.</string>
     <string name="help_trouble_title">Probleme și soluții</string>
     <string name="help_trouble"><b>Jocul merge greu sau dispozitivul se încinge.</b> Scade rezoluția, treci la 60 sau 30 fps și dezactivează anti-aliasingul și filtrarea texturilor.\n\n<b>Imaginea arată ciudat.</b> Încearcă cealaltă versiune OpenGL ES.\n\n<b>Imaginea de disc nu se importă.</b> Verifică dacă e jocul de PS1, nu cel de PC.\n\n<b>Jocul dă crash.</b> Activează modul depanare, fă-l să se întâmple din nou și trimite logurile dezvoltatorului.</string>
 </resources>

@@ -175,6 +175,25 @@
     <string name="language_system">Wie im System</string>
     <string name="language_note">Ändert nur die Sprache des Launchers. Die Sprache im Spiel hängt von deiner Disc ab.</string>
 
+    <string name="update_section">Updates</string>
+    <string name="update_available">Version %1$s ist da (du hast %2$s)</string>
+    <string name="update_title">Neu in %1$s</string>
+    <string name="update_whats_new">Neuerungen</string>
+    <string name="update_download">Herunterladen</string>
+    <string name="update_skip">Überspringen</string>
+    <string name="update_no_notes">Zu dieser Version gibt es keine Beschreibung.</string>
+    <string name="update_failed">Update fehlgeschlagen: %1$s</string>
+    <string name="update_wrong_file">Die heruntergeladene Datei ist kein Update für diese App</string>
+    <string name="update_permission_title">Installation von Updates erlauben</string>
+    <string name="update_permission_message">Android fragt einmal, ob der Launcher Apps installieren darf. Erlaube es auf dem nächsten Bildschirm und komm zurück, dann geht das Update weiter. Disc-Images und Spielstände bleiben erhalten.</string>
+    <string name="update_permission_open">Einstellungen öffnen</string>
+    <string name="update_version">Version %1$s</string>
+    <string name="update_check_at_start">Beim Start nach Updates suchen</string>
+    <string name="update_check_note">Einmal am Tag, bei den Releases des Projekts auf GitHub.</string>
+    <string name="update_check_now">Jetzt suchen</string>
+    <string name="update_checking">Suche nach Updates…</string>
+    <string name="update_check_failed">Suche nach Updates fehlgeschlagen: %1$s</string>
+    <string name="update_none">Du hast die neueste Version.</string>
     <string name="debug">Debug-Modus</string>
     <string name="debug_note">Protokolliert ausführlich alles, was das Spiel macht, auch Tastendrücke und Bildrate. Ist der Modus aus, werden nur Abstürze festgehalten. Gilt ab dem nächsten Spielstart.</string>
     <string name="debug_file">Du kannst das Log unter Daten → Logs exportieren oder senden.</string>
@@ -209,7 +228,7 @@
     <string name="help_better_title">Bessere Grafik</string>
     <string name="help_better"><b>Kein Polygonzittern</b> – keine zitternden Modelle, keine verzogenen Texturen.\n<b>True Color</b> – weiche Farbverläufe ohne Streifen.\n<b>Texturfilterung</b> – keine klotzigen Texturen aus der Nähe.\n<b>Kantenglättung</b> – keine ausgefransten Kanten.\n<b>Glatte Zäune und Bäume</b> – keine ausgefransten Ränder, auch nicht aus der Nähe.\n<b>Glatte Anzeigen</b> – saubere Konturen bei Tacho, Zeiten und Karte.\n<b>Weiche Schatten und Lichter</b> – keine harten Kanten an Schatten und Lichtschein.\n<b>Dunst in der Ferne</b> – Straße und Hügel verschwimmen sanft in der Ferne.\n<b>Röhrenfernseher-Effekt</b> – Bildzeilen und Farbsäume wie auf einem alten Fernseher.\n<b>Maximale Details</b> – entfernte Autos und Landschaften sehen so gut aus wie nahe.\n<b>Sichtweite</b> – die Strecke zwei- oder viermal so weit sehen.\n<b>Weite Sicht zu zweit</b> – dieselbe Sichtweite im geteilten Bildschirm.\n\n<b>Aussehen wie auf der PS1</b> schaltet das alles aus.</string>
     <string name="help_data"><b>Disc-Images</b> – Images hinzufügen, auswählen, umbenennen oder löschen.\n<b>Spielstände</b> – Spielstände aus einem Emulator importieren oder deine eigenen sichern.\n<b>Logs</b> – an den Entwickler schicken, wenn etwas nicht klappt.\n\nWenn du die App deinstallierst, werden auch deine Images und Spielstände gelöscht. Sichere vorher deine Spielstände.</string>
-    <string name="help_advanced"><b>Debug-Modus</b> – führt ein ausführliches Log für die Fehlersuche. Zum Spielen brauchst du ihn nicht.</string>
+    <string name="help_advanced"><b>Updates</b> – einmal am Tag, bei den Releases des Projekts auf GitHub.\n<b>Debug-Modus</b> – führt ein ausführliches Log für die Fehlersuche. Zum Spielen brauchst du ihn nicht.</string>
     <string name="help_trouble_title">Probleme lösen</string>
     <string name="help_trouble"><b>Das Spiel ruckelt oder das Gerät wird heiß.</b> Verringere die Auflösung, stelle auf 60 oder 30 FPS und schalte Kantenglättung und Texturfilterung aus.\n\n<b>Das Bild sieht falsch aus.</b> Probiere die andere OpenGL-ES-Version.\n\n<b>Das Image lässt sich nicht importieren.</b> Prüfe, ob es wirklich das PS1-Spiel ist und nicht die PC-Version.\n\n<b>Das Spiel stürzt ab.</b> Aktiviere den Debug-Modus, spiele, bis es wieder passiert, und schicke die Logs an den Entwickler.</string>
 </resources>

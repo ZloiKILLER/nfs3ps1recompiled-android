@@ -1,15 +1,15 @@
 # NFS III: Hot Pursuit (PS1) — Android: technical details
 
-An Android port of the PlayStation version of **Need for Speed III: Hot
-Pursuit**, made by static recompilation. The game's program is translated from
-the console's MIPS machine code to C++ on a computer, and that C++ is compiled
-for the phone. Nothing is interpreted or translated while the game runs.
+A static recompilation of the PlayStation version of **Need for Speed III: Hot
+Pursuit** for Android. The game's program is translated from the console's MIPS
+machine code to C++ on a computer, and that C++ is compiled for the phone. Nothing
+is interpreted or translated while the game runs.
 
 The launcher and the application around the game come from
 [nfs3recompiled-android](https://github.com/ZloiKILLER/nfs3recompiled-android),
 the port of the PC version.
 
-## How the port is made
+## How it is made
 
 1. `tools/recomp/extract.py` takes the two files with the game's code (the
    program and `FRONT.BIN`) out of a disc image and checks their SHA-256.
@@ -17,7 +17,7 @@ the port of the PC version.
    `F_<address>(Ctx &)`, into `work/gen`. The console's registers are locals, its
    memory is one array.
 3. Functions that talk to the hardware or draw the world are replaced by the
-   port's own: `tools/recomp/native.txt` lists them, `runtime/native_*.cpp` has
+   runtime's own: `tools/recomp/native.txt` lists them, `runtime/native_*.cpp` has
    them. A replaced function can still call the translated one (`T_...`).
 4. `tools/recomp/tuned.txt` lists numbers inside the game's code that a setting may
    change, such as how far away a car is still drawn.
@@ -86,7 +86,7 @@ turns them all back.
 
 - **Resolution:** 1 to 6 times the original.
 - **No polygon jitter:** the GTE rounds points to whole pixels and textures ignore
-  depth. The port keeps the exact point beside each rounded one. The game itself
+  depth. The runtime keeps the exact point beside each rounded one. The game itself
   still gets the rounded numbers.
 - **Widescreen:** the camera's matrix is squeezed, not the finished picture, so the
   game also keeps what is at the sides. Gauges stay at their edges.
@@ -103,10 +103,11 @@ turns them all back.
 - **Distance haze:** its color is taken from the sky and the hills of the track.
 - **Old TV effect:** scan lines and color fringes, off by default.
 - **Frame rate:** the game thinks 30 times a second. The pictures in between are
-  drawn by the port, so a race goes the same at 30, 60 and 120.
+  drawn by the runtime, so a race goes the same at 30, 60 and 120.
 
 OpenGL ES 2 is the default: it is faster on the tested phone and works on more
-devices. If it cannot start, the game goes over to OpenGL ES 3.
+devices. If it cannot start, the game goes over to OpenGL ES 3. What needs no
+filtering or smoothing is drawn with a short shader of its own.
 
 ## Logs
 
@@ -115,6 +116,22 @@ it has everything: a line a second about pictures and sound, and one for each pr
 With it off, it is written only when the game stops with a message or crashes.
 **Data → Logs** exports or shares it as a ZIP together with information about the
 device.
+
+## Updates
+
+Once a day, when the launcher starts, it asks GitHub which release is the latest
+(`AppUpdater.java`; **Advanced → Updates** switches that off or checks at once). A
+newer one is offered under Play. Its APK is downloaded and checked: the same package,
+the same signing key, a higher version code. Then Android's installer gets it, and
+Android asks once to allow that. Nothing is sent but the request itself.
+
+For this to go on working a release needs the tag `vX.YY`, one APK called
+`nfs3ps1-release-X.YY.apk`, the same signing key and a higher `versionCode`.
+
+Older versions of Android need some care: 9 to 12 read the signature of a downloaded
+APK only when asked in the old way, 11 closes the app when it gets the permission, and
+6 and 7.0 do not know the certificate of GitHub's file server, so
+`res/raw/github_roots.pem` has it.
 
 ## Building
 
@@ -139,7 +156,7 @@ SDL3 and libchdr are in `third_party`.
 
 ## Checks
 
-`python build.py test` builds the port without a window and plays the game with it:
+`python build.py test` builds the game without a window and plays the game with it:
 menus, races to the finish, two players, saves, movies, for every edition there is.
 The disc images have to be in the project's folder for that. `python build.py
 compare` builds `gpu_compare`, which runs on a phone and compares what its graphics

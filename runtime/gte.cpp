@@ -73,12 +73,11 @@ u16 vertices_round = 1;
 FineVertex &vertex_slot(s32 x, s32 y, s32 z) { return vertices[((u32)x * 73856093u ^ (u32)y * 19349663u ^ (u32)z * 83492791u) >> 7 & 4095]; }
 
 // What is loaded now, looked up when it is first needed after a change
-bool loaded_stale = true;
 const float *loaded_turn, *loaded_move;
 float loaded_flip;                                          // 1 or -1: nothing but the screen's y the other way round, or not even that
 void look_up(const Gte &g)
 {
-    loaded_stale = false;
+    gte_stale = false;
     const u32 *c = g.c;
     const bool plain = c[0] == 0x1000 && !c[1] && ((u16)c[2] == 0x1000 || (u16)c[2] == 0xF000) && !(c[2] >> 16) && !c[3] && c[4] == 0x1000;
     loaded_flip = plain && !c[5] && !c[6] && !c[7] ? ((u16)c[2] == 0x1000 ? 1.0f : -1.0f) : 0.0f;
@@ -87,8 +86,8 @@ void look_up(const Gte &g)
 }
 }
 
-void gte_fine_turn(const u32 cut[5], const float matrix[9]) { turns.add(cut, matrix), loaded_stale = true; }
-void gte_fine_move(const u32 cut[3], const float move[3]) { moves.add(cut, move), loaded_stale = true; }
+void gte_fine_turn(const u32 cut[5], const float matrix[9]) { turns.add(cut, matrix), gte_stale = true; }
+void gte_fine_move(const u32 cut[3], const float move[3]) { moves.add(cut, move), gte_stale = true; }
 void gte_fine_vertex(int x, int y, int z, const float place[3])
 {
     vertex_slot((s16)x, (s16)y, (s16)z) = {(s16)x, (s16)y, (s16)z, vertices_round, {place[0], place[1], place[2]}};
@@ -96,7 +95,7 @@ void gte_fine_vertex(int x, int y, int z, const float place[3])
 void gte_fine_forget() { vertices_round = (u16)(vertices_round % 0xFFFF + 1); }
 bool gte_fine_now(const Gte &g, float matrix[9])
 {
-    if (loaded_stale)
+    if (gte_stale)
         look_up(g);
     if (loaded_turn)
         memcpy(matrix, loaded_turn, 9 * sizeof(float));
@@ -104,13 +103,12 @@ bool gte_fine_now(const Gte &g, float matrix[9])
 }
 
 namespace {
-struct Unit {
+// shift: 12 or 0; lm: IR1-3 stop at 0 rather than at -8000h
+template <int shift, bool lm> struct Unit {
     Gte &g;
     u32 flag = 0;
-    int shift;              // 12 or 0
-    bool lm;                // IR1-3 stop at 0 rather than at -8000h
 
-    Unit(Gte &gte, u32 op) : g(gte), shift(op & 1u << 19 ? 12 : 0), lm(op >> 10 & 1) {}
+    explicit Unit(Gte &gte) : g(gte) {}
 
     s32 ir(int i) const { return lo16(g.d[IR0 + i]); }
     s32 mac(int i) const { return (s32)g.d[MAC0 + i]; }
@@ -175,6 +173,8 @@ struct Unit {
     // One row of matrix * vector + translation * 1000h, before the shift.
     s64 row(int i, const s32 *m, const Vector &v, s32 translation)
     {
+        if (__builtin_expect((u32)translation + 0x40000000 < 0x80000000, 1))       // the sum cannot leave the 44 bits
+            return ((s64)translation << 12) + (s64)m[0] * v.v[0] + (s64)m[1] * v.v[1] + (s64)m[2] * v.v[2];
         s64 sum = step(i, ((s64)translation << 12) + (s64)m[0] * v.v[0]);
         sum = step(i, sum + (s64)m[1] * v.v[1]);
         return step(i, sum + (s64)m[2] * v.v[2]);
@@ -202,10 +202,9 @@ struct Unit {
         return q > 0x1FFFF ? 0x1FFFF : q;
     }
 
-    void project(int n, bool last)
+    void project(const Matrix &m, int n, bool last)
     {
-        Matrix m = matrix(0);
-        Vector v = vertex(n);
+        const Vector v = vertex(n);
         s64 z = 0, sums[3];
         for (int i = 1; i <= 3; i++) {
             sums[i - 1] = z = row(i, m.m[i - 1], v, control(TR + i - 1));
@@ -226,7 +225,8 @@ struct Unit {
         u32 sx = (u32)clamp(x, -0x400, 0x3FF, F_SX2), sy = (u32)clamp(y, -0x400, 0x3FF, F_SY2);
         g.d[SXY0] = g.d[SXY1], g.d[SXY1] = g.d[SXY2];
         g.d[SXY2] = (sx & 0xFFFF) | sy << 16;
-        push_exact(v, sums);
+        if (gte_points)
+            push_exact(v, sums);
         if (last)
             g.d[IR0] = (u32)clamp(set_mac0(q * lo16(g.c[DQA]) + control(DQB)) >> 12, 0, 0x1000, F_IR0);
     }
@@ -243,7 +243,8 @@ struct Unit {
         const u32 sx = (u32)clamp(x, -0x400, 0x3FF, F_SX2), sy = (u32)clamp(y, -0x400, 0x3FF, F_SY2);
         g.d[SXY0] = g.d[SXY1], g.d[SXY1] = g.d[SXY2];
         g.d[SXY2] = (sx & 0xFFFF) | sy << 16;
-        push_exact(v, sums);
+        if (gte_points)
+            push_exact(v, sums);
         if (last)
             g.d[IR0] = (u32)std::clamp<s64>((q * lo16(g.c[DQA]) + control(DQB)) >> 12, 0, 0x1000);
     }
@@ -251,7 +252,7 @@ struct Unit {
     // Before the camera, from the uncut matrix and place if they are known. False: they are not.
     bool fine_place(const Vector &v, float *to)
     {
-        if (loaded_stale)
+        if (gte_stale)
             look_up(g);
         if (loaded_flip != 0) {
             const FineVertex &known = vertex_slot(v.v[0], v.v[1], v.v[2]);
@@ -367,8 +368,12 @@ struct Unit {
     void run(u32 op)
     {
         switch (op & 0x3F) {
-        case 0x01: project(0, true); break;                                                         // RTPS
-        case 0x30: project(0, false), project(1, false), project(2, true); break;                   // RTPT
+        case 0x01: project(matrix(0), 0, true); break;                                              // RTPS
+        case 0x30: {                                                                                // RTPT
+            const Matrix m = matrix(0);
+            project(m, 0, false), project(m, 1, false), project(m, 2, true);
+            break;
+        }
         case 0x06: {                                                                                // NCLIP
             s64 x0 = lo16(g.d[SXY0]), y0 = hi16(g.d[SXY0]), x1 = lo16(g.d[SXY1]), y1 = hi16(g.d[SXY1]);
             s64 x2 = lo16(g.d[SXY2]), y2 = hi16(g.d[SXY2]);
@@ -436,61 +441,21 @@ struct Unit {
     void average(s32 scale, s64 sum) { g.d[OTZ] = (u32)clamp(set_mac0(scale * sum) >> 12, 0, 0xFFFF, F_SZ3); }
 };
 
-u32 leading(u32 v)
-{
-    if (v & 0x80000000)
-        v = ~v;
-    return v ? (u32)__builtin_clz(v) : 32;
-}
 }
 
-uint32_t gte_mfc2(const Gte &g, int reg)
-{
-    switch (reg) {
-    case SXYP: return g.d[SXY2];
-    case IRGB:
-    case ORGB: {
-        u32 v = 0;
-        for (int i = 0; i < 3; i++) {
-            s32 x = lo16(g.d[IR0 + 1 + i]) >> 7;
-            v |= (u32)(x < 0 ? 0 : x > 0x1F ? 0x1F : x) << (i * 5);
-        }
-        return v;
-    }
-    case LZCR: return leading(g.d[LZCS]);
-    }
-    return g.d[reg];
-}
+// By the words of the game's own commands: what an instruction asks for is known when this is compiled
+void gte_rtps(Gte &g) { Unit<12, false>(g).run(GTE_RTPS); }
+void gte_rtpt(Gte &g) { Unit<12, false>(g).run(GTE_RTPT); }
+void gte_nclip(Gte &g) { Unit<0, false>(g).run(GTE_NCLIP); }
+void gte_avsz4(Gte &g) { Unit<12, false>(g).run(GTE_AVSZ4); }
+void gte_turn(Gte &g) { Unit<12, false>(g).run(GTE_TURN); }
 
-void gte_mtc2(Gte &g, int reg, uint32_t v)
+void gte_any(Gte &g, uint32_t op)
 {
-    switch (reg) {
-    case 1: case 3: case 5: case 8: case 9: case 10: case 11: g.d[reg] = (u32)lo16(v); break;
-    case OTZ: case SZ0: case SZ1: case SZ2: case SZ3: g.d[reg] = (u16)v; break;
-    case SXY0: case SXY1: case SXY2: g.d[reg] = v, g.exact[reg - SXY0] = {0, 0, 0}; break;
-    case SXYP:
-        g.d[SXY0] = g.d[SXY1], g.d[SXY1] = g.d[SXY2], g.d[SXY2] = v;
-        g.exact[0] = g.exact[1], g.exact[1] = g.exact[2], g.exact[2] = {0, 0, 0};
-        break;
-    case IRGB:
-        for (int i = 0; i < 3; i++)
-            g.d[IR0 + 1 + i] = (v >> (i * 5) & 0x1F) << 7;
-        break;
-    case ORGB: case LZCR: break;
-    default: g.d[reg] = v;
+    switch ((op >> 18 & 2) | (op >> 10 & 1)) {
+    case 0: return Unit<0, false>(g).run(op);
+    case 1: return Unit<0, true>(g).run(op);
+    case 2: return Unit<12, false>(g).run(op);
+    default: return Unit<12, true>(g).run(op);
     }
 }
-
-uint32_t gte_cfc2(const Gte &g, int reg) { return g.c[reg]; }
-
-void gte_ctc2(Gte &g, int reg, uint32_t v)
-{
-    loaded_stale |= reg < 8;
-    switch (reg) {
-    case 4: case 12: case 20: case H: case DQA: case ZSF3: case ZSF4: g.c[reg] = (u32)lo16(v); break;   // H too, though it is unsigned
-    case FLAG: g.c[reg] = (v & 0x7FFFF000) | (v & F_ERRORS ? F_ERROR : 0); break;
-    default: g.c[reg] = v;
-    }
-}
-
-void gte_cmd(Gte &g, uint32_t op) { Unit(g, op).run(op); }

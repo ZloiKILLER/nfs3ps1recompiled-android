@@ -138,12 +138,37 @@ final class LauncherTest
         same("the second one's is away", "b -", slots("", "a", "b"));
     }
 
-    public static void main(String[] args) throws IOException
+    private static void updates() throws Exception
+    {
+        String page = "https://github.com/" + AppUpdater.REPOSITORY + "/releases/tag/";
+        same("a tag", "v0.02", AppUpdater.tagIn(page + "v0.02"));
+        same("a tag without v", "0.1", AppUpdater.tagIn(page + "0.1"));
+        same("no version", null, AppUpdater.tagIn(page + "nightly"));
+        same("no release yet", null, AppUpdater.tagIn("https://github.com/" + AppUpdater.REPOSITORY + "/releases"));
+        same("another project", null, AppUpdater.tagIn("https://github.com/someone/else/releases/tag/v9"));
+        same("no answer", null, AppUpdater.tagIn(null));
+        same("newer", true, AppUpdater.isNewer("0.02", "0.01"));
+        same("decimals", true, AppUpdater.isNewer("0.1", "0.09"));
+        same("the same", false, AppUpdater.isNewer("0.020", "0.02"));
+        same("older", false, AppUpdater.isNewer("0.01", "0.02"));
+        same("no number", false, AppUpdater.isNewer("next", "0.02"));
+        same("notes", "For players\n\u2022 Speed: faster\n  \u2022 a_b", AppUpdater.plainNotes("## For players\r\n- **Speed:** `faster`\r\n  * a_b\r\n"));
+
+        java.security.KeyStore none = java.security.KeyStore.getInstance(java.security.KeyStore.getDefaultType());
+        none.load(null, null);
+        try (java.io.InputStream roots = new java.io.FileInputStream(System.getProperty("roots")))
+        {
+            same("certificates for Android 6 and 7", true, AppUpdater.trusting(none, roots) != null);
+        }
+    }
+
+    public static void main(String[] args) throws Exception
     {
         images();
         places();
         cards();
         gamepads();
+        updates();
         System.out.println(failed == 0 ? "all right" : failed + " failed");
         System.exit(failed == 0 ? 0 : 1);
     }

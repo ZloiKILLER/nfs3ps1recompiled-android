@@ -13,6 +13,10 @@
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE" />
     <uses-permission android:name="android.permission.FOREGROUND_SERVICE_SPECIAL_USE" />
 
+    <!-- The launcher looks for a newer release on GitHub and installs it (AppUpdater). Android asks the player once to allow that. -->
+    <uses-permission android:name="android.permission.INTERNET" />
+    <uses-permission android:name="android.permission.REQUEST_INSTALL_PACKAGES" />
+
     <!-- enableOnBackInvokedCallback off: Back then comes as a key, which opens the pause (GameActivity). -->
     <application android:label="@string/app_name"
         android:icon="@mipmap/ic_launcher"
@@ -69,6 +73,10 @@
             android:screenOrientation="sensorLandscape"
             android:configChanges="layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|density|keyboard|keyboardHidden|navigation"
             android:preferMinimalPostProcessing="true" />
+
+        <!-- The installer's answer to an update (AppUpdater.install). -->
+        <receiver android:name=".UpdateInstallReceiver"
+            android:exported="false" />
 
         <service android:name=".GameKeepAlive"
             android:process=":game"

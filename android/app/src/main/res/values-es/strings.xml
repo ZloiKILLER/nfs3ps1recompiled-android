@@ -175,6 +175,25 @@
     <string name="language_system">El del sistema</string>
     <string name="language_note">Solo cambia el idioma del launcher. El del juego depende de tu disco.</string>
 
+    <string name="update_section">Actualizaciones</string>
+    <string name="update_available">Ya está la versión %1$s (tienes la %2$s)</string>
+    <string name="update_title">Novedades de la %1$s</string>
+    <string name="update_whats_new">Novedades</string>
+    <string name="update_download">Descargar</string>
+    <string name="update_skip">Omitir</string>
+    <string name="update_no_notes">Esta versión no tiene descripción.</string>
+    <string name="update_failed">No se pudo actualizar: %1$s</string>
+    <string name="update_wrong_file">El archivo descargado no es una actualización de esta app</string>
+    <string name="update_permission_title">Permitir instalar actualizaciones</string>
+    <string name="update_permission_message">Android pregunta una vez si el launcher puede instalar apps. Permítelo en la pantalla siguiente y vuelve: la actualización continuará. Las imágenes de disco y las partidas se quedan donde están.</string>
+    <string name="update_permission_open">Abrir ajustes</string>
+    <string name="update_version">Versión %1$s</string>
+    <string name="update_check_at_start">Buscar actualizaciones al abrir</string>
+    <string name="update_check_note">Una vez al día, en las versiones del proyecto en GitHub.</string>
+    <string name="update_check_now">Buscar ahora</string>
+    <string name="update_checking">Buscando actualizaciones…</string>
+    <string name="update_check_failed">No se pudo comprobar si hay actualizaciones: %1$s</string>
+    <string name="update_none">Tienes la última versión.</string>
     <string name="debug">Modo de depuración</string>
     <string name="debug_note">Guarda un registro detallado de todo lo que hace el juego, incluidos los botones que pulsas y los FPS. Si está desactivado, solo se anotan los cierres inesperados. Se aplica la próxima vez que abras el juego.</string>
     <string name="debug_file">Puedes exportar o enviar el registro en Datos → Registros.</string>
@@ -209,7 +228,7 @@
     <string name="help_better_title">Mejores gráficos</string>
     <string name="help_better"><b>Sin temblor de polígonos</b> – los modelos no tiemblan y las texturas no se deforman.\n<b>Color real</b> – degradados suaves, sin franjas.\n<b>Filtrado de texturas</b> – adiós a los píxeles gordos de cerca.\n<b>Antialiasing</b> – bordes sin dientes de sierra.\n<b>Vallas y árboles suaves</b> – sin bordes dentados, ni siquiera de cerca.\n<b>Indicadores nítidos</b> – contornos limpios en el velocímetro, los tiempos y el mapa.\n<b>Sombras y luces suaves</b> – sombras y halos de luz sin bordes duros.\n<b>Bruma a lo lejos</b> – la carretera y las colinas se difuminan a lo lejos.\n<b>Efecto de tele antigua</b> – líneas y bordes de color, como en una tele de tubo.\n<b>Máximo detalle</b> – los coches y el paisaje lejanos se ven tan bien como los cercanos.\n<b>Distancia de dibujado</b> – ves el circuito dos o cuatro veces más lejos.\n<b>Más distancia para dos</b> – la misma distancia en pantalla dividida.\n\n<b>Aspecto original de PS1</b> desactiva todo esto.</string>
     <string name="help_data"><b>Imágenes de disco</b> – añade, elige, renombra o elimina imágenes.\n<b>Partidas guardadas</b> – trae tus partidas de un emulador o haz una copia de las tuyas.\n<b>Registros</b> – envíaselos al desarrollador si algo falla.\n\nSi desinstalas la app, también se borran las imágenes y las partidas. Haz antes una copia de las partidas.</string>
-    <string name="help_advanced"><b>Modo de depuración</b> – guarda un registro detallado para encontrar fallos. Para jugar no hace falta.</string>
+    <string name="help_advanced"><b>Actualizaciones</b> – una vez al día, en las versiones del proyecto en GitHub.\n<b>Modo de depuración</b> – guarda un registro detallado para encontrar fallos. Para jugar no hace falta.</string>
     <string name="help_trouble_title">Solución de problemas</string>
     <string name="help_trouble"><b>El juego va lento o el dispositivo se calienta.</b> Baja la resolución, pon 60 o 30 FPS y desactiva el antialiasing y el filtrado de texturas.\n\n<b>Los gráficos se ven mal.</b> Prueba la otra versión de OpenGL ES.\n\n<b>La imagen no se importa.</b> Asegúrate de que es el juego de PS1 y no el de PC.\n\n<b>El juego se cierra solo.</b> Activa el modo de depuración, haz que vuelva a pasar y envía los registros al desarrollador.</string>
 </resources>

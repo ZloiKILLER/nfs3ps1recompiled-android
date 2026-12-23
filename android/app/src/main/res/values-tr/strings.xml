@@ -175,6 +175,25 @@
     <string name="language_system">Sistem dili</string>
     <string name="language_note">Yalnızca başlatıcının dili değişir. Oyunun dili diskine bağlıdır.</string>
 
+    <string name="update_section">Güncellemeler</string>
+    <string name="update_available">%1$s sürümü çıktı (sende %2$s var)</string>
+    <string name="update_title">%1$s sürümündeki yenilikler</string>
+    <string name="update_whats_new">Yenilikler</string>
+    <string name="update_download">İndir</string>
+    <string name="update_skip">Atla</string>
+    <string name="update_no_notes">Bu sürümün açıklaması yok.</string>
+    <string name="update_failed">Güncelleme başarısız: %1$s</string>
+    <string name="update_wrong_file">İndirilen dosya bu uygulamanın güncellemesi değil</string>
+    <string name="update_permission_title">Güncelleme yüklemeye izin ver</string>
+    <string name="update_permission_message">Android, launcher\'ın uygulama yükleyip yükleyemeyeceğini bir kez sorar. Sonraki ekranda izin verip geri dön, güncelleme devam eder. Disk imajların ve kayıtların yerinde kalır.</string>
+    <string name="update_permission_open">Ayarları aç</string>
+    <string name="update_version">Sürüm %1$s</string>
+    <string name="update_check_at_start">Açılışta güncellemeleri denetle</string>
+    <string name="update_check_note">Günde bir kez, projenin GitHub sürümlerinden.</string>
+    <string name="update_check_now">Şimdi denetle</string>
+    <string name="update_checking">Güncelleme aranıyor…</string>
+    <string name="update_check_failed">Güncellemeler denetlenemedi: %1$s</string>
+    <string name="update_none">En son sürümü kullanıyorsun.</string>
     <string name="debug">Hata ayıklama modu</string>
     <string name="debug_note">Bastığın tuşlardan kare hızına kadar oyunda olan her şeyi ayrıntılı olarak loga yazar. Kapalıyken yalnızca çökmeler kaydedilir. Oyunu bir sonraki açışında devreye girer.</string>
     <string name="debug_file">Logu Veriler → Loglar bölümünden dışa aktarabilir veya gönderebilirsin.</string>
@@ -209,7 +228,7 @@
     <string name="help_better_title">Daha iyi grafikler</string>
     <string name="help_better"><b>Poligon titremesini önle</b> – modeller titremez, dokular eğilip bükülmez.\n<b>Gerçek renk</b> – bantlanma olmadan yumuşak geçişler.\n<b>Doku filtreleme</b> – yakından bakınca iri pikseller görünmez.\n<b>Kenar yumuşatma</b> – tırtıklı kenarlar kaybolur.\n<b>Pürüzsüz çit ve ağaçlar</b> – yakından bile tırtıklı kenar yok.\n<b>Pürüzsüz göstergeler</b> – hız göstergesi, süreler ve harita temiz hatlarla.\n<b>Yumuşak gölge ve ışıklar</b> – gölgelerde ve ışıklarda keskin kenar yok.\n<b>Uzakta hafif pus</b> – yol ve tepeler uzakta yavaşça silikleşir.\n<b>Eski televizyon efekti</b> – eski tüplü televizyonlardaki gibi çizgiler ve renk saçakları.\n<b>Maksimum detay</b> – uzaktaki arabalar ve manzara da yakındakiler kadar güzel görünür.\n<b>Görüş mesafesi</b> – pistin iki ya da dört kat ilerisini görürsün.\n<b>İki kişiye uzun görüş</b> – bölünmüş ekranda da aynı mesafe.\n\n<b>PS1\'deki gibi görünsün</b> bunların hepsini kapatır.</string>
     <string name="help_data"><b>Disk imajları</b> – imaj ekle, seç, yeniden adlandır veya sil.\n<b>Kayıtlar</b> – emülatördeki kayıtlarını aktar ya da kendi kayıtlarını yedekle.\n<b>Loglar</b> – bir sorun çıkarsa geliştiriciye gönder.\n\nUygulamayı kaldırırsan imajların ve kayıtların da silinir. Önce kayıtlarını yedekle.</string>
-    <string name="help_advanced"><b>Hata ayıklama modu</b> – sorunun kaynağını bulmak için ayrıntılı log tutar. Oynamak için gerekmez.</string>
+    <string name="help_advanced"><b>Güncellemeler</b> – günde bir kez, projenin GitHub sürümlerinden.\n<b>Hata ayıklama modu</b> – sorunun kaynağını bulmak için ayrıntılı log tutar. Oynamak için gerekmez.</string>
     <string name="help_trouble_title">Sorun giderme</string>
     <string name="help_trouble"><b>Oyun kasıyor veya cihaz ısınıyor.</b> Çözünürlüğü düşür, 60 ya da 30 FPS\'ye geç, kenar yumuşatma ile doku filtrelemeyi kapat.\n\n<b>Görüntü bozuk görünüyor.</b> Diğer OpenGL ES sürümünü dene.\n\n<b>İmaj eklenmiyor.</b> PC sürümünün değil, PS1 sürümünün imajı olduğundan emin ol.\n\n<b>Oyun çöküyor.</b> Hata ayıklama modunu aç, oyun yeniden çökene kadar oyna, sonra logları geliştiriciye gönder.</string>
 </resources>

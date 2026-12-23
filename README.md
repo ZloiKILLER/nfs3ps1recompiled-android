@@ -1,15 +1,19 @@
-# NFS III: Hot Pursuit (PS1) — Android
+# NFS III: Hot Pursuit (PS1) — Android recompilation
 
-Need for Speed III: Hot Pursuit, the 1998 PlayStation game, running natively on
-Android phones.
+A static recompilation of Need for Speed III: Hot Pursuit, the 1998 PlayStation
+game, for Android.
 
-This is not an emulator. The game's PlayStation program is translated to C++ ahead
-of time and runs on the phone's own processor. What it asked of the console (the
-graphics and sound chips, the pads, the disc, the memory cards) is answered by the
-port on SDL3 and OpenGL ES. Around it is a launcher with touch controls, two
-gamepads with split screen, widescreen races at up to 120 pictures a second, and
-an improved picture. Every improvement has its own switch, and one button brings
-back the look of the PS1.
+The game's MIPS code is translated to C++ automatically, ahead of time, and compiled
+for ARM. It is neither a port from source code nor a decompilation: the logic is
+still the PlayStation program, function by function. The console around it (the
+graphics, geometry and sound chips, the pads, the disc, the memory cards) is
+reproduced by a runtime on SDL3 and OpenGL ES. Of about 2,800 functions 70 are
+written by hand: those that talk to the hardware, and those that draw the world, for
+widescreen and a longer draw distance.
+
+On top of that there is a launcher, touch controls, split screen with two gamepads,
+races at up to 120 pictures a second and an improved picture. Every improvement has
+its own switch, and one button brings back the look of the PS1.
 
 The PC version of the game is a separate project:
 [nfs3recompiled-android](https://github.com/ZloiKILLER/nfs3recompiled-android).
@@ -34,7 +38,7 @@ The PC version of the game is a separate project:
 - **Controls:** on-screen buttons you can move and resize, also during a race; two
   gamepads; Android TV remotes.
 - **Launcher:** 19 languages, several disc images side by side, import and export of
-  memory card saves, export of logs.
+  memory card saves, export of logs, updates from this page's releases.
 
 ## Playing
 

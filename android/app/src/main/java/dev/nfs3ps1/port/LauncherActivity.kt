@@ -10,6 +10,8 @@ import android.os.Bundle
 import android.os.Handler
 import android.os.Looper
 import android.os.SystemClock
+import android.provider.Settings
+import android.util.Log
 import android.view.KeyEvent
 import androidx.activity.ComponentActivity
 import androidx.activity.compose.setContent
@@ -36,7 +38,7 @@ import java.util.Locale
 /** What the application opens with: Play and the settings. The game is another activity, in a process of its own. */
 class LauncherActivity : ComponentActivity() {
     /** Asked before something is done that cannot be taken back. */
-    internal class Question(val text: String, val yes: String, val action: () -> Unit)
+    internal class Question(val text: String, val yes: String, val title: String? = null, val action: () -> Unit)
 
     /** A memory card: `used` of its blocks, -1 if the file is no card; null in `cards` if there is no file. */
     internal class Card(val used: Int)
@@ -73,6 +75,14 @@ class LauncherActivity : ComponentActivity() {
     /** How the last export of the logs went. */
     internal var logsNotice by mutableStateOf<String?>(null)
     internal var question by mutableStateOf<Question?>(null)
+    /** A newer version that the player has not skipped. */
+    internal var update by mutableStateOf<AppUpdater.Release?>(null)
+        private set
+    /** How far its download is, 0 to 100; -1: none. */
+    internal var updatePercent by mutableIntStateOf(-1)
+        private set
+    /** What came of a check the player asked for. */
+    internal var updateNotice by mutableStateOf<String?>(null)
     /** The player whose gamepad is waited for, 0 or 1; -1: none. */
     internal var capturingSlot by mutableIntStateOf(-1)
     /** Goes up when a gamepad comes or goes. */
@@ -86,6 +96,13 @@ class LauncherActivity : ComponentActivity() {
     private var starting = false
     private var swallowKeyUp = KeyEvent.KEYCODE_UNKNOWN
     private var cardAsked = 0
+
+    /* The one download or install that runs. */
+    private var updateWorker: Thread? = null
+    private var updateChecks = false
+    /* The APK that waits while the player is in Android's settings to allow the install. Kept over a new start of the launcher: Android 11 ends an
+     * application when it gives that leave. */
+    private var updateWaiting: File? = null
 
     private val pickImage = registerForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(::bringImage) }
     /* A TV's own window for this is often an empty one; there a file manager that is installed answers this other question. */
@@ -107,6 +124,7 @@ class LauncherActivity : ComponentActivity() {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
         cardAsked = savedInstanceState?.getInt(CARD_ASKED) ?: 0
+        updateWaiting = savedInstanceState?.getString(UPDATE_WAITING)?.let(::File)?.takeIf { it.isFile }
         hideStatusBar()
         ImageImport.tidy(this)
         (getSystemService(INPUT_SERVICE) as InputManager).registerInputDeviceListener(pads, null)
@@ -114,15 +132,20 @@ class LauncherActivity : ComponentActivity() {
         if (savedInstanceState == null && intent?.action == Intent.ACTION_VIEW)
             intent.data?.takeIf { it.scheme == "content" }?.let { withoutGame { bringImage(it) } }
         setContent { GameTheme { LauncherScreens(this) } }
+        if (savedInstanceState == null) AppUpdater.clearDownloads(this)
+        offer(AppUpdater.known(this))
+        if (AppUpdater.checkDue(this)) checkForUpdate(false)
     }
 
     override fun onSaveInstanceState(state: Bundle) {
         super.onSaveInstanceState(state)
         state.putInt(CARD_ASKED, cardAsked)
+        updateWaiting?.let { state.putString(UPDATE_WAITING, it.path) }
     }
 
     override fun onDestroy() {
         (getSystemService(INPUT_SERVICE) as InputManager).unregisterInputDeviceListener(pads)
+        cancelUpdate()
         super.onDestroy()
     }
 
@@ -132,6 +155,11 @@ class LauncherActivity : ComponentActivity() {
         returned++
         starting = false
         lookAround()
+        val waiting = updateWaiting
+        if (waiting != null && updateWorker == null && AppUpdater.mayInstall(this)) {
+            updateWaiting = null
+            startUpdate(100) { waiting }
+        }
     }
 
     override fun onPause() {
@@ -299,7 +327,7 @@ class LauncherActivity : ComponentActivity() {
             }
             lookAround()
         }
-        if (cardFile(slot).exists()) question = Question(getString(R.string.card_replace, slot + 1), getString(R.string.replace), write)
+        if (cardFile(slot).exists()) question = Question(getString(R.string.card_replace, slot + 1), getString(R.string.replace), action = write)
         else write()
     }
 
@@ -395,6 +423,117 @@ class LauncherActivity : ComponentActivity() {
         }
     }
 
+    // ---- updates ----
+
+    /** Asks GitHub for a newer version. `asked` by the player: what it found is said, and a version skipped before is offered again. */
+    internal fun checkForUpdate(asked: Boolean) {
+        if (updateChecks) return
+        updateChecks = true
+        if (asked) updateNotice = getString(R.string.update_checking)
+        Thread({
+            var release: AppUpdater.Release? = null
+            var failure: Exception? = null
+            try {
+                release = AppUpdater.check(applicationContext)
+            } catch (e: Exception) {
+                Log.w("LauncherActivity", "The check for updates failed", e)
+                failure = e
+            }
+            runOnUiThread {
+                updateChecks = false
+                if (asked) updateNotice = when {
+                    failure != null -> getString(R.string.update_check_failed, reason(failure))
+                    release == null -> getString(R.string.update_none)
+                    else -> null            // it is offered right there
+                }
+                if (failure != null) return@runOnUiThread
+                if (asked) GamePreferences.get(this).edit().remove(GamePreferences.UPDATE_SKIPPED).commit()
+                offer(release)
+            }
+        }, "update check").start()
+    }
+
+    private fun offer(release: AppUpdater.Release?) {
+        val skipped = GamePreferences.get(this).getString(GamePreferences.UPDATE_SKIPPED, "")
+        update = release?.takeIf { it.version != skipped }
+    }
+
+    internal fun skipUpdate() {
+        GamePreferences.get(this).edit().putString(GamePreferences.UPDATE_SKIPPED, update?.version).commit()
+        update = null
+    }
+
+    internal fun showUpdateNotes() {
+        val release = update ?: return
+        question = Question(AppUpdater.plainNotes(release.notes).ifEmpty { getString(R.string.update_no_notes) }, getString(R.string.update_download),
+            getString(R.string.update_title, release.version), ::downloadUpdate)
+    }
+
+    internal fun downloadUpdate() {
+        val release = update ?: return
+        if (updateWorker != null) return
+        withoutGame {
+            updateWaiting = null            // the download deletes it
+            startUpdate(0) { running ->
+                AppUpdater.download(applicationContext, release) { done, total ->
+                    val percent = if (total > 0) (done * 100 / total).toInt() else 0
+                    runOnUiThread { if (updateWorker === running) updatePercent = percent }
+                }
+            }
+        }
+    }
+
+    /* Checks the APK that `source` gives and hands it to Android's installer, if Android allows it already. All of it on a thread of its own: the
+     * installer takes a copy of the whole file. */
+    private fun startUpdate(percent: Int, source: (Thread) -> File) {
+        updatePercent = percent
+        val thread = Thread({
+            val running = Thread.currentThread()
+            var next: () -> Unit = {}
+            try {
+                val apk = source(running)
+                AppUpdater.verify(this, apk)
+                if (running.isInterrupted) return@Thread
+                if (AppUpdater.mayInstall(this)) AppUpdater.install(this, apk)
+                else next = { askToInstall(apk) }
+            } catch (e: Exception) {
+                if (running.isInterrupted) return@Thread
+                Log.w("LauncherActivity", "The update failed", e)
+                next = { question = Question(getString(R.string.update_failed, reason(e)), getString(android.R.string.ok)) {} }
+            }
+            runOnUiThread {
+                if (updateWorker !== running) return@runOnUiThread
+                updateWorker = null
+                updatePercent = -1
+                next()
+            }
+        }, "update")
+        updateWorker = thread
+        thread.start()
+    }
+
+    internal fun cancelUpdate() {
+        val running = updateWorker
+        updateWorker = null
+        updatePercent = -1
+        running?.interrupt()
+    }
+
+    /* Only the first time. onResume goes on when the player comes back with the leave. */
+    private fun askToInstall(apk: File) {
+        question = Question(getString(R.string.update_permission_message), getString(R.string.update_permission_open), getString(R.string.update_permission_title)) {
+            updateWaiting = apk
+            try {
+                startActivity(Intent(Settings.ACTION_MANAGE_UNKNOWN_APP_SOURCES, Uri.parse("package:$packageName")))
+            } catch (e: ActivityNotFoundException) {
+                updateWaiting = null
+                question = Question(getString(R.string.update_failed, reason(e)), getString(android.R.string.ok)) {}
+            }
+        }
+    }
+
+    private fun reason(e: Exception) = e.message ?: e.javaClass.simpleName
+
     // ---- the gamepads ----
 
     /* While a player's gamepad is waited for, the next button pressed on any is the answer. */
@@ -416,6 +555,7 @@ class LauncherActivity : ComponentActivity() {
     private companion object {
         const val GONE_WITHIN_MS = 2000L
         const val CARD_ASKED = "card_asked"
+        const val UPDATE_WAITING = "update_waiting"
         /** What the images are, by Image.key; and those that are being looked at. */
         val known = mutableStateMapOf<String, GameImage.Check>()
         val asked = mutableSetOf<String>()

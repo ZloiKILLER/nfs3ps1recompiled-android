@@ -144,7 +144,7 @@ inline void SXY(u32 a, const Gte &g, int reg)   // SWC2 of SXY0-SXY2, SXYP
 {
     u32 v = gte_mfc2(g, reg);
     SW(a, v);
-    if (ScreenPoint *p = psx_point(a))
+    if (ScreenPoint *p = gte_points ? psx_point(a) : nullptr)
         *p = {v, g.exact[reg == 15 ? 2 : reg - 12]};
 }
 // SXY of a point of a piece of a near quadrangle, see "exact points" in native_gpu.cpp. The port has put the exact point down eight bytes
@@ -152,6 +152,8 @@ inline void SXY(u32 a, const Gte &g, int reg)   // SWC2 of SXY0-SXY2, SXYP
 inline void SXY_PIECE(u32 a, const Gte &g, int reg)
 {
     SXY(a, g, reg);
+    if (!gte_points)
+        return;
     ScreenPoint *to = psx_point(a), *known = psx_point(a - 8);
     if (to && known && known->exact.z != 0)
         to->exact = known->exact;
@@ -159,13 +161,15 @@ inline void SXY_PIECE(u32 a, const Gte &g, int reg)
 // LW and SW in the functions that copy such points into the packets for the GPU: the point goes along with the word, in p.
 inline u32 LWP(u32 a, ScreenPoint &p)
 {
-    const ScreenPoint *q = psx_point(a);
-    p = q ? *q : ScreenPoint{};
+    if (gte_points) {
+        const ScreenPoint *q = psx_point(a);
+        p = q ? *q : ScreenPoint{};
+    }
     return LW(a);
 }
 inline void SWP(u32 a, u32 v, const ScreenPoint &p)
 {
     SW(a, v);
-    if (ScreenPoint *q = psx_point(a))
+    if (ScreenPoint *q = gte_points ? psx_point(a) : nullptr)
         *q = p.word == v ? p : ScreenPoint{};
 }

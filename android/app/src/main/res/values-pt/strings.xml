@@ -175,6 +175,25 @@
     <string name="language_system">Predefinição do sistema</string>
     <string name="language_note">Só muda o idioma do launcher. O do jogo depende do teu disco.</string>
 
+    <string name="update_section">Atualizações</string>
+    <string name="update_available">Saiu a versão %1$s (tens a %2$s)</string>
+    <string name="update_title">Novidades da %1$s</string>
+    <string name="update_whats_new">Novidades</string>
+    <string name="update_download">Transferir</string>
+    <string name="update_skip">Ignorar</string>
+    <string name="update_no_notes">Esta versão não tem descrição.</string>
+    <string name="update_failed">A atualização falhou: %1$s</string>
+    <string name="update_wrong_file">O ficheiro transferido não é uma atualização desta app</string>
+    <string name="update_permission_title">Permitir instalar atualizações</string>
+    <string name="update_permission_message">O Android pergunta uma única vez se o launcher pode instalar apps. Permite no ecrã seguinte e volta aqui: a atualização continua. As imagens de disco e os jogos guardados ficam onde estão.</string>
+    <string name="update_permission_open">Abrir definições</string>
+    <string name="update_version">Versão %1$s</string>
+    <string name="update_check_at_start">Procurar atualizações ao abrir</string>
+    <string name="update_check_note">Uma vez por dia, nos lançamentos do projeto no GitHub.</string>
+    <string name="update_check_now">Procurar agora</string>
+    <string name="update_checking">A procurar atualizações…</string>
+    <string name="update_check_failed">Não foi possível procurar atualizações: %1$s</string>
+    <string name="update_none">Tens a versão mais recente.</string>
     <string name="debug">Modo de depuração</string>
     <string name="debug_note">Guarda um registo detalhado de tudo o que o jogo faz, incluindo os botões em que carregas e os FPS. Com o modo desligado, só ficam registadas as falhas. Aplica-se da próxima vez que abrires o jogo.</string>
     <string name="debug_file">Podes exportar ou enviar o registo em Dados → Registos.</string>
@@ -209,7 +228,7 @@
     <string name="help_better_title">Melhorar os gráficos</string>
     <string name="help_better"><b>Sem tremor nos polígonos</b> – os modelos não tremem e as texturas não se deformam.\n<b>Cor real</b> – sombreados suaves, sem faixas.\n<b>Filtragem de texturas</b> – acabam-se os píxeis enormes ao perto.\n<b>Anti-aliasing</b> – sem arestas serrilhadas.\n<b>Cercas e árvores suaves</b> – sem arestas serrilhadas, mesmo de perto.\n<b>Mostradores nítidos</b> – contornos limpos no velocímetro, nos tempos e no mapa.\n<b>Sombras e luzes suaves</b> – sombras e halos sem arestas duras.\n<b>Névoa ao longe</b> – a estrada e as colinas esbatem-se ao longe.\n<b>Efeito de TV antiga</b> – linhas e contornos coloridos, como numa televisão antiga.\n<b>Detalhe máximo</b> – os carros e o cenário ao longe ficam tão bons como os de perto.\n<b>Distância de desenho</b> – vês a pista duas ou quatro vezes mais longe.\n<b>Mais distância a dois</b> – a mesma distância com o ecrã dividido.\n\n<b>Visual original da PS1</b> desliga tudo isto.</string>
     <string name="help_data"><b>Imagens de disco</b> – adiciona, escolhe, muda o nome ou elimina imagens.\n<b>Jogos guardados</b> – importa-os de um emulador ou faz uma cópia dos teus.\n<b>Registos</b> – envia-os ao programador se algo correr mal.\n\nSe desinstalares a app, as imagens e os jogos guardados também são apagados. Faz antes uma cópia dos jogos guardados.</string>
-    <string name="help_advanced"><b>Modo de depuração</b> – guarda um registo detalhado para descobrir problemas. Não é preciso para jogar.</string>
+    <string name="help_advanced"><b>Atualizações</b> – uma vez por dia, nos lançamentos do projeto no GitHub.\n<b>Modo de depuração</b> – guarda um registo detalhado para descobrir problemas. Não é preciso para jogar.</string>
     <string name="help_trouble_title">Resolver problemas</string>
     <string name="help_trouble"><b>O jogo está lento ou o dispositivo aquece.</b> Baixa a resolução, passa para 60 ou 30 FPS e desliga o anti-aliasing e a filtragem de texturas.\n\n<b>Os gráficos aparecem mal.</b> Experimenta a outra versão do OpenGL ES.\n\n<b>Não consegues importar a imagem.</b> Confirma que é o jogo da PS1 e não o do PC.\n\n<b>O jogo vai abaixo.</b> Liga o modo de depuração, faz com que volte a acontecer e envia os registos ao programador.</string>
 </resources>

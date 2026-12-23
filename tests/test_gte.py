@@ -46,6 +46,20 @@ def test_command(name, tmp_path):
     assert not bad, f"{len(bad)} of 4000 differ (register, port, reference), first: {bad[0]}"
 
 
+@pytest.mark.parametrize("word", [0x180001, 0x280030, 0x1400006, 0x168002E, 0x480012, 0x486012, 0x49E012, 0x780010, 0x108041B])
+def test_commands_as_the_game_gives_them(word, tmp_path):
+    """The words in the game's code: the first five have functions of their own (gte_cmd)."""
+    rng = random.Random(word)
+    data = b"".join(struct.pack("<I", word) + record(rng, 0)[4:] for _ in range(6000))
+    (tmp_path / "in").write_bytes(data)
+    run_ok(BUILD / "gte_run", tmp_path / "in", tmp_path / "port")
+    run_ok(sys.executable, TESTS / "gte_ref.py", tmp_path / "in", tmp_path / "ref")
+    port, ref = (tmp_path / "port").read_bytes(), (tmp_path / "ref").read_bytes()
+    assert len(port) == len(ref) == 6000 * 256
+    bad = [k for k in range(6000) if port[k * 256:(k + 1) * 256] != ref[k * 256:(k + 1) * 256]]
+    assert not bad, f"{len(bad)} of 6000 differ, first: {bad[0]}"
+
+
 def test_beyond_the_units_limits(tmp_path):
     """gte_beyond: a point farther than 1023 m or more than 512 m to the side comes where it belongs, to the pixel, and FLAG has no error."""
     rng = random.Random(4)

@@ -175,6 +175,25 @@
     <string name="language_system">Langue du système</string>
     <string name="language_note">Seule la langue du lanceur change. Celle du jeu dépend de votre disque.</string>
 
+    <string name="update_section">Mises à jour</string>
+    <string name="update_available">La version %1$s est sortie (vous avez la %2$s)</string>
+    <string name="update_title">Nouveautés de la %1$s</string>
+    <string name="update_whats_new">Nouveautés</string>
+    <string name="update_download">Télécharger</string>
+    <string name="update_skip">Ignorer</string>
+    <string name="update_no_notes">Cette version n\'a pas de description.</string>
+    <string name="update_failed">La mise à jour a échoué : %1$s</string>
+    <string name="update_wrong_file">Le fichier téléchargé n\'est pas une mise à jour de cette application</string>
+    <string name="update_permission_title">Autoriser l\'installation des mises à jour</string>
+    <string name="update_permission_message">Android demande une seule fois si le lanceur peut installer des applications. Autorisez-le sur l\'écran suivant, puis revenez : la mise à jour continuera. Vos images disque et vos sauvegardes restent en place.</string>
+    <string name="update_permission_open">Ouvrir les réglages</string>
+    <string name="update_version">Version %1$s</string>
+    <string name="update_check_at_start">Chercher les mises à jour au lancement</string>
+    <string name="update_check_note">Une fois par jour, parmi les versions du projet sur GitHub.</string>
+    <string name="update_check_now">Vérifier maintenant</string>
+    <string name="update_checking">Recherche de mises à jour…</string>
+    <string name="update_check_failed">Impossible de vérifier les mises à jour : %1$s</string>
+    <string name="update_none">Vous avez la dernière version.</string>
     <string name="debug">Mode débogage</string>
     <string name="debug_note">Enregistre en détail tout ce que fait le jeu, boutons pressés et images par seconde compris. Désactivé, seuls les plantages sont notés. Prend effet au prochain lancement du jeu.</string>
     <string name="debug_file">Vous pouvez exporter ou envoyer le journal dans Données → Logs.</string>
@@ -209,7 +228,7 @@
     <string name="help_better_title">De plus beaux graphismes</string>
     <string name="help_better"><b>Polygones stables</b> – les modèles ne tremblent plus, les textures ne se déforment plus.\n<b>Couleurs 24 bits</b> – des dégradés lisses, sans bandes.\n<b>Filtrage des textures</b> – plus de gros pixels de près.\n<b>Anticrénelage</b> – plus de bords en escalier.\n<b>Clôtures et arbres lissés</b> – plus de bords déchiquetés, même de près.\n<b>Compteurs lissés</b> – des contours nets pour le compteur, les chronos et la carte.\n<b>Ombres et lumières douces</b> – ombres et halos sans bords durs.\n<b>Brume au loin</b> – la route et les collines s\'estompent doucement au loin.\n<b>Effet vieille télé</b> – des lignes et des franges de couleur, comme sur une vieille télé.\n<b>Détails au maximum</b> – les voitures et le décor sont aussi beaux au loin que de près.\n<b>Distance d’affichage</b> – voyez la piste deux ou quatre fois plus loin.\n<b>Vue lointaine à deux</b> – la même distance en écran partagé.\n\n<b>Revenir au rendu PS1</b> désactive tout ça.</string>
     <string name="help_data"><b>Images disque</b> – ajoutez, choisissez, renommez ou supprimez vos images.\n<b>Sauvegardes</b> – importez des sauvegardes d’un émulateur ou mettez les vôtres à l’abri.\n<b>Logs</b> – à envoyer au développeur en cas de problème.\n\nSi vous désinstallez l’application, vos images et vos sauvegardes seront supprimées avec elle. Exportez d’abord vos sauvegardes.</string>
-    <string name="help_advanced"><b>Mode débogage</b> – un journal détaillé pour traquer les problèmes. Inutile pour jouer.</string>
+    <string name="help_advanced"><b>Mises à jour</b> – une fois par jour, parmi les versions du projet sur GitHub.\n<b>Mode débogage</b> – un journal détaillé pour traquer les problèmes. Inutile pour jouer.</string>
     <string name="help_trouble_title">En cas de problème</string>
     <string name="help_trouble"><b>Le jeu rame ou l’appareil chauffe.</b> Baissez la résolution, passez à 60 ou 30 images par seconde et désactivez l’anticrénelage et le filtrage des textures.\n\n<b>L’image s’affiche mal.</b> Essayez l’autre version d’OpenGL ES.\n\n<b>L’image ne s’importe pas.</b> Vérifiez qu’il s’agit bien du jeu PS1 et non de la version PC.\n\n<b>Le jeu plante.</b> Activez le mode débogage, reproduisez le plantage et envoyez les logs au développeur.</string>
 </resources>
