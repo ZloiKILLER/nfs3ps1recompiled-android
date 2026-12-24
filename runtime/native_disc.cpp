@@ -28,7 +28,7 @@ void copy_sector(u32 sector, u32 to)
 }
 }
 
-void disc_use(Disc *d) { g_disc = d; }
+void disc_use(Disc *d) { g_disc = d, disc_ahead(d); }
 Disc *disc_used() { return g_disc; }
 
 // Finds the volume and its root directory
@@ -77,6 +77,9 @@ void N_DiscReadAndWait(Ctx &c)
 void disc_sector(Ctx &c)
 {
     if ((s32)LW(LEFT) > 0) {
+        // One that is not there yet comes later, as from a slow drive; the game does not stand still for it.
+        if (!ev_fixed() && !disc_ready(g_disc, LW(SECTOR) - TRACK_START))
+            return ev_schedule(EV_SECTOR, SECTOR_CYCLES);
         copy_sector(LW(SECTOR), LW(BUFFER));
         SW(BUFFER, LW(BUFFER) + 2048);
         SW(SECTOR, LW(SECTOR) + 1);

@@ -5,14 +5,14 @@
 #include <cstdlib>
 #include <cstring>
 #include <initializer_list>
+#include <random>
 #include <vector>
 
 #include "events.h"
 #include "port.h"
 #include "spu.h"
 
-u8 g_ram[0x200000], g_scratch[0x400];
-u8 g_extra[EXTRA_SIZE];
+u8 g_memory[0x1000000];
 void psx_fatal(const Ctx *, const char *text, ...) { printf("fatal: %s\n", text), exit(3); }
 std::vector<int16_t> g_heard;   // pairs
 void host_sound(const int16_t *samples, int count) { g_heard.insert(g_heard.end(), samples, samples + count * 2); }
@@ -64,8 +64,79 @@ void ev_schedule(Event e, u64 cycles)
 }
 void sound_interrupt(Ctx &) { g_interrupts++; }
 
-int main()
+// Anything the chip can be told, at any moment: prints what was heard, read and left in the memory as one number
+static int random_program(unsigned seed, int commands)
 {
+    std::mt19937 random(seed);
+    auto below = [&](u32 n) { return (u32)(random() % n); };
+    u64 hash = 14695981039346656037ull;
+    auto add = [&](u64 v) { hash = (hash ^ v) * 1099511628211ull; };
+    const u32 kind = seed % 8;                  // what comes at all, so that each thing is also met without the others
+    const bool modulated = kind & 1, slides = kind & 4;
+    const bool alone = seed >= 1000;            // one voice, which now and then goes from common memory into the reverb's
+    const bool over_reverb = alone || kind & 2;
+    for (u32 at = 0; at < sizeof g_sound_ram; at += 16) {
+        for (int i = 2; i < 16; i++)
+            g_sound_ram[at + i] = (u8)random();
+        g_sound_ram[at] = (u8)(below(6) << 4 | below(14)), g_sound_ram[at + 1] = (u8)(below(8) ? 0 : below(8));
+    }
+    g_now = 768;
+    spu_write(MASTER, 0x3FFF), spu_write(MASTER + 2, 0x3FFF);
+    for (int i = 0; i < commands; i++) {
+        const u32 n = below(alone ? 1 : 24), reg = n * 16;
+        const u32 reach = over_reverb ? 0x10000 : 0x8000;               // in units of 8 bytes; the reverb's area begins there
+        switch (below(24)) {
+        case 0: case 1: spu_write(reg + below(2) * 2, slides && !below(3) ? 0x8000 | below(0x8000) : below(0x8000)); break;
+        case 2: case 3: spu_write(reg + PITCH, below(5) ? below(0x5000) : below(0x10000)); break;
+        case 4: spu_write(reg + START, below(alone ? 0x8000 : reach)); break;
+        case 5: spu_write(reg + ADSR1, below(0x10000)); break;
+        case 6: spu_write(reg + ADSR2, below(0x10000)); break;
+        case 7: spu_write(reg + LEVEL, below(0x8000)); break;
+        case 8: spu_write(reg + REPEAT, over_reverb && below(2) ? 0xFE00 + below(0x200) : below(reach)); break;
+        case 9: case 10: spu_write(ON, alone ? 1 : random() & random() & 0xFFFF), spu_write(ON + 2, alone ? 0 : random() & random() & 0xFF); break;
+        case 11: spu_write(OFF + below(2) * 2, random() & random() & 0xFFFF); break;
+        case 12: spu_write(0x190 + below(2) * 2, modulated ? random() & random() & 0xFFFF : 0); break;
+        case 13: spu_write(0x194 + below(2) * 2, random() & random() & 0xFFFF); break;
+        case 14: spu_write(0x198 + below(2) * 2, random() & 0xFFFF); break;
+        case 15: spu_write(0x1C0 + below(32) * 2, below(3) ? below(0x2000) : below(0x10000)); break;
+        case 16: spu_write(0x1A2, below(20) ? (over_reverb && below(2) ? 0xFE00 : 0x8000 + below(0x7000)) : 0xFFFF); break;
+        case 17: spu_write(0x184 + below(2) * 2, below(0x10000)); break;
+        case 18: spu_write(CONTROL, (below(8) ? 0xC000 : below(4) << 14) | below(64) << 8 | below(4) << 6); break;
+        case 19: spu_write(IRQ, below(4) ? spu_read(reg + REPEAT) + 2 * below(6) + below(2) : below(reach)); break;
+        case 20: spu_write(TO, below(0x10000)), spu_write(FIFO, below(0x10000)); break;
+        case 21: spu_write(MASTER + below(2) * 2, slides && !below(3) ? 0x8000 | below(0x8000) : 0x3FFF); break;
+        case 22: {
+            std::vector<int16_t> film(below(400) * 2);
+            for (int16_t &v : film)
+                v = (int16_t)random();
+            spu_movie(below(4) ? film.data() : nullptr, film.size() / 2);
+            break;
+        }
+        case 23: spu_beat(); break;
+        }
+        samples(below(3) ? below(40) : below(3000));
+        g_now += below(768);
+        add(spu_read(reg + LEVEL)), add(spu_read(reg + REPEAT)), add(spu_read(ENDED)), add(spu_read(ENDED + 2)), add(spu_read(STATUS)), add((u64)g_interrupts);
+    }
+    spu_beat();
+    for (int16_t v : g_heard)
+        add((u16)v);
+    int loud = 0;
+    for (int16_t v : g_heard)
+        loud += std::abs((int)v) > 100;
+    for (u32 i = 0; i < sizeof g_sound_ram; i++)
+        add(g_sound_ram[i]);
+    printf("%016llx heard %zu loud %d interrupts %d\n", (unsigned long long)hash, g_heard.size() / 2, loud / 2, g_interrupts);
+    return 0;
+}
+
+// spu_run: the checks. spu_run random SEED COMMANDS voices|samples: how it is worked out, g_sound_by_voice
+int main(int argc, char **argv)
+{
+    if (argc == 5) {
+        g_sound_by_voice = argv[4][0] == 'v';
+        return random_program((unsigned)atoi(argv[2]), atoi(argv[3]));
+    }
     g_now = 768;
     spu_write(CONTROL, 0xC000);
 

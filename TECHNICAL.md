@@ -29,12 +29,13 @@ The generated code is not in the repository. It is made from your own disc.
 | Processor's registers, memory, helpers of the generated code | `runtime/psx.*`, `runtime/ops.h` |
 | Geometry chip (GTE) | `runtime/gte.*` |
 | Graphics chip: commands to primitives | `runtime/gpu.*` |
-| Drawing with OpenGL ES 3 and 2 | `runtime/gpu_gles.cpp`, `runtime/gpu_gles2.cpp`, `runtime/gles_common.h` |
+| Drawing with OpenGL ES 3 and 2 | `runtime/gpu_gles.cpp`, `runtime/gpu_gles2.cpp`, `runtime/gles_common.h`, `runtime/gles_fast.h` |
+| Drawing on a second processor core | `runtime/gpu_queue.*` |
 | Sound chip | `runtime/spu.*` |
 | BIOS functions, start, events, memory cards, movies | `runtime/bios.cpp`, `boot.cpp`, `events.*`, `memcard.*`, `movie.*` |
 | Disc images and editions | `runtime/disc.*`, `runtime/edition.cpp` |
-| World and cars farther, wider and finer | `runtime/native_world.cpp`, `runtime/native_fine.cpp` |
-| Window, pads, sound output, log | `runtime/android_main.cpp`, `runtime/journal.*` |
+| World and cars farther, wider and finer | `runtime/native_world.cpp`, `runtime/native_road.cpp`, `runtime/native_fine.cpp` |
+| Window, pads, sound output, log | `runtime/android_main.cpp`, `runtime/sound_queue.h`, `runtime/journal.*` |
 | Launcher, touch controls, settings | `android/app/src/main/java/dev/nfs3ps1/port` |
 
 ## Editions
@@ -81,29 +82,36 @@ imports `.gme`, `.vgs` and `.mem`.
 
 ## The picture
 
-Each of these has its own switch in Display, and **Make it look like the PS1**
-turns them all back.
+These are the switches in Display, and **Make it look like the PS1** turns the
+picture back.
 
 - **Resolution:** 1 to 6 times the original.
 - **No polygon jitter:** the GTE rounds points to whole pixels and textures ignore
   depth. The runtime keeps the exact point beside each rounded one. The game itself
-  still gets the rounded numbers.
+  still gets the rounded numbers. With it the edges inside a texture with holes, such
+  as fences and trees, are blended with what is behind.
 - **Widescreen:** the camera's matrix is squeezed, not the finished picture, so the
-  game also keeps what is at the sides. Gauges stay at their edges.
+  game also keeps what is at the sides. The HUD stays at its edges.
 - **Draw distance:** 680 m or 1360 m, with every block of the track to the sides.
-  With its own switch it also applies to both halves of the split screen.
+  It also applies to both halves of the split screen.
 - **Maximum detail:** the finest form of cars and scenery at any distance.
 - **True color, texture filtering, anti-aliasing.** Anti-aliasing on OpenGL ES 2
   needs `GL_EXT_multisampled_render_to_texture`.
-- **Smooth fences and trees:** the edges inside a texture with holes are blended with
-  what is behind. Needs **No polygon jitter**.
-- **Smooth gauges:** an xBR filter for the 16-color pictures of the instruments.
+- **Smooth HUD:** an xBR filter for the 16-color pictures of the instruments.
 - **Soft shadows and lights:** a car's shadow and a light's glow are drawn as finer
   meshes with soft edges.
 - **Distance haze:** its color is taken from the sky and the hills of the track.
-- **Old TV effect:** scan lines and color fringes, off by default.
+- **CRT Filter:** scan lines and color fringes, off by default.
 - **Frame rate:** the game thinks 30 times a second. The pictures in between are
   drawn by the runtime, so a race goes the same at 30, 60 and 120.
+
+Two switches change how the picture is made, not how it looks:
+
+- **Multicore CPU** (experimental, off by default): the game's calls to the renderer
+  go into a queue, and a thread of its own draws them.
+- **Skip hidden pixels** (experimental, on by default): solid polygons are drawn from
+  the front to the back with a depth test. The depth is the order the game draws in,
+  so the result is the same.
 
 OpenGL ES 2 is the default: it is faster on the tested phone and works on more
 devices. If it cannot start, the game goes over to OpenGL ES 3. What needs no

@@ -5,10 +5,13 @@
 
 #include <algorithm>
 #include <cerrno>
+#include <condition_variable>
 #include <cstdio>
 #include <cstring>
 #include <map>
 #include <memory>
+#include <mutex>
+#include <thread>
 #include <vector>
 
 #include <libchdr/chd.h>
@@ -251,6 +254,33 @@ std::string key(const char *name, size_t length) {
 
 }  // namespace
 
+// Sectors read beforehand. The disc goes by pieces of some sectors each. The game asks for one after another or, for the music, goes round among
+// some dozens of them, so as many are kept.
+struct Ahead {
+    static const uint32_t FURTHER = 4;              // pieces behind the last one asked for
+    static const size_t MEMORY = 3 << 19;
+    struct Piece { uint32_t number, good; uint64_t used; std::vector<uint8_t> data; };     // good: sectors, up to the first that cannot be read
+
+    Disc &disc;
+    const uint32_t size, last;                      // of a piece, in sectors; the number of the last piece
+    std::mutex source;                              // the image itself; taken before `lock` where both are
+    std::mutex lock;                                // all that follows
+    std::condition_variable wake;
+    std::vector<Piece> kept;
+    uint32_t wanted = UINT32_MAX;
+    uint64_t clock = 0;
+    bool stop = false;
+    std::thread thread;
+
+    Ahead(Disc &d, uint32_t sectors_a_piece);
+    ~Ahead();
+    Piece *find(uint32_t number);
+    void get(uint32_t number);                      // with `source` held
+    void work();
+    bool ready(uint32_t lba);
+    bool read(uint32_t lba, uint8_t out[RAW]);
+};
+
 struct Disc {
     FILE *file = nullptr;
     chd_file *chd = nullptr;
@@ -265,8 +295,10 @@ struct Disc {
     uint64_t clock = 0;
     std::map<std::string, Entry> files;
     int folders = 0;
+    std::unique_ptr<Ahead> ahead;
 
     ~Disc() {
+        ahead.reset();                  // it reads from the rest
         if (chd) chd_close(chd);        // leaves the FILE to us
         if (file) fclose(file);
     }
@@ -572,6 +604,96 @@ struct Disc {
     }
 };
 
+Ahead::Ahead(Disc &d, uint32_t sectors_a_piece) : disc(d), size(sectors_a_piece), last((d.sectors - 1) / sectors_a_piece) {
+    kept.resize(std::max<size_t>(MEMORY / (size * RAW), 4 * FURTHER), {UINT32_MAX, 0, 0, {}});
+    thread = std::thread(&Ahead::work, this);
+}
+
+Ahead::~Ahead() {
+    {
+        std::lock_guard<std::mutex> hold(lock);
+        stop = true;
+    }
+    wake.notify_all();
+    thread.join();
+}
+
+Ahead::Piece *Ahead::find(uint32_t number) {
+    for (Piece &p : kept)
+        if (p.number == number) return &p;
+    return nullptr;
+}
+
+void Ahead::get(uint32_t number) {
+    std::vector<uint8_t> data;
+    {
+        std::lock_guard<std::mutex> hold(lock);
+        if (find(number)) return;
+        Piece *oldest = &kept[0];
+        for (Piece &p : kept)
+            if (p.used < oldest->used) oldest = &p;
+        oldest->number = UINT32_MAX;
+        data.swap(oldest->data);
+    }
+    data.resize((size_t)size * RAW);
+    uint32_t good = 0;
+    while (good < size && disc.raw(number * size + good, &data[(size_t)good * RAW])) good++;
+    std::lock_guard<std::mutex> hold(lock);
+    Piece *to = find(UINT32_MAX);                   // the one emptied above: nobody else fills any without `source`
+    to->number = number, to->good = good, to->used = ++clock;
+    to->data.swap(data);
+}
+
+void Ahead::work() {
+    for (;;) {
+        uint32_t next = UINT32_MAX;
+        {
+            std::unique_lock<std::mutex> hold(lock);
+            wake.wait(hold, [&] {
+                if (stop) return true;
+                for (uint32_t i = 0; wanted != UINT32_MAX && i <= FURTHER && wanted + i <= last; i++)
+                    if (!find(wanted + i)) {
+                        next = wanted + i;
+                        return true;
+                    }
+                return false;
+            });
+            if (stop) return;
+        }
+        std::lock_guard<std::mutex> hold(source);
+        get(next);
+    }
+}
+
+bool Ahead::ready(uint32_t lba) {
+    bool there, news;
+    {
+        std::lock_guard<std::mutex> hold(lock);
+        news = wanted != lba / size;
+        wanted = lba / size;
+        there = wanted > last || find(wanted);
+    }
+    if (news) wake.notify_one();
+    return there;
+}
+
+bool Ahead::read(uint32_t lba, uint8_t out[RAW]) {
+    if (lba >= disc.sectors) return false;
+    const auto have = [&] {
+        std::lock_guard<std::mutex> hold(lock);
+        Piece *p = find(lba / size);
+        if (!p || lba % size >= p->good) return false;
+        p->used = ++clock;
+        memcpy(out, &p->data[(size_t)(lba % size) * RAW], RAW);
+        return true;
+    };
+    ready(lba);
+    if (have()) return true;
+    std::lock_guard<std::mutex> hold(source);
+    get(lba / size);
+    return have() || disc.raw(lba, out);            // behind one that cannot be read
+}
+
 Disc *disc_open(const char *path, std::string &error) {
     Disc *d = new Disc;
     error.clear();
@@ -586,7 +708,13 @@ uint32_t disc_sectors(const Disc *d) { return d->sectors; }
 
 bool disc_whole(const Disc *d) { return d->stored != 2048; }
 
-bool disc_read_raw(Disc *d, uint32_t lba, uint8_t out[2352]) { return d->raw(lba, out); }
+bool disc_read_raw(Disc *d, uint32_t lba, uint8_t out[2352]) { return d->ahead ? d->ahead->read(lba, out) : d->raw(lba, out); }
+
+void disc_ahead(Disc *d) {
+    if (!d->ahead) d->ahead.reset(new Ahead(*d, d->chd ? std::max(1u, d->per_hunk) : 8));
+}
+
+bool disc_ready(Disc *d, uint32_t lba) { return !d->ahead || d->ahead->ready(lba); }
 
 bool disc_find(Disc *d, const char *path, uint32_t &lba, uint32_t &size) {
     while (*path == '/' || *path == '\\') path++;
@@ -601,5 +729,7 @@ bool disc_find(Disc *d, const char *path, uint32_t &lba, uint32_t &size) {
 bool disc_read_file(Disc *d, const char *path, std::string &out) {
     uint32_t lba, size;
     out.clear();
+    std::unique_lock<std::mutex> hold;
+    if (d->ahead) hold = std::unique_lock<std::mutex>(d->ahead->source);
     return disc_find(d, path, lba, size) && d->extent(lba, size, out);
 }

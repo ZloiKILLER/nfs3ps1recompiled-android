@@ -93,7 +93,7 @@
     <string name="resolution_ps1">Ista kao na PS1.</string>
     <string name="resolution_times">Rezolucija s PS1 × %1$d. Što je veća, slika je oštrija, ali treba jači uređaj.</string>
     <string name="steady">Bez podrhtavanja modela</string>
-    <string name="steady_note">Na PS1 modeli se tresu, a teksture se krive. Ova opcija popravlja i jedno i drugo.</string>
+    <string name="steady_note">Na PS1 modeli se tresu, teksture se krive, a ograde i drveće imaju iskrzane rubove. Ova opcija sve to popravlja.</string>
     <string name="full_colour">True Color</string>
     <string name="full_colour_note">Uklanja pruge u bojama koje se na PS1 vide tamo gdje svjetlo prelazi u sjenu.</string>
     <string name="soft_textures">Filtriranje tekstura</string>
@@ -101,16 +101,13 @@
     <string name="soft_textures_steady">Radi samo kad je uključena opcija „%1$s”.</string>
     <string name="soft_edges">Zaglađivanje rubova</string>
     <string name="soft_edges_note">Zaglađuje nazubljene rubove na autima, cesti i zgradama. Treba jači uređaj, a neki grafički čipovi to ne podržavaju.</string>
-    <string name="soft_holes">Glatke ograde i drveće</string>
-    <string name="soft_holes_note">Uklanja iskrzane rubove ograda, drveća i znakova.</string>
-    <string name="sharp_gauges">Glatki instrumenti</string>
+    <string name="sharp_gauges">Glatki HUD</string>
     <string name="sharp_gauges_note">Brzinomjer, vremena i karta imaju glatke obrise umjesto krupnih piksela.</string>
     <string name="soft_lights">Meke sjene i svjetla</string>
     <string name="soft_lights_note">Sjene automobila nemaju oštre rubove, a farovi i stražnja svjetla imaju mek, okrugao sjaj.</string>
     <string name="haze">Izmaglica u daljini</string>
     <string name="haze_note">Daleka brda i cesta blago se gube u zraku, kao u stvarnosti.</string>
-    <string name="television">Efekt starog televizora</string>
-    <string name="television_note">Tamne linije i blagi obojeni rubovi, kao na starom televizoru s katodnom cijevi. Ne utječe na gumbe na zaslonu.</string>
+    <string name="television">CRT filtar</string>
     <string name="detail">Maksimalni detalji</string>
     <string name="detail_note">Na PS1 su udaljeni auti i okoliš pojednostavljeni. Uz ovu opciju ostaju u punim detaljima. Zajedno s „Bez podrhtavanja modela” zaustavlja se i trzanje ceste ispred auta.</string>
     <string name="distance">Udaljenost iscrtavanja</string>
@@ -118,8 +115,6 @@
     <string name="distance_ps1_note">340 m, kao na PS1. Na širokom zaslonu dijelovi staze sa strane mogu iskakati u zadnji čas.</string>
     <string name="distance_2_note">680 m, bez iskakanja sa strane.</string>
     <string name="distance_4_note">1360 m, bez iskakanja sa strane. Najbolje izgleda na otvorenim stazama poput Atlantice, ali slabiji uređaji mogu usporiti.</string>
-    <string name="distance_both">Veća udaljenost za dvoje</string>
-    <string name="distance_both_note">Na podijeljenom zaslonu oba igrača vide jednako daleko kao kad igra jedan. Treba jači uređaj.</string>
     <string name="format">Omjer slike</string>
     <string name="format_4_3">4:3</string>
     <string name="format_wide">Široki zaslon</string>
@@ -136,8 +131,7 @@
     <string name="renderer">Grafika</string>
     <string name="renderer_2_note">Brži je i radi na svim uređajima. Ako se ne pokrene, igra prelazi na OpenGL ES 3.</string>
     <string name="renderer_3_note">Precizniji, ali sporiji. Probaj ga ako uz OpenGL ES 2 nešto izgleda čudno.</string>
-    <string name="movies">Videi</string>
-    <string name="movies_note">Logotipi, uvodni i demo videi. Preskačeš ih tipkom START.</string>
+    <string name="no_movies">Bez uvodnih videa</string>
     <string name="as_ps1">Izgled kao na PS1</string>
 
     <string name="touch_settings">Upravljanje dodirom</string>
@@ -194,6 +188,10 @@
     <string name="update_checking">Tražim ažuriranja…</string>
     <string name="update_check_failed">Provjera ažuriranja nije uspjela: %1$s</string>
     <string name="update_none">Imaš najnoviju verziju.</string>
+    <string name="second_core">Višejezgreni procesor</string>
+    <string name="second_core_note">EKSPERIMENTALNO. Igra i grafika rade istovremeno, svaka na svojoj jezgri procesora. FPS može biti stabilniji, pogotovo na slabijim uređajima. Ako se slika kvari ili se igra ruši, isključi ovo. Vrijedi od sljedećeg pokretanja igre.</string>
+    <string name="skip_hidden">Preskoči skrivene piksele</string>
+    <string name="skip_hidden_note">EKSPERIMENTALNO. Ono što zaklanjaju drugi objekti ne crta se. Slika ostaje ista, a grafički čip ima manje posla. Ako se slika kvari, isključi ovo. Vrijedi od sljedećeg pokretanja igre.</string>
     <string name="debug">Debug način rada</string>
     <string name="debug_note">U log se detaljno zapisuje sve što igra radi, uključujući pritiske tipki i FPS. Kad je isključen, bilježe se samo rušenja. Vrijedi od sljedećeg pokretanja igre.</string>
     <string name="debug_file">Log možeš izvesti ili poslati u Podaci → Logovi.</string>
@@ -224,9 +222,9 @@
     <string name="help_two">Možete se utrkivati na podijeljenom zaslonu. U prvom izborniku igre odaberi dva igrača. Prvi igrač može koristiti gumbe na zaslonu, a drugom treba kontroler. Ako imate samo jedan, dodijeli ga drugom igraču u <b>Upravljanje</b> → <b>Kontroleri</b>.</string>
     <string name="help_controls"><b>Upravljanje dodirom</b> – uključi ili isključi gumbe na zaslonu, promijeni im veličinu i neprozirnost i razmjesti ih po želji. Utrke i izbornici imaju zasebne rasporede. Isto možeš i iz izbornika pauze.\n<b>Kontroleri</b> – odaberi tko igra na kojem kontroleru.</string>
     <string name="help_controls_tv"><b>Kontroleri</b> – odaberi tko igra na kojem kontroleru.\n\nMožeš igrati i daljinskim od televizora: strelice rade kao križić za smjer, a srednja tipka kao ✕.</string>
-    <string name="help_display"><b>Rezolucija</b> – veća je oštrija, ali sporija.\n<b>Omjer slike</b> – izvornih 4:3, široki zaslon ili rastegnuto.\n<b>FPS u utrkama</b> – 30, 60 ili 120. Brzina igre ostaje ista.\n<b>Grafika</b> – OpenGL ES 2 je brži, OpenGL ES 3 precizniji.\n<b>Videi</b> – isključi ih da brže dođeš do izbornika.</string>
+    <string name="help_display"><b>Rezolucija</b> – veća je oštrija, ali sporija.\n<b>Omjer slike</b> – izvornih 4:3, široki zaslon ili rastegnuto.\n<b>FPS u utrkama</b> – 30, 60 ili 120. Brzina igre ostaje ista.\n<b>Grafika</b> – OpenGL ES 2 je brži, OpenGL ES 3 precizniji.\n<b>Višejezgreni procesor</b> – isprobaj ako igra trza.\n<b>Bez uvodnih videa</b> – da brže dođeš do izbornika.</string>
     <string name="help_better_title">Ljepša grafika</string>
-    <string name="help_better"><b>Bez podrhtavanja modela</b> – modeli se ne tresu i teksture se ne krive.\n<b>True Color</b> – glatko sjenčanje bez pruga.\n<b>Filtriranje tekstura</b> – nema kockica izbliza.\n<b>Zaglađivanje rubova</b> – nema nazubljenih rubova.\n<b>Glatke ograde i drveće</b> – bez iskrzanih rubova, čak i izbliza.\n<b>Glatki instrumenti</b> – glatki obrisi brzinomjera, vremena i karte.\n<b>Meke sjene i svjetla</b> – sjene i sjaj svjetala bez oštrih rubova.\n<b>Izmaglica u daljini</b> – cesta i brda blago se gube u daljini.\n<b>Efekt starog televizora</b> – linije i obojeni rubovi, kao na starom televizoru.\n<b>Maksimalni detalji</b> – udaljeni auti i okoliš izgledaju jednako dobro kao bliski.\n<b>Udaljenost iscrtavanja</b> – stazu vidiš dva ili četiri puta dalje.\n<b>Veća udaljenost za dvoje</b> – ista udaljenost i na podijeljenom zaslonu.\n\n<b>Izgled kao na PS1</b> sve to isključuje.</string>
+    <string name="help_better"><b>Bez podrhtavanja modela</b> – modeli se ne tresu, teksture se ne krive, a ograde i drveće imaju glatke rubove.\n<b>True Color</b> – glatko sjenčanje bez pruga.\n<b>Filtriranje tekstura</b> – nema kockica izbliza.\n<b>Zaglađivanje rubova</b> – nema nazubljenih rubova.\n<b>Glatki HUD</b> – glatki obrisi brzinomjera, vremena i karte.\n<b>Meke sjene i svjetla</b> – sjene i sjaj svjetala bez oštrih rubova.\n<b>Izmaglica u daljini</b> – cesta i brda blago se gube u daljini.\n<b>CRT filtar</b> – linije i obojeni rubovi, kao na starom televizoru.\n<b>Maksimalni detalji</b> – udaljeni auti i okoliš izgledaju jednako dobro kao bliski.\n<b>Udaljenost iscrtavanja</b> – stazu vidiš dva ili četiri puta dalje.\n\n<b>Izgled kao na PS1</b> sve to isključuje.</string>
     <string name="help_data"><b>Slike diska</b> – dodavanje, odabir, preimenovanje i brisanje.\n<b>Spremljene igre</b> – uvoz iz emulatora ili sigurnosna kopija tvojih.\n<b>Logovi</b> – pošalji ih programeru ako nešto ne radi.\n\nDeinstaliraš li aplikaciju, brišu se i slike i spremljene igre. Prije toga napravi kopiju.</string>
     <string name="help_advanced"><b>Ažuriranja</b> – jednom dnevno, među izdanjima projekta na GitHubu.\n<b>Debug način rada</b> – detaljan log koji pomaže pronaći greške. Za igranje ti ne treba.</string>
     <string name="help_trouble_title">Rješavanje problema</string>

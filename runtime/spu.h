@@ -14,3 +14,4 @@ void spu_give();                                // hands to the host what is pla
 void spu_movie(const s16 *samples, size_t count);
 
 extern u8 g_sound_ram[0x80000];
+extern bool g_sound_by_voice;                  // false: sample by sample as the chip does, for the checks; slower, the same sound

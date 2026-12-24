@@ -119,6 +119,16 @@ void N_GpuList(Ctx &c)
     gpu_list(c.r[4]);
 }
 
+void gpu_load(int x, int y, int w, int h, const u16 *pixels)
+{
+    if (gpu_wide_put(x, y, w, h, pixels))
+        return;
+    std::vector<u32> words = {0xA0000000, (x & 0xFFFF) | (u32)y << 16, (u32)w | (u32)h << 16};
+    for (int i = 0; i < (w * h + 1) / 2; i++)
+        words.push_back(pixels[2 * i] | (u32)pixels[2 * i + 1] << 16);
+    gpu_gp0(words.data(), (int)words.size());
+    gpu_wide_over(x, y, w, h);
+}
 void N_GpuLoad(Ctx &c)
 {
     Rect r = rect_at(c.r[4], 1024, 512);
@@ -126,16 +136,10 @@ void N_GpuLoad(Ctx &c)
     if (!r.w || !r.h)
         return;
     c.r[2] = 0;
-    std::vector<u16> pixels(r.w * r.h);
+    std::vector<u16> pixels((size_t)(r.w * r.h + 1) & ~(size_t)1);
     for (size_t i = 0; i < pixels.size(); i++)
         pixels[i] = (u16)LH(c.r[5] + 2 * (u32)i);
-    if (gpu_wide_put(r.x, r.y, r.w, r.h, pixels.data()))
-        return;
-    std::vector<u32> words = {0xA0000000, (r.x & 0xFFFF) | (u32)r.y << 16, (u32)r.w | (u32)r.h << 16};
-    for (u32 i = 0; i < (u32)(r.w * r.h + 1) / 2; i++)
-        words.push_back(LH(c.r[5] + 4 * i) | LH(c.r[5] + 4 * i + 2) << 16);
-    gpu_gp0(words.data(), (int)words.size());
-    gpu_wide_over(r.x, r.y, r.w, r.h);
+    gpu_load(r.x, r.y, r.w, r.h, pixels.data());
 }
 void N_GpuStore(Ctx &c)
 {

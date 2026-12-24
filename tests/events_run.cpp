@@ -30,8 +30,7 @@ void poll_for(Ctx &c, u64 cycles)
 void sleep_ms(int ms) { std::this_thread::sleep_for(std::chrono::milliseconds(ms)); }
 }
 
-u8 g_ram[0x200000], g_scratch[0x400];
-u8 g_extra[EXTRA_SIZE];
+u8 g_memory[0x1000000];
 void psx_fatal(const Ctx *, const char *text, ...) { printf("fatal: %s\n", text), exit(3); }
 void psx_call(Ctx &c, u32 to)
 {

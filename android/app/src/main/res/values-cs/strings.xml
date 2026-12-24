@@ -93,7 +93,7 @@
     <string name="resolution_ps1">Stejné jako na PS1.</string>
     <string name="resolution_times">Rozlišení z PS1 × %1$d. Čím vyšší, tím ostřejší obraz, ale chce to výkonnější zařízení.</string>
     <string name="steady">Bez chvění polygonů</string>
-    <string name="steady_note">Na PS1 se modely třesou a textury se vlní. Tahle volba obojí opraví.</string>
+    <string name="steady_note">Na PS1 se modely třesou, textury se vlní a ploty i stromy mají roztřepené okraje. Tahle volba to všechno opraví.</string>
     <string name="full_colour">True Color</string>
     <string name="full_colour_note">Odstraní barevné pruhy, které na PS1 vznikají na přechodu ze světla do stínu.</string>
     <string name="soft_textures">Filtrování textur</string>
@@ -101,16 +101,13 @@
     <string name="soft_textures_steady">Funguje jen se zapnutou volbou „%1$s“.</string>
     <string name="soft_edges">Vyhlazování hran</string>
     <string name="soft_edges_note">Vyhladí zubaté hrany aut, silnic a budov. Chce to výkonnější zařízení a některé grafické čipy to neumějí.</string>
-    <string name="soft_holes">Hladké ploty a stromy</string>
-    <string name="soft_holes_note">Odstraní roztřepené okraje plotů, stromů a značek.</string>
-    <string name="sharp_gauges">Hladké přístroje</string>
+    <string name="sharp_gauges">Hladký HUD</string>
     <string name="sharp_gauges_note">Tachometr, časomíra a mapa mají hladké obrysy místo velkých pixelů.</string>
     <string name="soft_lights">Měkké stíny a světla</string>
     <string name="soft_lights_note">Stíny aut nemají ostré okraje a světla kolem sebe mají jemnou kulatou záři.</string>
     <string name="haze">Opar v dálce</string>
     <string name="haze_note">Vzdálené kopce a silnice se zvolna ztrácejí ve vzduchu, jako ve skutečnosti.</string>
-    <string name="television">Efekt staré televize</string>
-    <string name="television_note">Tmavé řádky a jemné barevné okraje jako na staré obrazovkové televizi. Tlačítek na obrazovce se netýká.</string>
+    <string name="television">CRT filtr</string>
     <string name="detail">Maximální detaily</string>
     <string name="detail_note">Na PS1 se vzdálená auta a okolí zjednodušují. Tady zůstanou v plných detailech. Spolu s volbou „Bez chvění polygonů“ navíc přestane poskakovat silnice před autem.</string>
     <string name="distance">Dohlednost</string>
@@ -118,8 +115,6 @@
     <string name="distance_ps1_note">340 m jako na PS1. Na širokoúhlém obrazu se po stranách může trať objevovat na poslední chvíli.</string>
     <string name="distance_2_note">680 m a po stranách už nic nenaskakuje.</string>
     <string name="distance_4_note">1360 m a po stranách už nic nenaskakuje. Nejlépe vypadá na otevřených tratích, jako je Atlantica, ale slabší zařízení mohou zpomalovat.</string>
-    <string name="distance_both">Dohlednost pro dva hráče</string>
-    <string name="distance_both_note">Na rozdělené obrazovce vidí oba hráči stejně daleko jako při hře v jednom. Chce to výkonnější zařízení.</string>
     <string name="format">Poměr stran</string>
     <string name="format_4_3">4:3</string>
     <string name="format_wide">Širokoúhlý</string>
@@ -136,8 +131,7 @@
     <string name="renderer">Grafika</string>
     <string name="renderer_2_note">Rychlejší a funguje na všech zařízeních. Když se nespustí, hra přepne na OpenGL ES 3.</string>
     <string name="renderer_3_note">Přesnější, ale pomalejší. Zkuste ho, pokud s OpenGL ES 2 něco vypadá divně.</string>
-    <string name="movies">Videa</string>
-    <string name="movies_note">Loga, intro a ukázky ze hry. Přeskočíte je tlačítkem START.</string>
+    <string name="no_movies">Bez úvodních videí</string>
     <string name="as_ps1">Vzhled jako na PS1</string>
 
     <string name="touch_settings">Dotykové ovládání</string>
@@ -194,6 +188,10 @@
     <string name="update_checking">Hledám aktualizace…</string>
     <string name="update_check_failed">Aktualizace se nepodařilo zkontrolovat: %1$s</string>
     <string name="update_none">Máte nejnovější verzi.</string>
+    <string name="second_core">Vícejádrový procesor</string>
+    <string name="second_core_note">EXPERIMENTÁLNÍ. Hra a grafika běží současně, každá na vlastním jádru procesoru. Hra může být plynulejší, hlavně na slabších zařízeních. Pokud se obraz kazí nebo hra padá, vypněte ji. Projeví se po příštím spuštění hry.</string>
+    <string name="skip_hidden">Nekreslit zakrytá místa</string>
+    <string name="skip_hidden_note">EXPERIMENTÁLNÍ. Co zakrývají jiné objekty, to se nekreslí. Obraz zůstane stejný a grafický čip má méně práce. Pokud se obraz kazí, vypněte to. Projeví se po příštím spuštění hry.</string>
     <string name="debug">Režim ladění</string>
     <string name="debug_note">Do logu se podrobně zapisuje všechno, co hra dělá, včetně stisků tlačítek a FPS. Když je režim vypnutý, zaznamenávají se jen pády. Projeví se po příštím spuštění hry.</string>
     <string name="debug_file">Log můžete exportovat nebo poslat v Data → Logy.</string>
@@ -224,9 +222,9 @@
     <string name="help_two">Můžete závodit proti sobě na rozdělené obrazovce. V prvním menu hry zvolte dva hráče. První může hrát na tlačítkách na obrazovce, druhý potřebuje gamepad. Máte-li jen jeden, přiřaďte ho druhému hráči v <b>Ovládání</b> → <b>Gamepady</b>.</string>
     <string name="help_controls"><b>Dotykové ovládání</b> – zapnutí a vypnutí tlačítek na obrazovce, jejich velikost, krytí a umístění. Závody a menu mají každé své rozložení. Dostanete se k němu i z pauzy.\n<b>Gamepady</b> – který hráč hraje na kterém gamepadu.</string>
     <string name="help_controls_tv"><b>Gamepady</b> – který hráč hraje na kterém gamepadu.\n\nHrát se dá i na ovladači od televize: šipky fungují jako směrový kříž a prostřední tlačítko jako ✕.</string>
-    <string name="help_display"><b>Rozlišení</b> – vyšší je ostřejší, ale pomalejší.\n<b>Poměr stran</b> – původní 4:3, širokoúhlý, nebo roztažený.\n<b>FPS v závodech</b> – 30, 60 nebo 120. Rychlost hry se nemění.\n<b>Grafika</b> – OpenGL ES 2 je rychlejší, OpenGL ES 3 přesnější.\n<b>Videa</b> – bez nich se do menu dostanete rychleji.</string>
+    <string name="help_display"><b>Rozlišení</b> – vyšší je ostřejší, ale pomalejší.\n<b>Poměr stran</b> – původní 4:3, širokoúhlý, nebo roztažený.\n<b>FPS v závodech</b> – 30, 60 nebo 120. Rychlost hry se nemění.\n<b>Grafika</b> – OpenGL ES 2 je rychlejší, OpenGL ES 3 přesnější.\n<b>Vícejádrový procesor</b> – zkuste ho, když se hra seká.\n<b>Bez úvodních videí</b> – do menu se dostanete rychleji.</string>
     <string name="help_better_title">Lepší grafika</string>
-    <string name="help_better"><b>Bez chvění polygonů</b> – modely se netřesou a textury se nevlní.\n<b>True Color</b> – plynulé stínování bez pruhů.\n<b>Filtrování textur</b> – zblízka žádné kostičky.\n<b>Vyhlazování hran</b> – žádné zubaté okraje.\n<b>Hladké ploty a stromy</b> – bez roztřepených okrajů i zblízka.\n<b>Hladké přístroje</b> – hladké obrysy tachometru, časomíry a mapy.\n<b>Měkké stíny a světla</b> – stíny a záře světel bez ostrých okrajů.\n<b>Opar v dálce</b> – silnice a kopce se v dálce zvolna ztrácejí.\n<b>Efekt staré televize</b> – řádky a barevné okraje jako na staré televizi.\n<b>Maximální detaily</b> – vzdálená auta a okolí vypadají stejně dobře jako blízké.\n<b>Dohlednost</b> – trať vidíte dvakrát nebo čtyřikrát dál.\n<b>Dohlednost pro dva hráče</b> – stejná dohlednost i na rozdělené obrazovce.\n\n<b>Vzhled jako na PS1</b> tohle všechno vypne.</string>
+    <string name="help_better"><b>Bez chvění polygonů</b> – modely se netřesou, textury se nevlní a ploty i stromy mají hladké okraje.\n<b>True Color</b> – plynulé stínování bez pruhů.\n<b>Filtrování textur</b> – zblízka žádné kostičky.\n<b>Vyhlazování hran</b> – žádné zubaté okraje.\n<b>Hladký HUD</b> – hladké obrysy tachometru, časomíry a mapy.\n<b>Měkké stíny a světla</b> – stíny a záře světel bez ostrých okrajů.\n<b>Opar v dálce</b> – silnice a kopce se v dálce zvolna ztrácejí.\n<b>CRT filtr</b> – řádky a barevné okraje jako na staré televizi.\n<b>Maximální detaily</b> – vzdálená auta a okolí vypadají stejně dobře jako blízké.\n<b>Dohlednost</b> – trať vidíte dvakrát nebo čtyřikrát dál.\n\n<b>Vzhled jako na PS1</b> tohle všechno vypne.</string>
     <string name="help_data"><b>Obrazy disků</b> – přidávání, výběr, přejmenování a mazání.\n<b>Uložené pozice</b> – nahrání pozic z emulátoru nebo záloha vlastních.\n<b>Logy</b> – když něco nefunguje, pošlete je vývojáři.\n\nOdinstalováním aplikace se smažou i obrazy a uložené pozice. Pozice si předtím zálohujte.</string>
     <string name="help_advanced"><b>Aktualizace</b> – jednou denně, mezi vydáními projektu na GitHubu.\n<b>Režim ladění</b> – podrobný log, který pomáhá najít chyby. Na samotné hraní ho nepotřebujete.</string>
     <string name="help_trouble_title">Řešení potíží</string>

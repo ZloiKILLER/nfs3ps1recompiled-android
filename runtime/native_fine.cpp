@@ -287,11 +287,12 @@ void N_Clouds(Ctx &c)
 // Besides, all turn only at every other step. So while a picture is drawn the cars and the cameras are put to where they were at a moment
 // that goes on evenly, 0.7 of a step ago, taking the middle of it and of the one a step before. Then they get their own places back: the
 // race itself knows nothing of it.
+// A replay may go slower or faster: the game then takes a step at every fourth or second beat only, or two at each. So steps are counted here.
 namespace {
-constexpr u32 STEPS = at(0x801083E0), CARS = at(0x800F8218), CAR_COUNT = at(0x80125F98);
-constexpr u32 CAMERA_PLACE = at(0x800F7A9C), CAMERA_TURN = at(0x800F7AB4), CAMERA_BYTES = 0x144;       // one for each player
-constexpr double STEPS_A_HALF = 32.0 * (double)VBLANK_CYCLES / (double)CPU_HZ;
-constexpr double DELAY = 0.7, MOST_DELAY = 1.6;
+constexpr u32 BEATS = at(0x801083E0), CARS = at(0x800F8218), CAR_COUNT = at(0x80125F98);
+constexpr u32 CAMERA_PLACE = at(0x800F7A9C), CAMERA_TURN = at(0x800F7AB4), CAMERA_KIND = at(0x800F7A90), CAMERA_BYTES = 0x144;    // one for each player
+constexpr u32 REPLAY = at(0x80125FBC), REPLAY_SPEED = at(0x800FD838), REPLAY_STOPPED = at(0x801083D8), SHOWN_CAMERA = at(0x800FD73C);
+constexpr double BEATS_A_HALF = 32.0 * (double)VBLANK_CYCLES / (double)CPU_HZ;
 
 constexpr u32 HISTORY = 8;                      // steps
 struct Mover {
@@ -306,44 +307,104 @@ struct Mover {
             past[step % HISTORY][i] = (s32)LW(word(i));
         known = std::min(known + 1, HISTORY);
     }
-    // Where it was at that step. False: nothing to go by, or it has not moved there but has been put there.
+    bool knows(s64 step, s64 latest) const { return step >= 0 && step <= latest && latest - step < (s64)known; }
+    // Whether it has not moved from one step to the next but has been put elsewhere
+    bool put_there(s64 before, s64 after) const
+    {
+        for (u32 i = 0; i < 12; i++)
+            if (std::fabs((double)past[after % HISTORY][i] - (double)past[before % HISTORY][i]) > (i < 3 ? 8 * 65536.0 : 32768.0))
+                return true;
+        return false;
+    }
+    // Where it was at that step. False: nothing to go by.
     bool at(double step, s64 latest, double *to) const
     {
-        const s64 before = (s64)std::floor(step), after = std::min(before + 1, latest);
-        if (before < 0 || latest - before >= (s64)known)
+        const s64 before = (s64)std::floor(step), after = (s64)std::ceil(step);
+        if (!knows(before, latest) || after > latest || put_there(before, after))
             return false;
         for (u32 i = 0; i < 12; i++) {
-            const s32 a = past[before % HISTORY][i], b = past[after % HISTORY][i];
-            const double by = (double)b - (double)a;
-            if (std::fabs(by) > (i < 3 ? 8 * 65536.0 : 32768.0))
-                return false;
-            to[i] = (double)a + by * (step - (double)before);
+            const double a = past[before % HISTORY][i], b = past[after % HISTORY][i];
+            to[i] = a + (b - a) * (step - (double)before);
         }
+        return true;
+    }
+    // Whether it is still where the last step has left it
+    bool stays(s64 latest) const
+    {
+        for (u32 i = 0; i < 12; i++)
+            if (past[latest % HISTORY][i] != (s32)LW(word(i)))
+                return false;
         return true;
     }
 };
 Mover movers[2 + 16];
-s64 last_step = -1;
+u32 camera_kind[2][HISTORY];
+s64 last_step = -1, last_beat = -1;             // the number of the last step, and the game's beat it was at
 double moment;
 u32 moment_half;
 
 u32 mover_count() { return 2 + std::min(LW(CAR_COUNT), 16u); }
 u32 mover_place(u32 i) { return i < 2 ? CAMERA_PLACE + CAMERA_BYTES * i : LW(CARS + 4 * (i - 2)) + 0x98; }
+
+// Steps a beat
+double speed()
+{
+    constexpr double OF[4] = {0.25, 0.5, 1, 2};
+    return LW(REPLAY) == 2 ? OF[LW(REPLAY_SPEED) & 3] : 1;
 }
+// Whether the beat is one more than that of the last step. A replay may have two steps at one beat, or none for up to three.
+bool goes_on(s64 beat) { return LW(REPLAY) == 2 ? beat >= last_beat && beat <= last_beat + 4 : beat == last_beat + 1; }
+
+// Whether the picture is of what the last step has left, and not of a race that has just begun anew
+bool steps_done()
+{
+    const s64 beats = (s64)(s32)LW(BEATS) - last_beat;
+    return LW(REPLAY) == 2 ? beats >= 1 && beats <= 4 : beats == 1;
+}
+
+// Whether both cameras have gone from the step before to this one, and none has been put elsewhere
+bool one_shot(s64 step)
+{
+    for (u32 i = 0; i < 2; i++)
+        if (!movers[i].knows(step - 1, last_step) || camera_kind[i][(step - 1) % HISTORY] != camera_kind[i][step % HISTORY] || movers[i].put_there(step - 1, step))
+            return false;
+    return true;
+}
+
+void note_drawn(bool evenly)
+{
+    g_drawn.evenly = evenly;
+    for (u32 i = 0; i < 12; i++) {
+        g_drawn.camera[i] = (s32)LW(SHOWN_CAMERA + 4 * i);
+        for (u32 n = 0; n < std::min(LW(CAR_COUNT), 2u); n++) {
+            const u32 car = LW(CARS + 4 * n) + 0x98;
+            g_drawn.car[n][i] = (s32)LW(i < 3 ? car + 4 * i : car + 0x4C + 4 * (i - 3));
+        }
+    }
+}
+}
+Drawn g_drawn;
 
 void T_Step(Ctx &c);
 void N_Step(Ctx &c)
 {
     T_Step(c);
-    const s64 step = (s32)LW(STEPS);
-    const bool goes_on = step == last_step + 1;
-    last_step = step;
-    for (u32 i = 0; step >= 0 && i < mover_count(); i++) {
+    const s64 beat = (s32)LW(BEATS);
+    const bool on = last_step >= 0 && goes_on(beat);
+    last_beat = beat;
+    last_step = beat < 0 ? -1 : on ? last_step + 1 : 0;
+    if (last_step < 0)
+        return;
+    if (!on)
+        moment = 0;
+    for (u32 i = 0; i < 2; i++)
+        camera_kind[i][last_step % HISTORY] = LW(CAMERA_KIND + CAMERA_BYTES * i);
+    for (u32 i = 0; i < mover_count(); i++) {
         Mover &m = movers[i];
         const u32 place = mover_place(i);
-        if (!goes_on || m.place != place)
+        if (!on || m.place != place)
             m = Mover{}, m.place = place, m.turn = i < 2 ? CAMERA_TURN + CAMERA_BYTES * i : place - 0x98 + 0xE4;
-        m.add(step);
+        m.add(last_step);
     }
 }
 
@@ -351,27 +412,40 @@ void N_Step(Ctx &c)
 void T_Picture(Ctx &c);
 void N_Picture(Ctx &c)
 {
-    const double latest = (double)last_step;
+    const double latest = (double)last_step, a_beat = speed();
+    const double steps = std::max(a_beat, 1.0), delay = 0.2 + steps / 2, most_delay = 0.6 + steps;        // so many come at once
     const u32 half = port_halves(), went = half - moment_half;
-    moment += went * STEPS_A_HALF;
+    moment += went * BEATS_A_HALF * a_beat;
     moment_half = half;
-    moment += 0.01 * std::min(went, 4u) * (latest - DELAY - moment);
-    moment = std::min(std::max(moment, latest - MOST_DELAY), latest);
-    if (!gte_fine || c.r[4] || (s32)LW(STEPS) != last_step + 1)
-        return T_Picture(c);
+    moment += 0.01 * std::min(went, 4u) * (latest - delay - moment);
+    moment = std::min(std::max(moment, latest - most_delay), latest);
+    if (!gte_fine || c.r[4] || last_step < 0 || !steps_done()) {
+        T_Picture(c);
+        return note_drawn(false);
+    }
     const u32 count = mover_count();
+    // Nothing between what two cameras show, and the cars as they were for the one that is shown: else they would jump.
+    s64 first = std::max((s64)std::floor(moment), std::max((s64)0, last_step + 1 - (s64)std::max(movers[0].known, 1u))), last = first;
+    while (one_shot(first))
+        first--;
+    while (last < last_step && one_shot(last + 1))
+        last++;
+    const double late = std::min(std::max(moment, (double)first), (double)last), early = std::min(std::max(moment - 1, (double)first), (double)last);
     bool moved[2 + 16];
     u32 own[2 + 16][12];
     for (u32 i = 0; i < count; i++) {
         const Mover &m = movers[i];
         double now[12], before[12];
-        moved[i] = m.place == mover_place(i) && m.at(moment, last_step, now) && m.at(moment - 1, last_step, before);
+        moved[i] = m.place == mover_place(i) && m.at(late, last_step, now) && m.at(early, last_step, before);
+        if (i < 2 && LW(REPLAY_STOPPED))        // the camera can be changed then
+            moved[i] = moved[i] && m.stays(last_step);
         for (u32 k = 0; moved[i] && k < 12; k++) {
             own[i][k] = LW(m.word(k));
             SW(m.word(k), (u32)(s32)std::lround((now[k] + before[k]) / 2));
         }
     }
     T_Picture(c);
+    note_drawn(moved[0] && moved[2]);
     for (u32 i = 0; i < count; i++)
         for (u32 k = 0; moved[i] && k < 12; k++)
             SW(movers[i].word(k), own[i][k]);

@@ -93,7 +93,7 @@
     <string name="resolution_ps1">Samma som på PS1.</string>
     <string name="resolution_times">PS1-upplösningen × %1$d. Ju högre, desto skarpare, men det kräver en snabbare enhet.</string>
     <string name="steady">Inget polygondarr</string>
-    <string name="steady_note">På PS1 darrar modellerna och texturerna vrider sig. Det här fixar båda delarna.</string>
+    <string name="steady_note">På PS1 darrar modellerna, texturerna vrider sig, och staket och träd har trasiga kanter. Det här fixar alltihop.</string>
     <string name="full_colour">True color</string>
     <string name="full_colour_note">Tar bort de färgränder som syns på PS1 där ljus övergår i skugga.</string>
     <string name="soft_textures">Texturfiltrering</string>
@@ -101,16 +101,13 @@
     <string name="soft_textures_steady">Fungerar bara när ”%1$s” är på.</string>
     <string name="soft_edges">Kantutjämning</string>
     <string name="soft_edges_note">Jämnar ut hackiga kanter på bilar, vägar och byggnader. Kräver en snabbare enhet, och vissa grafikkretsar klarar det inte.</string>
-    <string name="soft_holes">Släta staket och träd</string>
-    <string name="soft_holes_note">Tar bort de trasiga kanterna på staket, träd och skyltar.</string>
-    <string name="sharp_gauges">Släta mätare</string>
+    <string name="sharp_gauges">Slät HUD</string>
     <string name="sharp_gauges_note">Hastighetsmätaren, tiderna och kartan får rena konturer i stället för grova pixlar.</string>
     <string name="soft_lights">Mjuka skuggor och ljus</string>
     <string name="soft_lights_note">Bilarnas skuggor har inga hårda kanter, och lyktorna får ett mjukt, runt sken.</string>
     <string name="haze">Dis i fjärran</string>
     <string name="haze_note">Avlägsna kullar och vägar tonar mjukt bort i luften, precis som på riktigt.</string>
-    <string name="television">Gammal tv-effekt</string>
-    <string name="television_note">Mörka bildlinjer och lätta färgkanter, som på en gammal tjock-tv. Knapparna på skärmen påverkas inte.</string>
+    <string name="television">CRT-filter</string>
     <string name="detail">Maximal detaljnivå</string>
     <string name="detail_note">På PS1 förenklas bilar och omgivningar långt bort. Med det här på behåller de alla detaljer. Tillsammans med ”Inget polygondarr” slutar dessutom vägen framför bilen att rycka.</string>
     <string name="distance">Ritavstånd</string>
@@ -118,8 +115,6 @@
     <string name="distance_ps1_note">340 m, som på PS1. I bredbild kan delar av banan plötsligt dyka upp i sidorna.</string>
     <string name="distance_2_note">680 m, och inget ploppar upp i sidorna.</string>
     <string name="distance_4_note">1360 m, och inget ploppar upp i sidorna. Gör sig bäst på öppna banor som Atlantica, men svagare enheter kan börja hacka.</string>
-    <string name="distance_both">Längre sikt för två</string>
-    <string name="distance_both_note">På delad skärm ser båda spelarna lika långt som när man kör ensam. Kräver en snabbare enhet.</string>
     <string name="format">Bildförhållande</string>
     <string name="format_4_3">4:3</string>
     <string name="format_wide">Bredbild</string>
@@ -136,8 +131,7 @@
     <string name="renderer">Grafik</string>
     <string name="renderer_2_note">Snabbare och fungerar på alla enheter. Om det inte startar byter spelet till OpenGL ES 3.</string>
     <string name="renderer_3_note">Mer exakt men långsammare. Testa om något ser konstigt ut med OpenGL ES 2.</string>
-    <string name="movies">Videor</string>
-    <string name="movies_note">Logotyper, intro och demofilmer. Tryck på START för att hoppa över dem.</string>
+    <string name="no_movies">Inga introvideor</string>
     <string name="as_ps1">Utseende som på PS1</string>
 
     <string name="touch_settings">Pekkontroller</string>
@@ -194,6 +188,10 @@
     <string name="update_checking">Söker efter uppdateringar…</string>
     <string name="update_check_failed">Det gick inte att söka efter uppdateringar: %1$s</string>
     <string name="update_none">Du har den senaste versionen.</string>
+    <string name="second_core">Flerkärnig processor</string>
+    <string name="second_core_note">EXPERIMENTELLT. Spelet och grafiken körs samtidigt, var och en på sin egen processorkärna. Bildfrekvensen kan bli jämnare, särskilt på svagare enheter. Om bilden blir fel eller spelet kraschar stänger du av det. Börjar gälla nästa gång du startar spelet.</string>
+    <string name="skip_hidden">Hoppa över dolda pixlar</string>
+    <string name="skip_hidden_note">EXPERIMENTELLT. Det som skyms av andra föremål ritas inte. Bilden blir densamma och grafikkretsen får mindre att göra. Om bilden blir fel stänger du av det. Börjar gälla nästa gång du startar spelet.</string>
     <string name="debug">Felsökningsläge</string>
     <string name="debug_note">Sparar en detaljerad logg över allt spelet gör, även knapptryckningar och bildfrekvens. När läget är av loggas bara krascher. Börjar gälla nästa gång du startar spelet.</string>
     <string name="debug_file">Du kan exportera eller skicka loggen under Data → Loggar.</string>
@@ -224,9 +222,9 @@
     <string name="help_two">Ni kan köra mot varandra på delad skärm. Välj två spelare i spelets första meny. Spelare 1 kan använda knapparna på skärmen, spelare 2 behöver en handkontroll. Har du bara en ger du den till spelare 2 under <b>Kontroller</b> → <b>Handkontroller</b>.</string>
     <string name="help_controls"><b>Pekkontroller</b> – slå på eller av knapparna på skärmen, ändra storlek och opacitet och flytta dem dit du vill ha dem. Lopp och menyer har varsin layout. Du kan också ändra dem från pausmenyn.\n<b>Handkontroller</b> – välj vem som använder vilken handkontroll.</string>
     <string name="help_controls_tv"><b>Handkontroller</b> – välj vem som använder vilken handkontroll.\n\nDu kan också spela med tv:ns fjärrkontroll: pilarna fungerar som styrkors och mittenknappen är ✕.</string>
-    <string name="help_display"><b>Upplösning</b> – högre är skarpare men långsammare.\n<b>Bildförhållande</b> – originalets 4:3, bredbild eller utsträckt.\n<b>Bildfrekvens i lopp</b> – 30, 60 eller 120 fps. Spelet går inte fortare.\n<b>Grafik</b> – OpenGL ES 2 är snabbare, OpenGL ES 3 mer exakt.\n<b>Videor</b> – stäng av dem för att komma till menyn snabbare.</string>
+    <string name="help_display"><b>Upplösning</b> – högre är skarpare men långsammare.\n<b>Bildförhållande</b> – originalets 4:3, bredbild eller utsträckt.\n<b>Bildfrekvens i lopp</b> – 30, 60 eller 120 fps. Spelet går inte fortare.\n<b>Grafik</b> – OpenGL ES 2 är snabbare, OpenGL ES 3 mer exakt.\n<b>Flerkärnig processor</b> – prova om spelet hackar.\n<b>Inga introvideor</b> – så kommer du till menyn snabbare.</string>
     <string name="help_better_title">Snyggare grafik</string>
-    <string name="help_better"><b>Inget polygondarr</b> – modellerna darrar inte och texturerna vrider sig inte.\n<b>True color</b> – mjuka färgövergångar utan ränder.\n<b>Texturfiltrering</b> – inga kantiga texturer på nära håll.\n<b>Kantutjämning</b> – inga hackiga kanter.\n<b>Släta staket och träd</b> – inga trasiga kanter, inte ens på nära håll.\n<b>Släta mätare</b> – rena konturer på hastighetsmätare, tider och karta.\n<b>Mjuka skuggor och ljus</b> – inga hårda kanter på skuggor och ljussken.\n<b>Dis i fjärran</b> – vägen och kullarna tonar mjukt bort i fjärran.\n<b>Gammal tv-effekt</b> – bildlinjer och färgkanter, som på en gammal tjock-tv.\n<b>Maximal detaljnivå</b> – bilar och omgivningar långt bort ser lika bra ut som nära.\n<b>Ritavstånd</b> – se två eller fyra gånger längre fram längs banan.\n<b>Längre sikt för två</b> – samma ritavstånd på delad skärm.\n\n<b>Utseende som på PS1</b> stänger av allt det här.</string>
+    <string name="help_better"><b>Inget polygondarr</b> – modellerna darrar inte, texturerna vrider sig inte, och staket och träd har rena kanter.\n<b>True color</b> – mjuka färgövergångar utan ränder.\n<b>Texturfiltrering</b> – inga kantiga texturer på nära håll.\n<b>Kantutjämning</b> – inga hackiga kanter.\n<b>Slät HUD</b> – rena konturer på hastighetsmätare, tider och karta.\n<b>Mjuka skuggor och ljus</b> – inga hårda kanter på skuggor och ljussken.\n<b>Dis i fjärran</b> – vägen och kullarna tonar mjukt bort i fjärran.\n<b>CRT-filter</b> – bildlinjer och färgkanter, som på en gammal tjock-tv.\n<b>Maximal detaljnivå</b> – bilar och omgivningar långt bort ser lika bra ut som nära.\n<b>Ritavstånd</b> – se två eller fyra gånger längre fram längs banan.\n\n<b>Utseende som på PS1</b> stänger av allt det här.</string>
     <string name="help_data"><b>Skivavbilder</b> – lägg till, välj, byt namn på eller ta bort avbilder.\n<b>Sparfiler</b> – importera sparfiler från en emulator eller säkerhetskopiera dina egna.\n<b>Loggar</b> – skicka dem till utvecklaren om något krånglar.\n\nOm du avinstallerar appen försvinner även dina avbilder och sparfiler. Säkerhetskopiera sparfilerna först.</string>
     <string name="help_advanced"><b>Uppdateringar</b> – en gång om dagen, bland projektets versioner på GitHub.\n<b>Felsökningsläge</b> – sparar en detaljerad logg för att spåra problem. Du behöver det inte för att spela.</string>
     <string name="help_trouble_title">Felsökning</string>

@@ -548,19 +548,19 @@ private fun DisplayScreen(a: LauncherActivity, onBack: () -> Unit) {
     var fullColour by remember { mutableStateOf(preferences.getBoolean(GamePreferences.FULL_COLOUR, true)) }
     var softTextures by remember { mutableStateOf(preferences.getBoolean(GamePreferences.SOFT_TEXTURES, true)) }
     var softEdges by remember { mutableStateOf(preferences.getBoolean(GamePreferences.SOFT_EDGES, true)) }
-    var softHoles by remember { mutableStateOf(preferences.getBoolean(GamePreferences.SOFT_HOLES, true)) }
     var sharp by remember { mutableStateOf(preferences.getBoolean(GamePreferences.SHARP, true)) }
     var softLights by remember { mutableStateOf(preferences.getBoolean(GamePreferences.SOFT_LIGHTS, true)) }
     var haze by remember { mutableStateOf(preferences.getBoolean(GamePreferences.HAZE, true)) }
     var television by remember { mutableStateOf(preferences.getBoolean(GamePreferences.TELEVISION, false)) }
     var detail by remember { mutableStateOf(preferences.getBoolean(GamePreferences.DETAIL, true)) }
     var distance by remember { mutableIntStateOf(GamePreferences.distance(preferences)) }
-    var distanceBoth by remember { mutableStateOf(preferences.getBoolean(GamePreferences.DISTANCE_BOTH, true)) }
     var format by remember { mutableIntStateOf(GamePreferences.format(preferences)) }
     var rate by remember { mutableIntStateOf(GamePreferences.rate(preferences)) }
     val fastest = remember { a.fastestRefresh() }
     var gles by remember { mutableIntStateOf(GamePreferences.gles(preferences)) }
     var movies by remember { mutableStateOf(preferences.getBoolean(GamePreferences.MOVIES, true)) }
+    var secondCore by remember { mutableStateOf(preferences.getBoolean(GamePreferences.SECOND_CORE, false)) }
+    var skipHidden by remember { mutableStateOf(preferences.getBoolean(GamePreferences.SKIP_HIDDEN, true)) }
     ScreenFrame(stringResource(R.string.display_settings), onBack = onBack) {
         Hint(stringResource(R.string.display_note))
         Panel {
@@ -618,16 +618,6 @@ private fun DisplayScreen(a: LauncherActivity, onBack: () -> Unit) {
                 },
                 stringResource(R.string.soft_edges_note),
             )
-            SwitchRow(
-                stringResource(R.string.soft_holes),
-                softHoles,
-                {
-                    softHoles = it
-                    preferences.edit().putBoolean(GamePreferences.SOFT_HOLES, it).commit()
-                },
-                if (softHoles && !steady) stringResource(R.string.soft_textures_steady, stringResource(R.string.steady))
-                else stringResource(R.string.soft_holes_note),
-            )
         }
         Panel {
             SwitchRow(
@@ -666,7 +656,6 @@ private fun DisplayScreen(a: LauncherActivity, onBack: () -> Unit) {
                     television = it
                     preferences.edit().putBoolean(GamePreferences.TELEVISION, it).commit()
                 },
-                stringResource(R.string.television_note),
             )
         }
         Panel {
@@ -695,17 +684,6 @@ private fun DisplayScreen(a: LauncherActivity, onBack: () -> Unit) {
                 2 -> R.string.distance_2_note
                 else -> R.string.distance_4_note
             }))
-            if (distance != 1) {
-                SwitchRow(
-                    stringResource(R.string.distance_both),
-                    distanceBoth,
-                    {
-                        distanceBoth = it
-                        preferences.edit().putBoolean(GamePreferences.DISTANCE_BOTH, it).commit()
-                    },
-                    stringResource(R.string.distance_both_note),
-                )
-            }
         }
         Panel {
             Label(stringResource(R.string.format))
@@ -747,13 +725,32 @@ private fun DisplayScreen(a: LauncherActivity, onBack: () -> Unit) {
         }
         Panel {
             SwitchRow(
-                stringResource(R.string.movies),
-                movies,
+                stringResource(R.string.second_core),
+                secondCore,
                 {
-                    movies = it
-                    preferences.edit().putBoolean(GamePreferences.MOVIES, it).commit()
+                    secondCore = it
+                    preferences.edit().putBoolean(GamePreferences.SECOND_CORE, it).commit()
                 },
-                stringResource(R.string.movies_note),
+                stringResource(R.string.second_core_note),
+            )
+            SwitchRow(
+                stringResource(R.string.skip_hidden),
+                skipHidden,
+                {
+                    skipHidden = it
+                    preferences.edit().putBoolean(GamePreferences.SKIP_HIDDEN, it).commit()
+                },
+                stringResource(R.string.skip_hidden_note),
+            )
+        }
+        Panel {
+            SwitchRow(
+                stringResource(R.string.no_movies),
+                !movies,
+                {
+                    movies = !it
+                    preferences.edit().putBoolean(GamePreferences.MOVIES, movies).commit()
+                },
             )
         }
         MenuButton(stringResource(R.string.as_ps1), {
@@ -762,24 +759,21 @@ private fun DisplayScreen(a: LauncherActivity, onBack: () -> Unit) {
             fullColour = false
             softTextures = false
             softEdges = false
-            softHoles = false
             sharp = false
             softLights = false
             haze = false
             television = false
             detail = false
             distance = 1
-            distanceBoth = false
             format = GamePreferences.FORMAT_4_3
             rate = 30
             movies = true
             preferences.edit().putInt(GamePreferences.SCALE, 1).putBoolean(GamePreferences.STEADY, false)
                 .putBoolean(GamePreferences.FULL_COLOUR, false).putBoolean(GamePreferences.SOFT_TEXTURES, false)
-                .putBoolean(GamePreferences.SOFT_EDGES, false).putBoolean(GamePreferences.SOFT_HOLES, false)
+                .putBoolean(GamePreferences.SOFT_EDGES, false)
                 .putBoolean(GamePreferences.SHARP, false).putBoolean(GamePreferences.SOFT_LIGHTS, false)
                 .putBoolean(GamePreferences.HAZE, false).putBoolean(GamePreferences.TELEVISION, false)
                 .putBoolean(GamePreferences.DETAIL, false).putInt(GamePreferences.DISTANCE, 1)
-                .putBoolean(GamePreferences.DISTANCE_BOTH, false)
                 .putInt(GamePreferences.FORMAT, GamePreferences.FORMAT_4_3)
                 .putInt(GamePreferences.RATE, 30).putBoolean(GamePreferences.MOVIES, true).commit()
         }, Modifier.fillMaxWidth())

@@ -46,9 +46,10 @@ def test_command(name, tmp_path):
     assert not bad, f"{len(bad)} of 4000 differ (register, port, reference), first: {bad[0]}"
 
 
-@pytest.mark.parametrize("word", [0x180001, 0x280030, 0x1400006, 0x168002E, 0x480012, 0x486012, 0x49E012, 0x780010, 0x108041B])
+@pytest.mark.parametrize("word", [0x180001, 0x280030, 0x1400006, 0x168002E, 0x480012, 0x486012, 0x49E012, 0x780010, 0xF8002A, 0x108041B, 0x178000C,
+                                  0xA00428, 0x190003D])
 def test_commands_as_the_game_gives_them(word, tmp_path):
-    """The words in the game's code: the first five have functions of their own (gte_cmd)."""
+    """The words in the game's code: each has a function of its own (gte_cmd)."""
     rng = random.Random(word)
     data = b"".join(struct.pack("<I", word) + record(rng, 0)[4:] for _ in range(6000))
     (tmp_path / "in").write_bytes(data)

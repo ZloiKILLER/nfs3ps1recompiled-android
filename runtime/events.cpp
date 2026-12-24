@@ -263,7 +263,11 @@ void ev_set_beat(u64 ns)
     g_beat = ns;
     g_wake.notify_all();                        // who waits for a time has to reckon anew
 }
-double ev_speed() { return (double)VBLANK_CYCLES / (double)CPU_HZ * 1e9 / (double)g_beat; }
+double ev_speed()
+{
+    std::lock_guard<std::mutex> hold(g_lock);    // ev_set_beat() may come from the thread that draws
+    return (double)VBLANK_CYCLES / (double)CPU_HZ * 1e9 / (double)g_beat;
+}
 void port_pause()
 {
     std::lock_guard<std::mutex> hold(g_lock);

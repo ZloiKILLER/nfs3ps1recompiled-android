@@ -262,6 +262,19 @@ bool soft_glow(const GpuStyle &s, const GpuVertex *v, const Exact *place)
     return true;
 }
 
+// Whether the triangles 0 1 2 and 1 2 3 lie on the same side of 1-2, one over the other: then their order shows, and they are no quad.
+bool folded(const GpuVertex v[4])
+{
+    const auto side = [&](const GpuVertex &p) {
+        const GpuVertex &a = v[1], &b = v[2];
+        if (v[0].exact.z > 0)
+            return (b.exact.x - a.exact.x) * (p.exact.y - a.exact.y) - (b.exact.y - a.exact.y) * (p.exact.x - a.exact.x);
+        return float((b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x));
+    };
+    const float first = side(v[0]), second = side(v[3]);
+    return (first > 0 && second > 0) || (first < 0 && second < 0);
+}
+
 bool has_holes(const GpuStyle &s)
 {
     if (s.depth == 2)
@@ -273,6 +286,17 @@ bool has_holes(const GpuStyle &s)
 }
 // Instruments are of 16 colours; pictures of more are not.
 bool is_sharp(const GpuStyle &s) { return extras.sharp && racing && s.textured && s.depth == 0; }
+
+// Not one pixel of it is inside the clip.
+bool beside(const GpuStyle &s, const Exact *p, int count)
+{
+    float x0 = p[0].x, y0 = p[0].y, x1 = x0, y1 = y0;
+    for (int i = 1; i < count; i++) {
+        x0 = std::min(x0, p[i].x), x1 = std::max(x1, p[i].x);
+        y0 = std::min(y0, p[i].y), y1 = std::max(y1, p[i].y);
+    }
+    return x1 < (float)s.clip_x0 - 1 || y1 < (float)s.clip_y0 - 1 || x0 > (float)s.clip_x1 + 2 || y0 > (float)s.clip_y1 + 2;
+}
 
 void polygon(const uint32_t *w, const Exact *exact)
 {
@@ -309,6 +333,13 @@ void polygon(const uint32_t *w, const Exact *exact)
     Exact place[4];
     bool sky = false;
     const bool world = exact && places_of(points, count, place, sky);
+    // Beside the picture, as a tenth of all is and more. The sky is looked at all the same, for the colour of the haze; and what is drawn of a
+    // shadow or a light may be larger than what the game has.
+    if (world && use_exact && !sky && !s.semi && beside(s, place, count)) {
+        if (racing && extras.haze && (haze.hills.count || haze.dome.count))
+            mix_haze();                 // as set_haze() would at the first one that is not the sky
+        return;
+    }
     for (int i = 0; world && use_exact && i < count; i++)
         v[i].exact = place[i];
     if (world && racing) {
@@ -324,6 +355,9 @@ void polygon(const uint32_t *w, const Exact *exact)
     s.sharp = !world && count == 4 && v[0].y == v[1].y && v[2].y == v[3].y && v[0].x == v[2].x && v[1].x == v[3].x && v[0].v == v[1].v && v[2].v == v[3].v &&
               v[0].u == v[2].u && v[1].u == v[3].u && std::abs(v[1].u - v[0].u) == std::abs(v[1].x - v[0].x) &&
               std::abs(v[2].v - v[0].v) == std::abs(v[2].y - v[0].y) && is_sharp(s);
+    if (count == 4 && !too_large(v[0], v[1]) && !too_large(v[1], v[2]) && !too_large(v[0], v[2]) && !too_large(v[2], v[3]) && !too_large(v[1], v[3]) &&
+        !folded(v))
+        return backend->quad(s, v);
     for (int first = 0; first + 3 <= count; first++) {
         const GpuVertex *t = v + first;
         if (!too_large(t[0], t[1]) && !too_large(t[1], t[2]) && !too_large(t[0], t[2]))
@@ -683,13 +717,13 @@ struct Packet {
 
 // What of a flat list belongs together: parts of it not more than this apart, in the PS1's pixels.
 constexpr int APART = 9;
-bool together(const Box &a, const Box &b)
+bool together(const Box &a, const Box &b, int apart = APART)
 {
-    return a.x0 - b.x1 <= APART && b.x0 - a.x1 <= APART && a.y0 - b.y1 <= APART && b.y0 - a.y1 <= APART;
+    return a.x0 - b.x1 <= apart && b.x0 - a.x1 <= apart && a.y0 - b.y1 <= apart && b.y0 - a.y1 <= apart;
 }
 void join(std::vector<Box> &groups, Box all)
 {
-    for (size_t i = 0; i < groups.size(); i++)              // it may join several, and those then reach others
+    for (size_t i = 0; i < groups.size(); i++)           // it may join several, and those then reach others
         if (groups[i].x0 <= groups[i].x1 && together(all, groups[i])) {
             all = {std::min(all.x0, groups[i].x0), std::min(all.y0, groups[i].y0), std::max(all.x1, groups[i].x1), std::max(all.y1, groups[i].y1)};
             groups[i] = Box();
@@ -744,25 +778,45 @@ void flat_list(const std::vector<uint32_t> &words, std::vector<Packet> &packets,
     backend = real;
     memcpy(env, before, sizeof env);
     const auto third = [&](int a, int b) { return third_of(picture, a, b); };
+    for (Packet &p : packets)
+        for (size_t i = 0; i < groups.size() && p.group < 0; i++)
+            if (within(p.box, groups[i]))
+                p.group = (int)i;
     // Instruments of two sides may come so near to each other that they make one group: the time and the speed, once that has three digits.
-    // Such a group does not lie in the middle of the picture as a menu or a message does, and each of its parts goes to its own side.
-    for (size_t i = 0, n = groups.size(); i < n; i++) {
-        const Box g = groups[i];
-        if (g.x0 > g.x1 || third(g.x0, g.x0) == third(g.x1, g.x1) || std::abs(g.x0 + g.x1 + 1 - picture.x0 - picture.x1 - 1) <= 24)
-            continue;
-        groups[i] = Box();
-        for (const Packet &p : packets)
-            if (within(p.box, g))
-                groups.push_back(p.box);
-    }
+    // Or what the police say comes right under both. Such a group does not lie in the middle of the picture as a menu or a message does.
+    // Then only parts that are nearer to each other belong together, and at last each part goes to its own side.
+    std::vector<Packet *> parts;
+    for (int apart = APART / 2; apart >= -1; apart = apart > 0 ? apart / 2 : apart - 1)
+        for (size_t i = 0, n = groups.size(); i < n; i++) {
+            const Box g = groups[i];
+            if (g.x0 > g.x1 || third(g.x0, g.x0) == third(g.x1, g.x1) || std::abs(g.x0 + g.x1 + 1 - picture.x0 - picture.x1 - 1) <= 24)
+                continue;
+            groups[i] = Box();
+            parts.clear();
+            for (Packet &p : packets)
+                if (p.group == (int)i)
+                    parts.push_back(&p), p.group = -1;
+            for (size_t first = 0; first < parts.size(); first++) {
+                if (parts[first]->group >= 0)
+                    continue;
+                const int group = parts[first]->group = (int)groups.size();
+                Box all = parts[first]->box;
+                for (bool more = apart >= 0; more;) {
+                    more = false;
+                    for (Packet *p : parts)
+                        for (size_t k = first; p->group < 0 && k < parts.size(); k++)
+                            if (parts[k]->group == group && together(p->box, parts[k]->box, apart)) {
+                                p->group = group, more = true;
+                                all = {std::min(all.x0, p->box.x0), std::min(all.y0, p->box.y0), std::max(all.x1, p->box.x1), std::max(all.y1, p->box.y1)};
+                            }
+                }
+                groups.push_back(all);
+            }
+        }
     for (const Packet &p : packets) {
         float width = 1, still = 0;
-        for (const Box &g : groups)
-            if (within(p.box, g)) {
-                width = picture.width;
-                still = still_at(picture, g.x0, g.x1);
-                break;
-            }
+        if (p.group >= 0)
+            width = picture.width, still = still_at(picture, groups[(size_t)p.group].x0, groups[(size_t)p.group].x1);
         if (frames(p.box))
             width = picture.width, still = still_at(picture, mirror.x0, mirror.x1);
         if (p.box.x1 - p.box.x0 >= (picture.x1 - picture.x0) * 9 / 10)

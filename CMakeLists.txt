@@ -10,6 +10,10 @@ set(BUILD_SHARED_LIBS OFF)
 add_subdirectory(third_party/libchdr EXCLUDE_FROM_ALL)
 
 add_compile_options(-Wall -Wno-unused-label -Wno-unused-but-set-variable -Wno-self-assign -Wno-tautological-compare -fno-strict-aliasing -fwrapv)
+# The checks stop at an address that is no memory and no device. PSX_FAST: the PC's program without that, as the phone has it.
+if(NOT ANDROID AND NOT PSX_FAST)
+    add_compile_definitions(PSX_STRICT)
+endif()
 include_directories(runtime third_party/libchdr/deps/miniz-3.1.2)
 
 # the game's code, made by tools/recomp/gen.py
@@ -31,8 +35,8 @@ endforeach()
 
 # the port around it, without a screen
 set(PORT_CODE runtime/boot.cpp runtime/bios.cpp runtime/memcard.cpp runtime/events.cpp runtime/native_system.cpp runtime/native_gpu.cpp runtime/native_disc.cpp runtime/native_movie.cpp runtime/movie.cpp
-    runtime/native_world.cpp runtime/native_fine.cpp
-    runtime/gpu.cpp runtime/disc.cpp runtime/edition.cpp runtime/spu.cpp)
+    runtime/native_world.cpp runtime/native_road.cpp runtime/native_fine.cpp
+    runtime/gpu.cpp runtime/gpu_queue.cpp runtime/disc.cpp runtime/edition.cpp runtime/spu.cpp)
 
 if(ANDROID)
     # The port itself is only built within the application (android/app/jni), which brings SDL.
@@ -48,7 +52,7 @@ if(ANDROID)
         target_link_libraries(image PRIVATE chdr-static -Wl,--no-undefined)
     endif()
     # The phone's drawing against the program's own, tests/gpu_compare.cpp
-    add_executable(gpu_compare EXCLUDE_FROM_ALL tests/gpu_compare.cpp runtime/gpu.cpp runtime/gpu_gles.cpp runtime/gpu_gles2.cpp runtime/gte.cpp tools/headless/gpu_soft.cpp)
+    add_executable(gpu_compare EXCLUDE_FROM_ALL tests/gpu_compare.cpp runtime/gpu.cpp runtime/gpu_queue.cpp runtime/gpu_gles.cpp runtime/gpu_gles2.cpp runtime/gte.cpp tools/headless/gpu_soft.cpp)
     target_include_directories(gpu_compare PRIVATE tools/headless)
     target_link_options(gpu_compare PRIVATE -static-libstdc++)
     target_link_libraries(gpu_compare PRIVATE EGL GLESv3 log)
@@ -61,6 +65,7 @@ else()
     add_executable(events_run tests/events_run.cpp runtime/events.cpp)
     target_include_directories(events_run PRIVATE work/gen)
     add_executable(pace_run tests/pace_run.cpp)
+    add_executable(sound_run tests/sound_run.cpp)
     add_executable(journal_run tests/journal_run.cpp runtime/journal.cpp)
     add_executable(spu_run tests/spu_run.cpp runtime/spu.cpp)
     add_executable(movie_run tests/movie_run.cpp runtime/movie.cpp)

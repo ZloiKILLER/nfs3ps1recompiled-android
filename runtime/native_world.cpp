@@ -281,9 +281,8 @@ void N_CameraMatrix(Ctx &c)
 void T_Ground(Ctx &c);
 void N_Ground(Ctx &c) { all_seen(c, T_Ground); }
 
-void T_GroundNear(Ctx &c);
 void T_GroundFar(Ctx &c);
-void N_GroundNear(Ctx &c) { far_ground(c, T_GroundNear); }
+void N_GroundNear(Ctx &c) { far_ground(c, near_road_draw); }
 void N_GroundFar(Ctx &c) { far_ground(c, T_GroundFar); }
 
 void T_Things(Ctx &c);

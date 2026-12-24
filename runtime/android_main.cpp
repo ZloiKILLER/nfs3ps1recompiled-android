@@ -22,10 +22,12 @@
 #include "events.h"
 #include "gpu.h"
 #include "gpu_gles.h"
+#include "gpu_queue.h"
 #include "journal.h"
 #include "memcard.h"
 #include "pace.h"
 #include "port.h"
+#include "sound_queue.h"
 #include "texts.h"
 
 namespace {
@@ -42,6 +44,9 @@ bool g_suspended = false;               // VRAM is put away, the game's clock st
 bool g_context_lost = false;
 bool g_no_graphics = false;             // the new context cannot draw
 bool g_redraw = false;                  // the window has lost its picture; while the game stands nothing else brings it back
+GpuQueue *g_queue = nullptr;            // draws on a second core (gpu_queue.h), if the player wants it
+bool g_second_core = false;             // and it can be done
+SDL_GLContext g_context = nullptr;      // while that thread has it
 int g_gone = 0;                         // calls of host_pad that still report the first player's pad as unplugged
 std::atomic<bool> g_paused{false};      // the pause's window is open, from Java's UI thread
 int g_back = 0;                         // calls of host_pad that still report Back
@@ -57,19 +62,26 @@ void say(const char *format, ...)
     host_log(line);
 }
 
-// Asks Android for the refresh of the screen that a picture is to come at (pace.h), and hears from it when the earlier ones did.
+// Asks Android for the refresh of the screen that a picture is to come at (pace.h), and hears from it when the earlier ones did. On the thread
+// that draws.
 class Shows {
 public:
-    void ask()
+    // Before pictures go to a new surface, on the game's thread: SDL is asked about the window and the screen.
+    void ready()
     {
         const EGLDisplay display = eglGetCurrentDisplay();
         const EGLSurface surface = eglGetCurrentSurface(EGL_DRAW);
         if (surface != surface_)
             begin(display, surface);
+    }
+    // half: the picture's port_halves()
+    void ask(unsigned half)
+    {
         if (!able_)
             return;
+        const EGLDisplay display = eglGetCurrentDisplay();
+        const EGLSurface surface = eglGetCurrentSurface(EGL_DRAW);
         answers(display, surface);
-        const unsigned half = port_halves();
         const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
         const int64_t wanted = pacer_.next(now, (int)(half - half_));
         half_ = half;
@@ -165,20 +177,23 @@ private:
 // For the debug mode: a line each second about the pictures and the sound, and one for each change of the buttons.
 class Seconds {
 public:
-    void picture(double waited_ms)
+    // apart: the thread for the drawing is running, and p tells who waited for whom
+    void picture(double waited_ms, const GpuQueue::Picture &p, bool apart)
     {
         const auto now = std::chrono::steady_clock::now();
         const double since = std::chrono::duration<double, std::milli>(now - last_).count();
         last_ = now;
         if (since < 1000)       // else the game was away or paused, or this is the first one
-            longest_ = std::max(longest_, since), all_ += since, waited_ += waited_ms, pictures_++;
+            longest_ = std::max(longest_, since), all_ += since, waited_ += waited_ms, pictures_++, game_ += p.game_ms, idle_ += p.idle_ms, drawn_ += p.drawn_ms;
         if (all_ < 1000)
             return;
         say("%s: %d pictures a second, the longest %.1f ms; each %.1f ms, %.1f of them waiting for the screen; %u draws, %u changes to the textures; %d ms of sound wait",
-            port_racing() ? "race" : "menu", (int)std::lround(pictures_ * 1000 / all_), longest_, all_ / pictures_, waited_ / pictures_,
-            gpu_gles_work.batches / (unsigned)pictures_, gpu_gles_work.turns / (unsigned)pictures_, sound_ms);
+            p.racing ? "race" : "menu", (int)std::lround(pictures_ * 1000 / all_), longest_, all_ / pictures_, waited_ / pictures_,
+            gpu_gles_work.batches / (unsigned)pictures_, gpu_gles_work.turns / (unsigned)pictures_, sound_ms.load());
+        if (apart)
+            say("second core: %.1f ms for the drawing of a picture; the game waited %.1f ms for it, and it %.1f ms for the game", drawn_ / pictures_, game_ / pictures_, idle_ / pictures_);
         gpu_gles_work = {};
-        longest_ = all_ = waited_ = 0, pictures_ = 0;
+        longest_ = all_ = waited_ = game_ = idle_ = drawn_ = 0, pictures_ = 0;
     }
     void buttons(int port, const HostPad &pad)
     {
@@ -191,11 +206,11 @@ public:
         else
             say("pad %d: %04x", port + 1, now);
     }
-    int sound_ms = 0;
+    std::atomic<int> sound_ms{0};
 
 private:
     std::chrono::steady_clock::time_point last_;
-    double longest_ = 0, all_ = 0, waited_ = 0;
+    double longest_ = 0, all_ = 0, waited_ = 0, game_ = 0, idle_ = 0, drawn_ = 0;
     int pictures_ = 0, held_[2] = {-1, -1};
 } g_seconds;
 
@@ -220,6 +235,58 @@ void window_size()
     }
 }
 
+// A picture is drawn: shows it, on the thread that drew it.
+void show(const GpuQueue::Picture &p, bool apart)
+{
+    g_shows.ask(p.half);
+    const auto from = std::chrono::steady_clock::now();
+    SDL_GL_SwapWindow(g_window);
+    const double waited = std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - from).count();
+    g_shows.handed(waited);
+    if (journal_debug())
+        g_seconds.picture(waited / 1e6, p, apart);
+}
+
+// The GL context is the drawing thread's from here on, and with it all of gpu_gles.h, g_shows and most of g_seconds. If that cannot be, it all
+// stays here, as without a second core.
+void give_drawing()
+{
+    g_context = SDL_GL_GetCurrentContext();
+    if (!g_context)
+        return;
+    g_shows.ready();
+    SDL_GL_MakeCurrent(g_window, nullptr);
+    const bool given = g_queue->start({
+        [] {
+            if (SDL_GL_MakeCurrent(g_window, g_context))
+                return true;
+            say("no context on the second core: %s", SDL_GetError());
+            return false;
+        },
+        [](const GpuQueue::Picture &p) { show(p, true); },
+        [] {
+            SDL_GL_MakeCurrent(g_window, nullptr);
+            SDL_CleanupTLS();
+        },
+    });
+    if (given)
+        return;
+    say("the drawing stays with the game");
+    g_second_core = false;
+    if (!SDL_GL_MakeCurrent(g_window, g_context))
+        say("no context: %s", SDL_GetError());
+}
+
+// Waits until all is drawn and shown, and has the context back.
+void take_drawing()
+{
+    if (!g_queue || !g_queue->running())
+        return;
+    g_queue->stop();
+    if (!SDL_GL_MakeCurrent(g_window, g_context))
+        say("no context: %s", SDL_GetError());
+}
+
 // SDL's Android backend blocks inside the event pump while the app is away (SDL_HINT_ANDROID_BLOCK_ON_PAUSE). The events about
 // leaving and coming back are not queued: a watch gets them, on the pumping thread, which is the game's. At "will enter background"
 // the context is still current (SDL lets go of it right after); at "did enter foreground" SDL has made it current again, or has
@@ -229,6 +296,7 @@ bool SDLCALL lifecycle(void *, SDL_Event *event)
     switch (event->type) {
     case SDL_EVENT_WILL_ENTER_BACKGROUND:
         if (!g_suspended) {
+            take_drawing();     // SDL lets go of the context of this thread only
             say("to the background");
             g_suspended = true;
             g_context_lost = false;
@@ -244,6 +312,8 @@ bool SDLCALL lifecycle(void *, SDL_Event *event)
         if (g_suspended) {
             say("back%s", g_context_lost ? ", the GL context was lost" : "");
             g_suspended = false;
+            if (!SDL_GL_GetCurrentContext() && !SDL_GL_MakeCurrent(g_window, g_context))       // the surface was gone before it could be taken back
+                g_context_lost = SDL_GL_CreateContext(g_window) != nullptr;
             SDL_GL_SetSwapInterval(1);
             g_no_graphics = !gpu_gles_resume(g_context_lost);
             g_redraw = true;
@@ -345,7 +415,7 @@ void events()
             break;
         case SDL_EVENT_WINDOW_PIXEL_SIZE_CHANGED:
             if (!g_suspended)
-                window_size();
+                take_drawing(), window_size();
             g_redraw = true;
             break;
         default:
@@ -369,17 +439,11 @@ void tell_activity(const char *method, const char *signature, bool what = false)
     env->DeleteLocalRef(activity);
 }
 
-void pump()
+// The pause of the launcher's window: the game stands till it is closed.
+void stay_paused()
 {
-    static bool racing = false;
-    events();
-    if (racing != port_racing())
-        tell_activity("setRacing", "(Z)V", racing = !racing);   // the buttons on the screen change their places
-    if (g_no_graphics)
-        host_stop(words(Text::stopped_graphics));
-    if (!g_paused)
-        return;
     say("paused");
+    take_drawing();
     g_redraw = false;
     port_pause();
     while (g_paused) {
@@ -395,6 +459,20 @@ void pump()
     }
     port_resume();
     say("goes on");
+}
+
+void pump()
+{
+    static bool racing = false;
+    events();
+    if (racing != port_racing())
+        tell_activity("setRacing", "(Z)V", racing = !racing);   // the buttons on the screen change their places
+    if (g_no_graphics)
+        host_stop(words(Text::stopped_graphics));
+    if (g_paused)
+        stay_paused();
+    if (g_second_core && !g_queue->running() && !g_no_graphics && !g_suspended)
+        give_drawing();                 // at the start, and after it was taken back above
 }
 
 uint16_t gamepad_buttons(SDL_Gamepad *pad)
@@ -486,10 +564,12 @@ GpuBackend *open_graphics(int gles, int scale, const GpuBetter &better)
 
 void open_sound()
 {
-    const SDL_AudioSpec spec = {SDL_AUDIO_S16, 2, 44100};
-    if (SDL_InitSubSystem(SDL_INIT_AUDIO))
-        g_sound = SDL_OpenAudioDeviceStream(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &spec, nullptr, nullptr);
-    if (!g_sound || !SDL_ResumeAudioStreamDevice(g_sound))
+    // Nearly every phone's sound chip runs at 48000, and Android has its short way to it only for sound that comes at that rate.
+    const SDL_AudioSpec game = {SDL_AUDIO_S16, 2, SoundQueue::RATE}, phone = {SDL_AUDIO_S16, 2, 48000};
+    SDL_AudioDeviceID device = 0;
+    if (SDL_InitSubSystem(SDL_INIT_AUDIO) && (device = SDL_OpenAudioDevice(SDL_AUDIO_DEVICE_DEFAULT_PLAYBACK, &phone)))
+        g_sound = SDL_CreateAudioStream(&game, &phone);
+    if (!g_sound || !SDL_BindAudioStream(device, g_sound))
         say("no sound: %s", SDL_GetError());
 }
 
@@ -568,51 +648,42 @@ void host_pad(int port, HostPad &pad)
         g_seconds.buttons(port, pad);
 }
 
-// The game plays by its own clock and the phone by the one of its sound chip, and they do not quite agree. So about 60 ms wait in between, and
-// the speed follows how many there are, by half a percent at the most. After a standstill it begins with a silence as long.
 void host_sound(const int16_t *samples, int count)
 {
-    constexpr int PAIR = 4, WANTED = 44100 * 60 / 1000;
-    static const int16_t silence[WANTED * 2] = {};
-    static float average = WANTED;
+    constexpr int PAIR = 4;
+    static SoundQueue queue;
     if (!g_sound)
         return;
-    int waiting = std::max(0, SDL_GetAudioStreamQueued(g_sound)) / PAIR;
-    g_seconds.sound_ms = waiting * 1000 / 44100;
-    if (waiting > WANTED * 4)
-        SDL_ClearAudioStream(g_sound), waiting = 0;
-    if (!waiting) {
-        SDL_PutAudioStreamData(g_sound, silence, sizeof silence);
-        average = WANTED;
-    } else {
-        average += ((float)waiting - average) * 0.02f;
-    }
-    SDL_SetAudioStreamFrequencyRatio(g_sound, (float)ev_speed() + std::clamp((average - WANTED) / WANTED * 0.01f, -0.005f, 0.005f));
-    SDL_PutAudioStreamData(g_sound, samples, count * PAIR);
+    const int waiting = std::max(0, SDL_GetAudioStreamQueued(g_sound)) / PAIR;
+    g_seconds.sound_ms = waiting * 1000 / SoundQueue::RATE;
+    queue.next(waiting, samples, count);
+    SDL_SetAudioStreamFrequencyRatio(g_sound, (float)(ev_speed() + queue.speed - 1));
+    if (!queue.out.empty())
+        SDL_PutAudioStreamData(g_sound, queue.out.data(), (int)queue.out.size() * 2);
 }
 
 void host_frame()
 {
-    g_shows.ask();
-    const auto from = std::chrono::steady_clock::now();
-    SDL_GL_SwapWindow(g_window);
-    const double waited = std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - from).count();
-    g_shows.handed(waited);
-    if (journal_debug())
-        g_seconds.picture(waited / 1e6);
+    GpuQueue::Picture p;
+    p.half = port_halves(), p.racing = port_racing();
+    if (g_queue && g_queue->running())
+        g_queue->picture(p);
+    else
+        g_shows.ready(), show(p, false);
     pump();
 }
 
-// --image PATH, --scale N, --exact, --detail, --far 2 or 4, --far-both, --wide or --stretch, --rate 30, 60 or 120 (pictures a second in a race), --no-movies, --pad1 and --pad2
+// --image PATH, --scale N, --exact, --detail, --far 2 or 4, --wide or --stretch, --rate 30, 60 or 120 (pictures a second in a race), --no-movies, --pad1 and --pad2
 // with a gamepad's descriptor, --gles2, --full-colour, --soft-textures, --soft-edges, --soft-holes, --sharp-gauges, --soft-lights, --haze,
-// --television, --debug (journal.h): the launcher's settings (GamePreferences.java). --text TEXT, one after another: those of texts.h in the launcher's language (Texts.java)
+// --television, --second-core, --draw-hidden (gpu_gles_skip_hidden() off), --debug (journal.h): the launcher's settings (GamePreferences.java). --text TEXT, one after another: those of texts.h in the launcher's language (Texts.java)
 int main(int argc, char *argv[])
 {
     int scale = 1, rate = 60, gles = 3, texts = 0;
-    bool exact = false, stretch = false, debug = false;
+    bool exact = false, stretch = false, debug = false, second_core = false;
     GpuBetter better;
     GpuExtras extras;
     std::string image;
+    g_look.both = true;                 // the player chooses how far, for one and for two
     for (int i = 1; i < argc; i++) {
         const std::string option = argv[i];
         if (option == "--scale" && i + 1 < argc)
@@ -641,6 +712,10 @@ int main(int argc, char *argv[])
             better.haze = extras.haze = true;
         else if (option == "--television")
             better.television = true;
+        else if (option == "--second-core")
+            second_core = true;
+        else if (option == "--draw-hidden")
+            gpu_gles_skip_hidden(false);
         else if (option == "--no-movies")
             g_movies = false;
         else if (option == "--exact")
@@ -649,8 +724,6 @@ int main(int argc, char *argv[])
             g_look.detail = true;
         else if (option == "--far" && i + 1 < argc)
             g_look.reach = std::clamp(SDL_atoi(argv[++i]), 1, 4);
-        else if (option == "--far-both")
-            g_look.both = true;
         else if (option == "--wide")
             g_look.wide = true;
         else if (option == "--stretch")
@@ -672,8 +745,7 @@ int main(int argc, char *argv[])
     SDL_SetLogOutputFunction(sdl_log, nullptr);
     say("start, folder %s, scale %d%s%s%s%s%s", folder.c_str(), scale, exact ? ", exact points" : "", g_look.detail ? ", full detail" : "",
         g_look.reach == 1 ? "" : g_look.reach == 2 ? ", twice as far" : ", four times as far", g_look.wide ? ", wide" : "", stretch ? ", stretched" : "");
-    say("extras:%s%s%s%s%s", extras.haze ? " haze" : "", extras.soft_lights ? " soft-lights" : "", extras.sharp ? " sharp-gauges" : "", extras.soft_holes ? " soft-holes" : "",
-        g_look.both ? " far-both" : "");
+    say("extras:%s%s%s%s", extras.haze ? " haze" : "", extras.soft_lights ? " soft-lights" : "", extras.sharp ? " sharp-gauges" : "", extras.soft_holes ? " soft-holes" : "");
     say("%d pictures a second%s", 120 / (int)g_picture_halves, g_movies ? "" : ", no movies");
 
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
@@ -704,6 +776,12 @@ int main(int argc, char *argv[])
     open_sound();
     window_size();
     gpu_gles_stretch(stretch);
+    if (second_core && SDL_GetNumLogicalCPUCores() > 1) {
+        g_queue = new GpuQueue(*gpu);
+        g_second_core = true;
+        gpu = g_queue;
+    }
+    say("the drawing is %s", g_second_core ? "on a second core" : second_core ? "on the only core" : "on the game's core");
     gpu_init(gpu);
     gpu_exact(exact);
     gpu_extras(extras);

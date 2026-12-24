@@ -93,7 +93,7 @@
     <string name="resolution_ps1">Wie auf der PS1.</string>
     <string name="resolution_times">PS1-Auflösung × %1$d. Je höher, desto schärfer, aber dafür braucht es ein schnelleres Gerät.</string>
     <string name="steady">Kein Polygonzittern</string>
-    <string name="steady_note">Auf der PS1 zittern die Modelle und die Texturen verziehen sich. Damit ist beides weg.</string>
+    <string name="steady_note">Auf der PS1 zittern die Modelle, die Texturen verziehen sich, und Zäune und Bäume haben ausgefranste Ränder. Damit ist das alles weg.</string>
     <string name="full_colour">True Color</string>
     <string name="full_colour_note">Entfernt die Farbstreifen, die man auf der PS1 sieht, wo Licht in Schatten übergeht.</string>
     <string name="soft_textures">Texturfilterung</string>
@@ -101,16 +101,13 @@
     <string name="soft_textures_steady">Funktioniert nur, wenn „%1$s“ aktiviert ist.</string>
     <string name="soft_edges">Kantenglättung</string>
     <string name="soft_edges_note">Glättet ausgefranste Kanten an Autos, Straßen und Gebäuden. Braucht ein schnelleres Gerät, und manche Grafikchips können das nicht.</string>
-    <string name="soft_holes">Glatte Zäune und Bäume</string>
-    <string name="soft_holes_note">Entfernt ausgefranste Ränder an Zäunen, Bäumen und Schildern.</string>
-    <string name="sharp_gauges">Glatte Anzeigen</string>
+    <string name="sharp_gauges">Glattes HUD</string>
     <string name="sharp_gauges_note">Tacho, Zeiten und Karte bekommen saubere Konturen statt grober Pixel.</string>
     <string name="soft_lights">Weiche Schatten und Lichter</string>
     <string name="soft_lights_note">Autoschatten haben keine harten Kanten mehr, und Scheinwerfer und Rücklichter leuchten weich und rund.</string>
     <string name="haze">Dunst in der Ferne</string>
     <string name="haze_note">Weit entfernte Hügel und Straßen verschwimmen sanft in der Luft, wie in echt.</string>
-    <string name="television">Röhrenfernseher-Effekt</string>
-    <string name="television_note">Dunkle Bildzeilen und leichte Farbsäume wie auf einem alten Röhrenfernseher. Die Bildschirmtasten bleiben unverändert.</string>
+    <string name="television">CRT-Filter</string>
     <string name="detail">Maximale Details</string>
     <string name="detail_note">Auf der PS1 werden entfernte Autos und Landschaften vereinfacht. Damit bleiben sie voll detailliert. Zusammen mit „Kein Polygonzittern“ zuckt auch die Straße vor dem Auto nicht mehr.</string>
     <string name="distance">Sichtweite</string>
@@ -118,8 +115,6 @@
     <string name="distance_ps1_note">340 m, wie auf der PS1. Im Breitbild kann es sein, dass Teile der Strecke am Rand plötzlich auftauchen.</string>
     <string name="distance_2_note">680 m, am Rand ploppt nichts mehr auf.</string>
     <string name="distance_4_note">1360 m, am Rand ploppt nichts mehr auf. Am schönsten auf offenen Strecken wie Atlantica, schwächere Geräte können aber ins Ruckeln kommen.</string>
-    <string name="distance_both">Weite Sicht zu zweit</string>
-    <string name="distance_both_note">Im geteilten Bildschirm sehen beide Spieler genauso weit wie im Einzelspieler. Braucht ein schnelleres Gerät.</string>
     <string name="format">Seitenverhältnis</string>
     <string name="format_4_3">4:3</string>
     <string name="format_wide">Breitbild</string>
@@ -136,8 +131,7 @@
     <string name="renderer">Grafik</string>
     <string name="renderer_2_note">Schneller und läuft auf jedem Gerät. Startet es nicht, wechselt das Spiel zu OpenGL ES 3.</string>
     <string name="renderer_3_note">Genauer, aber langsamer. Probiere es aus, wenn mit OpenGL ES 2 etwas komisch aussieht.</string>
-    <string name="movies">Videos</string>
-    <string name="movies_note">Logos, Intro und Demovideos. Mit START kannst du sie überspringen.</string>
+    <string name="no_movies">Keine Intro-Videos</string>
     <string name="as_ps1">Aussehen wie auf der PS1</string>
 
     <string name="touch_settings">Touch-Steuerung</string>
@@ -194,6 +188,10 @@
     <string name="update_checking">Suche nach Updates…</string>
     <string name="update_check_failed">Suche nach Updates fehlgeschlagen: %1$s</string>
     <string name="update_none">Du hast die neueste Version.</string>
+    <string name="second_core">Mehrkern-CPU</string>
+    <string name="second_core_note">EXPERIMENTELL. Spiel und Grafik laufen gleichzeitig, jeweils auf einem eigenen Prozessorkern. Die Bildrate kann dadurch stabiler werden, vor allem auf schwächeren Geräten. Bei Bildfehlern oder Abstürzen schalte es wieder aus. Gilt ab dem nächsten Spielstart.</string>
+    <string name="skip_hidden">Verdecktes nicht zeichnen</string>
+    <string name="skip_hidden_note">EXPERIMENTELL. Was hinter anderen Objekten liegt, wird nicht gezeichnet. Das Bild bleibt gleich, der Grafikchip hat weniger zu tun. Bei Bildfehlern schalte es aus. Gilt ab dem nächsten Spielstart.</string>
     <string name="debug">Debug-Modus</string>
     <string name="debug_note">Protokolliert ausführlich alles, was das Spiel macht, auch Tastendrücke und Bildrate. Ist der Modus aus, werden nur Abstürze festgehalten. Gilt ab dem nächsten Spielstart.</string>
     <string name="debug_file">Du kannst das Log unter Daten → Logs exportieren oder senden.</string>
@@ -224,9 +222,9 @@
     <string name="help_two">Ihr könnt im Splitscreen gegeneinander fahren. Wähle dafür im ersten Menü des Spiels zwei Spieler. Spieler 1 kann die Bildschirmtasten benutzen, Spieler 2 braucht ein Gamepad. Habt ihr nur eins, weise es unter <b>Steuerung</b> → <b>Gamepads</b> Spieler 2 zu.</string>
     <string name="help_controls"><b>Touch-Steuerung</b> – Bildschirmtasten ein- oder ausschalten, Größe und Deckkraft ändern und die Tasten dahin schieben, wo du sie haben willst. Rennen und Menüs haben jeweils ein eigenes Layout. Das geht auch direkt aus dem Pausenmenü.\n<b>Gamepads</b> – festlegen, wer mit welchem Gamepad spielt.</string>
     <string name="help_controls_tv"><b>Gamepads</b> – festlegen, wer mit welchem Gamepad spielt.\n\nDu kannst auch mit der TV-Fernbedienung spielen: Die Pfeiltasten sind das Steuerkreuz, die mittlere Taste ist ✕.</string>
-    <string name="help_display"><b>Auflösung</b> – höher ist schärfer, aber langsamer.\n<b>Seitenverhältnis</b> – das originale 4:3, Breitbild oder gestreckt.\n<b>Bildrate im Rennen</b> – 30, 60 oder 120 FPS. Das Spieltempo bleibt gleich.\n<b>Grafik</b> – OpenGL ES 2 ist schneller, OpenGL ES 3 genauer.\n<b>Videos</b> – ohne sie bist du schneller im Menü.</string>
+    <string name="help_display"><b>Auflösung</b> – höher ist schärfer, aber langsamer.\n<b>Seitenverhältnis</b> – das originale 4:3, Breitbild oder gestreckt.\n<b>Bildrate im Rennen</b> – 30, 60 oder 120 FPS. Das Spieltempo bleibt gleich.\n<b>Grafik</b> – OpenGL ES 2 ist schneller, OpenGL ES 3 genauer.\n<b>Mehrkern-CPU</b> – probier es aus, wenn das Spiel ruckelt.\n<b>Keine Intro-Videos</b> – so bist du schneller im Menü.</string>
     <string name="help_better_title">Bessere Grafik</string>
-    <string name="help_better"><b>Kein Polygonzittern</b> – keine zitternden Modelle, keine verzogenen Texturen.\n<b>True Color</b> – weiche Farbverläufe ohne Streifen.\n<b>Texturfilterung</b> – keine klotzigen Texturen aus der Nähe.\n<b>Kantenglättung</b> – keine ausgefransten Kanten.\n<b>Glatte Zäune und Bäume</b> – keine ausgefransten Ränder, auch nicht aus der Nähe.\n<b>Glatte Anzeigen</b> – saubere Konturen bei Tacho, Zeiten und Karte.\n<b>Weiche Schatten und Lichter</b> – keine harten Kanten an Schatten und Lichtschein.\n<b>Dunst in der Ferne</b> – Straße und Hügel verschwimmen sanft in der Ferne.\n<b>Röhrenfernseher-Effekt</b> – Bildzeilen und Farbsäume wie auf einem alten Fernseher.\n<b>Maximale Details</b> – entfernte Autos und Landschaften sehen so gut aus wie nahe.\n<b>Sichtweite</b> – die Strecke zwei- oder viermal so weit sehen.\n<b>Weite Sicht zu zweit</b> – dieselbe Sichtweite im geteilten Bildschirm.\n\n<b>Aussehen wie auf der PS1</b> schaltet das alles aus.</string>
+    <string name="help_better"><b>Kein Polygonzittern</b> – keine zitternden Modelle, keine verzogenen Texturen, keine ausgefransten Zäune und Bäume.\n<b>True Color</b> – weiche Farbverläufe ohne Streifen.\n<b>Texturfilterung</b> – keine klotzigen Texturen aus der Nähe.\n<b>Kantenglättung</b> – keine ausgefransten Kanten.\n<b>Glattes HUD</b> – saubere Konturen bei Tacho, Zeiten und Karte.\n<b>Weiche Schatten und Lichter</b> – keine harten Kanten an Schatten und Lichtschein.\n<b>Dunst in der Ferne</b> – Straße und Hügel verschwimmen sanft in der Ferne.\n<b>CRT-Filter</b> – Bildzeilen und Farbsäume wie auf einem alten Fernseher.\n<b>Maximale Details</b> – entfernte Autos und Landschaften sehen so gut aus wie nahe.\n<b>Sichtweite</b> – die Strecke zwei- oder viermal so weit sehen.\n\n<b>Aussehen wie auf der PS1</b> schaltet das alles aus.</string>
     <string name="help_data"><b>Disc-Images</b> – Images hinzufügen, auswählen, umbenennen oder löschen.\n<b>Spielstände</b> – Spielstände aus einem Emulator importieren oder deine eigenen sichern.\n<b>Logs</b> – an den Entwickler schicken, wenn etwas nicht klappt.\n\nWenn du die App deinstallierst, werden auch deine Images und Spielstände gelöscht. Sichere vorher deine Spielstände.</string>
     <string name="help_advanced"><b>Updates</b> – einmal am Tag, bei den Releases des Projekts auf GitHub.\n<b>Debug-Modus</b> – führt ein ausführliches Log für die Fehlersuche. Zum Spielen brauchst du ihn nicht.</string>
     <string name="help_trouble_title">Probleme lösen</string>

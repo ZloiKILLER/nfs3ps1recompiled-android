@@ -28,6 +28,9 @@
 800E7E54 DiscRead
 8003E630 MoviePlay
 
+# a quarter of the height and half the width of a picture of the slide show (runtime/native_movie.cpp)
+800427A4 SlidePiece
+
 # EA's pad driver and the memory card's start (runtime/native_system.cpp)
 800DF8E8 PadInit
 800DF908 PadStart

@@ -30,6 +30,8 @@ def twice(jobs):
 
 
 SHOTS = ["wait 200", "draw on", "wait 8"]
+NIGHT = by_itself(setup=["poke 800FA9CC 00000100", "poke 800FA9D0 00000000"])
+ROADS = ["road both", "wait 6", "road ours", "wait 200"] * 3
 
 JOBS = {
     **{f"track{n}": ALL + by_itself(setup=track(n)) for n in range(8)},
@@ -60,6 +62,9 @@ JOBS = {
                    "wait 1", "shot paused_2", "wait 1", "shot paused_3", *["press up", "wait 10", "press cross", "wait 60"] * 2, "wait 200", "shot results"],
     # from behind the car, for its shadow
     **{f"extra_{x}{y}": [f"extras {x}", f"exact {y}"] + START + [f"press {'circle' if EDITION == 'japan' else 'triangle'}", *SHOTS, f"shot extra_{x}{y}"] for x in "0hl" for y in ("off", "on")},
+    # the port's own drawing of the near road and the game's, the same calls by both: by night with headlights, and by day as far and wide as it goes
+    "roads_night": ["exact on"] + NIGHT[:NIGHT.index(f"until {OVER} 1 40000")] + ROADS,
+    "roads_wide": ["exact on", "detail on", "rate 120", "far 4", "wide 0.6"] + START + ROADS,
     "wide_picture": ["wide 0.6"] + START + SHOTS + ["shot wide_picture"],
 }
 
@@ -161,6 +166,12 @@ def test_the_road_before_the_car_does_not_jump(runs):
         a, b = ([np.asarray(Image.open(runs["folder"] / f"road_{detail}_{split}_{i}.png").convert("RGB")).astype(int)[140:160, 60:240] for i in range(5)] for split in ("off", "on"))
         apart[detail] = [(np.abs(x - y).max(2) > 8).mean() for x, y in zip(a, b)]
     assert np.median(apart["on"]) < 0.02 and max(apart["off"]) > 0.1, apart
+
+
+@pytest.mark.parametrize("name", ["roads_night", "roads_wide"])
+def test_the_near_road_is_drawn_as_by_the_game(runs, name):
+    words(runs, name)                   # it stops at the first difference in memory, in the GTE or in the registers
+    assert sum(int(n) for n in re.findall(r"road (\d+)", runs[name].stdout)) > 200
 
 
 def test_a_pause_is_wide_and_the_results_are_not(runs):

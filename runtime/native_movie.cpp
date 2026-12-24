@@ -1,6 +1,6 @@
 // The game's movie player: \MOVIES\NAME.XA, 15 pictures a second of 10 sectors each with the sound in between, 150 sectors a second. The
 // sectors are read a little ahead; picture and sound go by the game's clock. The game's own code still turns the packed bits into the codes
-// for the MDEC chip, the chip's part is in movie.cpp.
+// for the MDEC chip, the chip's part is in movie.cpp. The slide show of a car's showcase has its pictures packed in the same way.
 #include <algorithm>
 #include <cstring>
 #include <string>
@@ -28,6 +28,8 @@ constexpr u32 CODES = at(0x800463CC), BITS = at(0x800463D8);    // the game has 
 constexpr u32 SECTORS = 150, A_PICTURE = 10, AHEAD = 40;
 constexpr u32 BITS_SIZE = 0x10000, CODES_SIZE = 0x28000;
 constexpr u32 START_BUTTON = 8;
+constexpr u32 SLIDE = at(0x800462FC);            // where the game keeps a piece of a slide: width, height, codes
+constexpr u32 SLIDE_CODES = 0xC000;
 
 struct Frame { u32 number, chunks, seen; int w, h; std::vector<u8> bits; };
 
@@ -43,6 +45,14 @@ void show(Ctx &c, int buffer)
     SB(at + 17, 1);
     c.r[4] = at;
     G_PutDispEnv(c);
+}
+// The codes DecDCTvlc has left at `from`: the number of words, a word for the chip, the codes
+std::vector<u16> codes_at(u32 from, u32 most)
+{
+    std::vector<u16> all(std::min((LW(from) & 0xFFFF) * 2, most / 2 - 2));
+    for (u32 i = 0; i < all.size(); i++)
+        all[i] = (u16)LH(from + 4 + 2 * i);
+    return all;
 }
 // Into the buffer that is not shown; pictures lower than the screen have black above and below
 void draw(int buffer, int w, int h, const std::vector<u8> &rgb)
@@ -76,7 +86,6 @@ void N_MoviePlay(Ctx &c)
     const u64 start = ev_now();
     std::vector<Frame> waiting;
     std::vector<u8> rgb(256 * 240 * 3);
-    std::vector<u16> all;
     std::vector<s16> sound;
     XaSound xa;
     u32 next = 0, result = 0, shown = 0;
@@ -123,10 +132,7 @@ void N_MoviePlay(Ctx &c)
                 c = before;
                 c.r[4] = bits, c.r[5] = codes;
                 G_DecodeCodes(c);
-                const u32 count = (LW(codes) & 0xFFFF) * 2;
-                all.resize(std::min(count, CODES_SIZE / 2 - 2));
-                for (u32 i = 0; i < all.size(); i++)
-                    all[i] = (u16)LH(codes + 4 + 2 * i);
+                const std::vector<u16> all = codes_at(codes, CODES_SIZE);
                 mdec_picture(all.data(), all.size(), f.w, f.h, rgb.data());
                 buffer ^= 1;
                 draw(buffer, f.w, f.h, rgb);
@@ -159,4 +165,28 @@ void N_MoviePlay(Ctx &c)
     port_log("movie %d: %u pictures", (int)number, shown);
     c = before;
     c.r[2] = result;
+}
+
+// (x, y in the video memory): the piece whose codes the game has just made, with 15 bits a pixel. The game does all eight pieces again for each
+// picture it shows, so what has been unpacked is kept: only its codes are looked at again.
+void N_SlidePiece(Ctx &c)
+{
+    struct Piece { int w, h; std::vector<u16> codes, pixels; };
+    static Piece kept[8];
+    const u32 piece = LW(SLIDE);
+    const int w = (int)LW(piece), h = (int)LW(piece + 4), x = (s16)c.r[4], y = (s16)c.r[5];
+    c.r[2] = 1;
+    if (w <= 0 || w > 256 || h <= 0 || h > 256)
+        return;
+    Piece &k = kept[(x >> 8 & 1) | (y >> 6 & 3) << 1];
+    std::vector<u16> codes = codes_at(piece + 8, SLIDE_CODES);
+    if (k.w != w || k.h != h || k.codes != codes) {
+        std::vector<u8> rgb((size_t)(w * h) * 3);
+        mdec_picture(codes.data(), codes.size(), w, h, rgb.data());
+        k.pixels.assign((size_t)(w * h + 1) & ~(size_t)1, 0);
+        for (size_t i = 0; i < (size_t)(w * h); i++)
+            k.pixels[i] = (u16)(rgb[i * 3] >> 3 | rgb[i * 3 + 1] >> 3 << 5 | rgb[i * 3 + 2] >> 3 << 10);
+        k.w = w, k.h = h, k.codes = std::move(codes);
+    }
+    gpu_load(x, y, w, h, k.pixels.data());
 }

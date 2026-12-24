@@ -57,11 +57,12 @@ def test():
     run(sys.executable, "-m", "pytest", "-q", "-p", "no:cacheprovider", "tests/test_events.py", "tests/test_race_real.py")     # measure time: on their own
     parts = (["tests/test_race.py"], ["tests/test_look.py"], ["tests/test_translation.py", "-k", "test_game"], ["tests/test_translation.py", "-k", "not test_game"],
              ["tests/test_gte_ref.py"], ["tests/test_cards.py"], ["tests/test_movies.py"], ["tests/test_two.py"], ["tests/test_menus.py"], ["tests/test_disc_cpp.py"], ["tests/test_gpu.py"],
-             ["tests/test_disc.py", "tests/test_discover.py", "tests/test_gte.py", "tests/test_launcher.py", "tests/test_pace.py", "tests/test_journal.py"])
+             ["tests/test_queue.py"], ["tests/test_showcase.py"], ["tests/test_replay.py"],
+             ["tests/test_disc.py", "tests/test_discover.py", "tests/test_gte.py", "tests/test_launcher.py", "tests/test_pace.py", "tests/test_journal.py", "tests/test_sound.py"])
 
     # the checks that play the game, with each other edition there is
     of_editions = [[f"tests/test_{t}.py", e] for e in ("europe", "japan") if (ROOT / "build" / "host" / f"headless_{e}.exe").exists()
-                   for t in ("race", "look", "two", "cards", "movies", "menus")]
+                   for t in ("race", "look", "two", "cards", "movies", "menus", "queue", "showcase", "replay")]
 
     def check(files):
         edition = files[-1] if files[-1] in ("europe", "japan") else "usa"

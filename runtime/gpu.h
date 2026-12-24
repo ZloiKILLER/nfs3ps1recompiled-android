@@ -23,10 +23,12 @@ struct GpuTexels {
     int u0, v0, u1, v1;
     explicit GpuTexels(const GpuVertex p[3])
     {
-        const auto least = [](float a, float b, float c) { return (int)std::floor(std::min({a, b, c})); };
-        const auto most = [](float a, float b, float c) { return (int)std::ceil(std::max({a, b, c})); };
-        u0 = least(p[0].fine_u(), p[1].fine_u(), p[2].fine_u()), v0 = least(p[0].fine_v(), p[1].fine_v(), p[2].fine_v());
-        u1 = most(p[0].fine_u(), p[1].fine_u(), p[2].fine_u()), v1 = most(p[0].fine_v(), p[1].fine_v(), p[2].fine_v());
+        // in 256ths of a texel, as whole numbers: this is asked for every triangle
+        const int u[3] = {p[0].u * 256 + p[0].exact.u, p[1].u * 256 + p[1].exact.u, p[2].u * 256 + p[2].exact.u};
+        const int v[3] = {p[0].v * 256 + p[0].exact.v, p[1].v * 256 + p[1].exact.v, p[2].v * 256 + p[2].exact.v};
+        const auto least = [](const int *n) { const int m = n[0] < n[1] ? n[0] : n[1]; return (m < n[2] ? m : n[2]) >> 8; };
+        const auto most = [](const int *n) { const int m = n[0] > n[1] ? n[0] : n[1]; return ((m > n[2] ? m : n[2]) + 255) >> 8; };
+        u0 = least(u), v0 = least(v), u1 = most(u), v1 = most(v);
     }
 };
 
@@ -62,6 +64,8 @@ struct GpuBackend {
     // With exact points (z is not 0, in all three or in none) the triangle is not the PS1's: pixel n covers n..n+1, one is drawn if its middle
     // is inside, and texture and colour go with the depth.
     virtual void triangle(const GpuStyle &s, const GpuVertex v[3]) = 0;
+    // The triangles 0 1 2 and 1 2 3, which have only the side between them in common
+    virtual void quad(const GpuStyle &s, const GpuVertex v[4]) { triangle(s, v), triangle(s, v + 1); }
     virtual void rect(const GpuStyle &s, const GpuVertex &corner, int w, int h) = 0;    // u, v go up by 1 a pixel, and wrap at 256
     virtual void line(const GpuStyle &s, const GpuVertex &a, const GpuVertex &b) = 0;   // both ends are drawn
     virtual void fill(int x, int y, int w, int h, uint16_t colour) = 0;
@@ -103,6 +107,8 @@ void gpu_wide_over(int x, int y, int w, int h); // a picture has been put or fil
 // The pause's window is not drawn: the game puts its pixels into the picture. In a wide one they are drawn squeezed, round its middle.
 // false: there is no wide picture there, nothing has been done.
 bool gpu_wide_put(int x, int y, int w, int h, const uint16_t *pixels);
+// A picture into the video memory, as libgpu's LoadImage puts it; `pixels` is even in number, by one more if need be
+void gpu_load(int x, int y, int w, int h, const uint16_t *pixels);
 void gpu_wide_race(bool on);                    // whether there is a race: all else stays 4:3
 float gpu_picture_width(const GpuDisplay &d);   // for GpuDisplay::wide
 // A list as the game links it: a word at each address has the number of words that follow (bits 24-31) and the next address (bits 0-23),

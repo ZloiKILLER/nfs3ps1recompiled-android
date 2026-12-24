@@ -4,10 +4,12 @@
 //   disc_run IMAGE files PATH...        for each: lba, size and CRC-32 of the whole file, or "none"
 //   disc_run IMAGE list LISTFILE        the same for every line of LISTFILE
 //   disc_run IMAGE raw OUTFILE LBA...   the sectors one after another into OUTFILE; "read LBA" or "fail LBA" for each
+//   disc_run IMAGE ahead SEED           sectors in the orders a game has, with a thread that reads ahead and without: how many, how many differ
 #include <cstdio>
 #include <cstdlib>
 #include <cstring>
 #include <string>
+#include <thread>
 #include <vector>
 
 #include "disc.h"
@@ -69,6 +71,30 @@ static int run(const std::vector<std::string> &args) {
             one_file(d, line);
         }
         fclose(f);
+    } else if (what == "ahead" && args.size() > 2) {
+        Disc *plain = disc_open(args[0].c_str(), error);
+        std::vector<uint32_t> order;
+        srand((unsigned)strtoul(args[2].c_str(), nullptr, 10));
+        const uint32_t count = disc_sectors(d);
+        const auto any = [&](uint32_t n) { return ((uint32_t)rand() << 15 ^ (uint32_t)rand()) % n; };
+        for (int k = 0; k < 30; k++) {
+            const uint32_t from = any(count + 8), length = 1 + any(120), rounds = 1 + any(3);
+            for (uint32_t i = 0; i < length * rounds; i++) order.push_back(from + i % length);      // some of them past the end
+        }
+        int differ = 0, waits = 0;
+        disc_ahead(d);
+        for (uint32_t lba : order) {
+            uint8_t one[2352] = {}, other[2352] = {};
+            if (lba % 3)                    // as in a race; the others at once
+                while (!disc_ready(d, lba)) waits++, std::this_thread::yield();
+            const bool a = disc_read_raw(d, lba, one), b = disc_read_raw(plain, lba, other);
+            differ += a != b || (a && memcmp(one, other, sizeof one));
+        }
+        std::string x, y;                   // a whole file while the thread is at work
+        disc_ready(d, count / 2);
+        if (disc_read_file(d, "SYSTEM.CNF", x) != disc_read_file(plain, "SYSTEM.CNF", y) || x != y) differ++;
+        disc_close(plain);
+        printf("%u %d\n", (unsigned)order.size(), differ);
     } else if (what == "raw" && args.size() > 2) {
         FILE *f = fopen(args[2].c_str(), "wb");
         if (!f) return 1;

@@ -1,6 +1,6 @@
 // Runs on the phone: the same GP0 commands through gpu.cpp into the GLES backend and into the software one, then VRAM of the two is compared.
 //
-//   gpu_compare [--scale N] [--seed N] [--step] [--dump prefix] [--whole] [--poor] [--window picture.ppm] [--time PICTURES] [--gles2] [--merge] [--full] [--soft] [--edges] [--television] [--extras LETTERS] [file]
+//   gpu_compare [--scale N] [--seed N] [--step] [--dump prefix] [--whole] [--poor] [--window picture.ppm] [--time PICTURES] [--gles2] [--merge] [--full] [--soft] [--edges] [--television] [--extras LETTERS] [--queue] [--draw-hidden] [file]
 //
 // Without a file: built-in groups of edge cases and random primitives, the window's picture and suspend/resume.
 // A file is GP0 commands as 32-bit words. If it starts with "GPUR", then follow 96 bytes of gpu_save_state(), 1 MB of VRAM (1024x512
@@ -16,6 +16,8 @@
 //   --television  the window shows the picture as an old television; that has a check of its own
 //   --extras h haze, l soft shadows and lights, s sharp instruments, t smooth edges of textures with holes. The first, third and fourth have checks of
 //            their own, the last two with --merge only; a file is drawn with them as a race is
+//   --queue  the backend is told everything through gpu_queue.h and draws on a thread of its own; between the commands the context comes back
+//   --draw-hidden  what is covered up is drawn as well, as the launcher's switch has it; without this and with --merge it is left out
 //   --window write the picture as a window of 1440x1080 shows it
 //   --dump   write <prefix>_soft.bin and <prefix>_gl.bin, VRAM as raw 16-bit words
 // Exit code: 0 agreement (exact where nothing is blended, one 5-bit step where it is, a few pixels in
@@ -23,7 +25,7 @@
 //
 // Build, from the project's folder (one line):
 //   aarch64-linux-android26-clang++ -std=c++17 -O2 -Wall -static-libstdc++ -Iruntime -Itools/headless tests/gpu_compare.cpp
-//       runtime/gpu.cpp runtime/gpu_gles.cpp runtime/gpu_gles2.cpp runtime/gte.cpp tools/headless/gpu_soft.cpp -lEGL -lGLESv3 -llog -o gpu_compare
+//       runtime/gpu.cpp runtime/gpu_queue.cpp runtime/gpu_gles.cpp runtime/gpu_gles2.cpp runtime/gte.cpp tools/headless/gpu_soft.cpp -lEGL -lGLESv3 -llog -o gpu_compare
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
 
@@ -37,14 +39,13 @@
 #include <vector>
 
 #include "gpu_gles.h"
+#include "gpu_queue.h"
 #include "gpu_soft.h"
 #include "port.h"
 #include "psx.h"
 
 // What gpu.cpp and the backend need of the rest of the program.
-u8 g_ram[RAM_SIZE];
-u8 g_scratch[0x400];
-u8 g_extra[EXTRA_SIZE];
+u8 g_memory[0x1000000];
 
 void psx_fatal(const Ctx *, const char *format, ...)
 {
@@ -77,6 +78,7 @@ struct Tee : GpuBackend {
     long primitives = 0;
 
     void triangle(const GpuStyle &s, const GpuVertex v[3]) override { primitives++, soft->triangle(s, v), gl->triangle(s, v); }
+    void quad(const GpuStyle &s, const GpuVertex v[4]) override { primitives += 2, soft->quad(s, v), gl->quad(s, v); }
     void rect(const GpuStyle &s, const GpuVertex &c, int w, int h) override { primitives++, soft->rect(s, c, w, h), gl->rect(s, c, w, h); }
     void line(const GpuStyle &s, const GpuVertex &a, const GpuVertex &b) override { primitives++, soft->line(s, a, b), gl->line(s, a, b); }
     void fill(int x, int y, int w, int h, uint16_t c) override { primitives++, soft->fill(x, y, w, h, c), gl->fill(x, y, w, h, c); }
@@ -112,6 +114,25 @@ bool make_context()
     const EGLint attributes[] = {EGL_CONTEXT_CLIENT_VERSION, context_version, EGL_NONE};
     context = eglCreateContext(display, config, EGL_NO_CONTEXT, attributes);
     return context != EGL_NO_CONTEXT && eglMakeCurrent(display, surface, surface, context);
+}
+
+GpuQueue *queue = nullptr;  // with --queue
+long handed = 0;
+
+// Commands for the backend that is at work, on its thread if it has one.
+void draw(const uint32_t *words, int count, const Exact *exact = nullptr)
+{
+    if (!queue)
+        return gpu_gp0(words, count, exact);
+    const auto let_go = [] { eglMakeCurrent(display, EGL_NO_SURFACE, EGL_NO_SURFACE, EGL_NO_CONTEXT); };
+    let_go();
+    const bool given = queue->start({[] { return bool(eglMakeCurrent(display, surface, surface, context)); }, [](const GpuQueue::Picture &) {}, let_go});
+    handed += given;
+    if (given)
+        gpu_gp0(words, count, exact);
+    queue->stop();
+    if (!given || !eglMakeCurrent(display, surface, surface, context))
+        printf("the context does not go from thread to thread\n"), exit(2);
 }
 
 bool open_egl()
@@ -236,7 +257,7 @@ std::vector<uint32_t> list;
 void put(std::initializer_list<uint32_t> words) { list.insert(list.end(), words); }
 void send()
 {
-    gpu_gp0(list.data(), int(list.size()));
+    draw(list.data(), int(list.size()));
     list.clear();
 }
 
@@ -586,7 +607,7 @@ void g_exact_mesh()
             Exact exact[5] = {};
             for (int k = 0; k < 4; k++)
                 words[k + 1] = xy(int(q[k].x), int(q[k].y)), exact[k + 1] = q[k];
-            gpu_gp0(words, 5, exact);
+            draw(words, 5, exact);
         }
     gpu_exact(false);
 }
@@ -791,7 +812,7 @@ bool soft_textures_test()
         for (int k = 0; k < 4; k++)
             words[2 * k + 1] = xy(int(q[k].x), int(q[k].y)), exact[2 * k + 1] = q[k], words[2 * k + 2] = uv[k];
         gpu_exact(true);
-        gpu_gp0(words, 9, exact);
+        draw(words, 9, exact);
         gpu_exact(false);
         read_gl();
         auto texel = [&](int u, int v) {
@@ -849,7 +870,7 @@ bool soft_edges_test()
     for (int k = 0; k < 3; k++)
         words[k + 1] = xy(int(p[k].x), int(p[k].y)), exact[k + 1] = p[k];
     gpu_exact(true);
-    gpu_gp0(words, 4, exact);
+    draw(words, 4, exact);
     gpu_exact(false);
     read_gl();
     long between_two = 0;
@@ -1140,7 +1161,7 @@ int time_it(const std::vector<Piece> &pieces, int pictures, const GpuDisplay &sh
         if (i > 20 && std::chrono::duration<double>(from - start).count() > 5)
             break;
         for (const Piece &p : pieces)
-            gpu_gp0(p.words.data(), int(p.words.size()), p.exact.data());
+            draw(p.words.data(), int(p.words.size()), p.exact.data());
         tee.gl->present(shown);
         busy += std::chrono::duration<double, std::milli>(Clock::now() - from).count();
         GLsync &fence = fences[i % 2];
@@ -1230,7 +1251,7 @@ int from_file(const char *path, bool step, const char *dump, const char *window,
             if (pictures)
                 kept.push_back({words, exact});
             else
-                gpu_gp0(words.data(), int(words.size()), exact.data());
+                draw(words.data(), int(words.size()), exact.data());
         }
         if (pictures) {
             GpuDisplay d = {};
@@ -1261,7 +1282,7 @@ int from_file(const char *path, bool step, const char *dump, const char *window,
     if (step) {
         for (size_t i = 0; i < words.size(); i++) {
             long before = tee.primitives;
-            gpu_gp0(&words[i], 1);
+            draw(&words[i], 1);
             if (tee.primitives == before)
                 continue;
             read_gl();
@@ -1273,7 +1294,7 @@ int from_file(const char *path, bool step, const char *dump, const char *window,
             }
         }
     } else {
-        gpu_gp0(words.data(), int(words.size()));
+        draw(words.data(), int(words.size()));
     }
     printf("%zu words, %ld primitives\n", words.size(), tee.primitives);
     read_gl();
@@ -1300,7 +1321,7 @@ int main(int argc, char **argv)
     int scale = 1;
     bool step = false;
     GpuBetter better;
-    bool with_exact = true, poor = false;
+    bool with_exact = true, poor = false, apart = false;
     int pictures = 0;
     const char *path = nullptr, *dump = nullptr, *window = nullptr;
     for (int i = 1; i < argc; i++) {
@@ -1330,6 +1351,10 @@ int main(int argc, char **argv)
             extras_on = true, extras = {has('h'), has('l'), has('s'), has('t')};
             better.haze = extras.haze, better.sharp = extras.sharp, better.soft_holes = extras.soft_holes;
         }
+        else if (!strcmp(argv[i], "--queue"))
+            apart = true;
+        else if (!strcmp(argv[i], "--draw-hidden"))
+            gpu_gles_skip_hidden(false);
         else if (!strcmp(argv[i], "--merge"))
             merged = true;
         else if (!strcmp(argv[i], "--whole"))
@@ -1357,6 +1382,8 @@ int main(int argc, char **argv)
     tee.gl = gpu_gles_create(scale, gles2, better);
     if (!tee.gl)
         return 2;
+    if (apart)
+        tee.gl = queue = new GpuQueue(*tee.gl);
     tee.soft = &soft;
     gpu_gles_window(surface_w, surface_h);
     gpu_init(&tee);
@@ -1365,6 +1392,8 @@ int main(int argc, char **argv)
     bool ok = built_in(scale, poor);
     if (gles2)
         printf("%ld pixels in all are more than a step beside\n", drawn_wrong);
+    if (queue)
+        printf("drawn on another thread %ld times\n", handed);
     printf(ok ? "all agree\n" : "there are differences\n");
     return ok ? 0 : 1;
 }

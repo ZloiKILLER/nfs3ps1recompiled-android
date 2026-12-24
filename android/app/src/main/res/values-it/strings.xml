@@ -93,7 +93,7 @@
     <string name="resolution_ps1">Come su PS1.</string>
     <string name="resolution_times">Risoluzione PS1 × %1$d. Più è alta, più l\'immagine è nitida, ma serve un dispositivo più potente.</string>
     <string name="steady">Poligoni senza tremolio</string>
-    <string name="steady_note">Su PS1 i modelli tremano e le texture si deformano. Questa opzione risolve entrambi i problemi.</string>
+    <string name="steady_note">Su PS1 i modelli tremano, le texture si deformano e recinzioni e alberi hanno i bordi frastagliati. Questa opzione risolve tutto.</string>
     <string name="full_colour">True color</string>
     <string name="full_colour_note">Toglie le bande di colore che su PS1 si vedono dove la luce sfuma nell\'ombra.</string>
     <string name="soft_textures">Filtro texture</string>
@@ -101,16 +101,13 @@
     <string name="soft_textures_steady">Funziona solo con “%1$s” attivo.</string>
     <string name="soft_edges">Antialiasing</string>
     <string name="soft_edges_note">Elimina le scalettature sui bordi di auto, strade ed edifici. Serve un dispositivo più potente, e alcuni chip grafici non lo supportano.</string>
-    <string name="soft_holes">Recinzioni e alberi lisci</string>
-    <string name="soft_holes_note">Toglie i bordi frastagliati a recinzioni, alberi e cartelli.</string>
-    <string name="sharp_gauges">Strumenti nitidi</string>
+    <string name="sharp_gauges">HUD nitido</string>
     <string name="sharp_gauges_note">Tachimetro, tempi e mappa hanno contorni puliti al posto dei pixel giganti.</string>
     <string name="soft_lights">Ombre e luci morbide</string>
     <string name="soft_lights_note">Le ombre delle auto non hanno più bordi netti e i fari hanno un alone tondo e morbido.</string>
     <string name="haze">Foschia in lontananza</string>
     <string name="haze_note">Le colline e la strada sfumano dolcemente nell\'aria, come dal vero.</string>
-    <string name="television">Effetto vecchia TV</string>
-    <string name="television_note">Righe scure e leggeri aloni di colore, come su una vecchia TV a tubo catodico. I pulsanti sullo schermo non cambiano.</string>
+    <string name="television">Filtro CRT</string>
     <string name="detail">Dettaglio massimo</string>
     <string name="detail_note">Su PS1 le auto e il paesaggio in lontananza sono semplificati. Con questa opzione restano sempre al massimo del dettaglio. Insieme a “Poligoni senza tremolio”, evita anche che la strada davanti all\'auto vada a scatti.</string>
     <string name="distance">Distanza visiva</string>
@@ -118,8 +115,6 @@
     <string name="distance_ps1_note">340 m, come su PS1. In widescreen, ai lati pezzi di pista possono comparire all\'improvviso.</string>
     <string name="distance_2_note">680 m, senza pezzi che spuntano ai lati.</string>
     <string name="distance_4_note">1360 m, senza pezzi che spuntano ai lati. Rende al meglio su piste aperte come Atlantica, ma può rallentare i dispositivi meno potenti.</string>
-    <string name="distance_both">Più distanza in due</string>
-    <string name="distance_both_note">A schermo diviso entrambi i giocatori vedono lontano come quando si gioca da soli. Serve un dispositivo più potente.</string>
     <string name="format">Proporzioni</string>
     <string name="format_4_3">4:3</string>
     <string name="format_wide">Widescreen</string>
@@ -136,8 +131,7 @@
     <string name="renderer">Grafica</string>
     <string name="renderer_2_note">Più veloce e funziona su tutti i dispositivi. Se non parte, il gioco passa a OpenGL ES 3.</string>
     <string name="renderer_3_note">Più preciso ma più lento. Provalo se con OpenGL ES 2 qualcosa si vede male.</string>
-    <string name="movies">Filmati</string>
-    <string name="movies_note">Loghi, intro e filmati demo. Premi START per saltarli.</string>
+    <string name="no_movies">Niente filmati iniziali</string>
     <string name="as_ps1">Aspetto originale PS1</string>
 
     <string name="touch_settings">Comandi touch</string>
@@ -194,6 +188,10 @@
     <string name="update_checking">Cerco aggiornamenti…</string>
     <string name="update_check_failed">Impossibile cercare aggiornamenti: %1$s</string>
     <string name="update_none">Hai l\'ultima versione.</string>
+    <string name="second_core">CPU multi-core</string>
+    <string name="second_core_note">SPERIMENTALE. Il gioco e la grafica girano insieme, ognuno su un core del processore. Il frame rate può diventare più stabile, soprattutto sui dispositivi meno potenti. Se l\'immagine si rovina o il gioco va in crash, disattivala. Vale dal prossimo avvio del gioco.</string>
+    <string name="skip_hidden">Salta i pixel nascosti</string>
+    <string name="skip_hidden_note">SPERIMENTALE. Quello che è coperto da altri oggetti non viene disegnato. L\'immagine resta uguale e il chip grafico lavora meno. Se l\'immagine si rovina, disattiva l\'opzione. Vale dal prossimo avvio del gioco.</string>
     <string name="debug">Modalità debug</string>
     <string name="debug_note">Registra un log dettagliato di tutto quello che fa il gioco, compresi i tasti premuti e il frame rate. Se è disattivata, vengono registrati solo i crash. Vale dal prossimo avvio del gioco.</string>
     <string name="debug_file">Puoi esportare o inviare il log da Dati → Log.</string>
@@ -224,9 +222,9 @@
     <string name="help_two">Potete sfidarvi a schermo condiviso. Scegli due giocatori nel primo menu del gioco. Il giocatore 1 può usare i pulsanti sullo schermo, al giocatore 2 serve un gamepad. Se ne hai solo uno, assegnalo al giocatore 2 in <b>Comandi</b> → <b>Gamepad</b>.</string>
     <string name="help_controls"><b>Comandi touch</b> – attiva o disattiva i pulsanti sullo schermo, cambiane dimensione e opacità e mettili dove vuoi. Gara e menu hanno disposizioni separate. Puoi modificarli anche dal menu di pausa.\n<b>Gamepad</b> – scegli quale gamepad usa ogni giocatore.</string>
     <string name="help_controls_tv"><b>Gamepad</b> – scegli quale gamepad usa ogni giocatore.\n\nPuoi giocare anche con il telecomando della TV: le frecce fanno da croce direzionale e il tasto centrale è ✕.</string>
-    <string name="help_display"><b>Risoluzione</b> – più è alta, più è nitida e pesante.\n<b>Proporzioni</b> – 4:3 originale, widescreen o allungato.\n<b>Frame rate in gara</b> – 30, 60 o 120 fps. La velocità di gioco non cambia.\n<b>Grafica</b> – OpenGL ES 2 è più veloce, OpenGL ES 3 più preciso.\n<b>Filmati</b> – disattivali per arrivare prima al menu.</string>
+    <string name="help_display"><b>Risoluzione</b> – più è alta, più è nitida e pesante.\n<b>Proporzioni</b> – 4:3 originale, widescreen o allungato.\n<b>Frame rate in gara</b> – 30, 60 o 120 fps. La velocità di gioco non cambia.\n<b>Grafica</b> – OpenGL ES 2 è più veloce, OpenGL ES 3 più preciso.\n<b>CPU multi-core</b> – provala se il gioco va a scatti.\n<b>Niente filmati iniziali</b> – per arrivare prima al menu.</string>
     <string name="help_better_title">Grafica migliorata</string>
-    <string name="help_better"><b>Poligoni senza tremolio</b> – i modelli non tremano e le texture non si deformano.\n<b>True color</b> – sfumature morbide, senza bande.\n<b>Filtro texture</b> – niente più pixelloni da vicino.\n<b>Antialiasing</b> – niente bordi seghettati.\n<b>Recinzioni e alberi lisci</b> – niente bordi frastagliati, nemmeno da vicino.\n<b>Strumenti nitidi</b> – contorni puliti per tachimetro, tempi e mappa.\n<b>Ombre e luci morbide</b> – ombre e aloni senza bordi netti.\n<b>Foschia in lontananza</b> – strada e colline sfumano dolcemente in lontananza.\n<b>Effetto vecchia TV</b> – righe e aloni di colore, come su una vecchia TV.\n<b>Dettaglio massimo</b> – auto e paesaggio lontani sono curati come quelli vicini.\n<b>Distanza visiva</b> – vedi la pista due o quattro volte più lontano.\n<b>Più distanza in due</b> – la stessa distanza a schermo diviso.\n\n<b>Aspetto originale PS1</b> disattiva tutto questo.</string>
+    <string name="help_better"><b>Poligoni senza tremolio</b> – i modelli non tremano, le texture non si deformano e recinzioni e alberi hanno i bordi puliti.\n<b>True color</b> – sfumature morbide, senza bande.\n<b>Filtro texture</b> – niente più pixelloni da vicino.\n<b>Antialiasing</b> – niente bordi seghettati.\n<b>HUD nitido</b> – contorni puliti per tachimetro, tempi e mappa.\n<b>Ombre e luci morbide</b> – ombre e aloni senza bordi netti.\n<b>Foschia in lontananza</b> – strada e colline sfumano dolcemente in lontananza.\n<b>Filtro CRT</b> – righe e aloni di colore, come su una vecchia TV.\n<b>Dettaglio massimo</b> – auto e paesaggio lontani sono curati come quelli vicini.\n<b>Distanza visiva</b> – vedi la pista due o quattro volte più lontano.\n\n<b>Aspetto originale PS1</b> disattiva tutto questo.</string>
     <string name="help_data"><b>Immagini disco</b> – aggiungi, scegli, rinomina o elimina le immagini.\n<b>Salvataggi</b> – importali da un emulatore o fai una copia dei tuoi.\n<b>Log</b> – mandali allo sviluppatore se qualcosa non va.\n\nSe disinstalli l\'app, vengono eliminati anche immagini e salvataggi. Prima fai una copia dei salvataggi.</string>
     <string name="help_advanced"><b>Aggiornamenti</b> – una volta al giorno, tra le release del progetto su GitHub.\n<b>Modalità debug</b> – tiene un log dettagliato per scovare i problemi. Per giocare non serve.</string>
     <string name="help_trouble_title">Risoluzione dei problemi</string>

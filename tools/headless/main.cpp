@@ -9,10 +9,15 @@
 //   in the background), clock (milliseconds of the day and of the processor's work, and how many pictures were never shown)
 //   card SLOT FILE (a memory card in slot 1 or 2, a file in <folder>; without it there is none)
 //   movies on|off (off at the start), rate 30|60|120 (pictures of a race a second), racing (says whether a race is driven)
+//   queue on|off [N [taken]] (the drawing in a thread of its own, gpu_queue.h; with N both threads stop now and then, N being the seed; taken: the
+//   thread is ended and begun again now and then, whatever the game is at), calls (how many of each kind the
+//   backend had so far: triangles, rectangles, lines, fills, uploads, copies, reads, squeezes, races, pictures; and a hash of
+//   all of them), look (from here on the program itself reads some of the picture now and then, in the middle of drawing: the game hardly ever does)
 //   large N (1, 2, 4 or 8: from here on also draws N times as large, and `shot` shows that)
 //   exact on|off (polygons without jitter, gpu_exact()), sound NAME (what is heard goes to NAME.wav from here on; `sound off` ends it)
 //   split on|off (whether the ground near the camera is drawn in parts; off, what would reach behind the camera is missing)
 //   detail on|off, far off|2|4 (g_look, before the race is loaded), wide W (a window 1/W times as wide as 4:3, gpu_wide(); the pictures are kept as they are drawn, narrow)
+//   drawn (where the last picture had the camera and two cars: Drawn in port.h)
 //   where; the game's memory, addresses and values in hex: peek ADDRESS [WORDS], poke ADDRESS WORD, keep ADDRESS WORD (writes it before every
 //   picture), until ADDRESS WORD MOST (waits for the value, at most so many pictures; stops with code 3 if it does not come), ram NAME (all
 //   of it to a file). An address of the form 800F8278+234 is 234 past where the word at 800F8278 points.
@@ -25,6 +30,7 @@
 #include <cstdlib>
 #include <cstring>
 #include <fstream>
+#include <random>
 #include <sstream>
 #include <string>
 #include <thread>
@@ -32,6 +38,7 @@
 
 #include "disc.h"
 #include "gpu.h"
+#include "gpu_queue.h"
 #include "gpu_soft.h"
 #include "memcard.h"
 #include "port.h"
@@ -127,6 +134,59 @@ struct Gpu : SoftGpu {
             SoftGpu::line(style, from, to);
     }
 } g_gpu;
+
+int g_stops;                                    // the seed of the two threads' stops, 0: none
+bool g_look_back;                               // see `look`
+bool g_taken;                                   // the thread is ended and begun again now and then
+bool perhaps(unsigned of)
+{
+    static std::atomic<unsigned> seed;
+    thread_local std::minstd_rand chance((unsigned)g_stops * 16 + ++seed);
+    return chance() / 7 % of == 0;
+}
+void stop_somewhere()
+{
+    if (g_stops && perhaps(4))
+        std::this_thread::sleep_for(std::chrono::microseconds(500 * (1 + perhaps(2) + 4 * perhaps(4))));
+}
+
+// All that the backend is told, one after another: the same whatever thread it comes from
+struct Heard : GpuBackend {
+    uint32_t hash = 2166136261u, seen = 0;      // seen: what came back to the game's side
+    long calls[11] = {};                        // by the numbers below
+    void add(const void *data, size_t size)
+    {
+        for (size_t i = 0; i < size; i++)
+            hash = (hash ^ ((const unsigned char *)data)[i]) * 16777619u;
+    }
+    void call(std::initializer_list<int> what) { calls[*what.begin()]++, add(what.begin(), what.size() * sizeof(int)); }
+    // what lies between the fields is nobody's
+    void add(const GpuStyle &s) { add(&s, offsetof(GpuStyle, haze) + sizeof s.haze); }
+    void add(const GpuVertex &v) { add(&v, offsetof(GpuVertex, v) + 1), add(&v.exact, sizeof v.exact), add(&v.haze, 1); }
+
+    void triangle(const GpuStyle &s, const GpuVertex v[3]) override { call({1}), add(s), add(v[0]), add(v[1]), add(v[2]), g_gpu.triangle(s, v); }
+    void rect(const GpuStyle &s, const GpuVertex &c, int w, int h) override { call({2, w, h}), add(s), add(c), g_gpu.rect(s, c, w, h); }
+    void line(const GpuStyle &s, const GpuVertex &a, const GpuVertex &b) override { call({3}), add(s), add(a), add(b), g_gpu.line(s, a, b); }
+    void fill(int x, int y, int w, int h, uint16_t c) override { call({4, x, y, w, h, c}), g_gpu.fill(x, y, w, h, c); }
+    void upload(int x, int y, int w, int h, const uint16_t *p) override { call({5, x, y, w, h}), add(p, (size_t)w * h * 2), g_gpu.upload(x, y, w, h, p); }
+    void copy(int fx, int fy, int x, int y, int w, int h) override { call({6, fx, fy, x, y, w, h}), g_gpu.copy(fx, fy, x, y, w, h); }
+    void read(int x, int y, int w, int h, uint16_t *p) override { stop_somewhere(), call({7, x, y, w, h}), g_gpu.read(x, y, w, h, p), add(p, (size_t)w * h * 2); }
+    void squeeze(float w, float at) override { call({8}), add(&w, 4), add(&at, 4), g_gpu.squeeze(w, at); }
+    void race() override { call({9}), g_gpu.race(); }
+    void present(const GpuDisplay &d) override { call({10, d.x, d.y, d.w, d.h, d.rgb24, d.enabled}), add(&d.wide, 4), g_gpu.present(d); }
+} g_heard;
+GpuQueue g_queue(g_heard);
+void show_slowly()
+{
+    for (auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(g_slow); std::chrono::steady_clock::now() < end;) {}
+}
+// begins or ends the thread that draws
+void queue(bool on)
+{
+    g_queue.stop();
+    if (on && !g_queue.start({[] { return true; }, [](const GpuQueue::Picture &) { show_slowly(), stop_somewhere(); }, [] {}}))
+        host_stop("no thread for the drawing");
+}
 
 // A recording for tests/gpu_compare.cpp: the GPU's state and memory, then all it is told
 // piece by piece: how many words, the words, how many exact points, and for each its word's number and an Exact
@@ -250,11 +310,25 @@ void host_stop(const char *why)
     where();
     quit(1);
 }
-void host_pad(int port, HostPad &pad) { pad = {!g_unplugged[port], (uint16_t)g_pressed[port], 0x80, 0x80, 0x80, 0x80}; }
+void host_pad(int port, HostPad &pad)
+{
+    if (g_taken && perhaps(6))
+        queue(true);
+    static int asked;
+    if (g_look_back && ++asked % 16 == 0) {
+        static uint16_t pixels[1024 * 32];
+        gpu_backend()->read(0, asked % 480, 1024, 32, pixels);
+        g_heard.seen = hash_of(pixels, sizeof pixels) + g_heard.seen * 31;
+    }
+    pad = {!g_unplugged[port], (uint16_t)g_pressed[port], 0x80, 0x80, 0x80, 0x80};
+}
 
 void host_frame()
 {
-    for (auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(g_slow); std::chrono::steady_clock::now() < end;) {}
+    if (g_queue.running())
+        g_queue.picture({}), stop_somewhere();
+    else
+        show_slowly();
     g_frame++;
     for (auto &k : g_keep)
         SW(k.first, k.second);
@@ -273,6 +347,7 @@ void host_frame()
         g_wait = 8;
         return;
     }
+    g_queue.finish();                           // the script may ask for what is drawn
     while (g_line < g_script.size()) {
         std::istringstream in(g_script[g_line++]);
         std::string what, name;
@@ -299,6 +374,14 @@ void host_frame()
             if (!(in >> g_wait))
                 g_wait = 6;
             return;
+        }
+        if (what == "drawn") {
+            printf("[%d] drawn %d", (int)g_frame, g_drawn.evenly);
+            for (const auto *of : {g_drawn.camera, g_drawn.car[0], g_drawn.car[1]})
+                for (int i = 0; i < 12; i++)
+                    printf(" %d", of[i]);
+            printf("\n");
+            continue;
         }
         if (what == "peek" || what == "poke" || what == "keep" || what == "until") {
             uint32_t at = 0, value = 1;
@@ -329,7 +412,7 @@ void host_frame()
         in >> name;
         if (what == "ram") {
             if (FILE *f = fopen((g_folder + "/" + name + ".ram").c_str(), "wb"))
-                fwrite(g_ram, 1, sizeof g_ram, f), fclose(f);
+                fwrite(g_ram, 1, RAM_SIZE, f), fclose(f);
         } else if (what == "release")
             g_pressed[g_pad] = g_held[g_pad] = 0;
         else if (what == "unplug" || what == "plug")
@@ -352,6 +435,8 @@ void host_frame()
             sound_file(name == "off" ? "" : g_folder + "/" + name + ".wav");
         else if (what == "detail")
             g_look.detail = name == "on";
+        else if (what == "road")                // ours, the game's or both, compared
+            printf("[%d] road %d\n", (int)g_frame, near_road_check(name == "both")), g_near_road = name != "game";
         else if (what == "split")
             g_tune.split_ground = name == "on" ? 0x190 : 0;
         else if (what == "far")
@@ -362,6 +447,19 @@ void host_frame()
             std::string file;
             in >> file;
             card_insert(std::stoi(name) - 1, g_folder + "/" + file);
+        } else if (what == "queue") {
+            std::string taken;
+            g_stops = 0;
+            in >> g_stops >> taken;
+            g_taken = !taken.empty();
+            queue(name == "on");
+        } else if (what == "look")
+            g_look_back = true;
+        else if (what == "calls") {
+            printf("[%d] calls", (int)g_frame);
+            for (int kind = 1; kind <= 10; kind++)
+                printf(" %ld", g_heard.calls[kind]);
+            printf(" %08X %08X\n", g_heard.hash, g_heard.seen);
         } else if (what == "rate")
             g_picture_halves = 120 / (unsigned)std::stoi(name);
         else if (what == "racing")
@@ -398,7 +496,7 @@ void host_frame()
         } else if (what == "stop")
             gpu_listener = nullptr, fclose(g_record);
         else if (what == "hash")
-            printf("[%d] hash %08X %08X\n", (int)g_frame, hash_of(g_ram, sizeof g_ram), hash_of(g_gpu.vram, sizeof g_gpu.vram));
+            printf("[%d] hash %08X %08X\n", (int)g_frame, hash_of(g_ram, RAM_SIZE), hash_of(g_gpu.vram, sizeof g_gpu.vram));
         else if (what == "where")
             where();
         else if (what == "quit")
@@ -421,7 +519,7 @@ int main(int count, char **args)
     Disc *disc = disc_open(args[1], error);
     if (!disc)
         return printf("%s\n", error.c_str()), 2;
-    gpu_init(&g_gpu);
+    gpu_init(&g_queue);
     g_movies = false;
     bool real = false;
     for (int i = 4; i < count; i++) {

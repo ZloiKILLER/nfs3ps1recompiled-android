@@ -1,0 +1,790 @@
+// What spares the chip work without a change of what is seen, for both GLES backends:
+//  - The two pictures of a race have targets of their own, no larger than they are (Stage). A chip that draws in tiles fetches and stores all of
+//    its target, and the whole of VRAM is seven times as large as what is shown.
+//  - A smooth texture is made ready by the processor once, in the colours of its CLUT (Ready). Then the chip's own filter mixes the four texels
+//    in one look at the texture; else the shader takes eight, each after some arithmetic.
+//  - What of a race's picture will be covered is not painted (Depth). The game paints from the far to the near, everything over everything: near
+//    half of what it paints is not seen in the end.
+// Include a GL header before it.
+#pragma once
+#include "gles_common.h"
+
+// Of the texture that has the smooth ones, made ready. A race's fit into the small one. While the chip still draws with a texture, some drivers
+// copy all of it to change a piece: the less there is, the better.
+constexpr int READY_SMALL = 1024, READY_LARGE = 2048;
+
+// ---- cells -----------------------------------------------------------------------
+// The cells of a line are the bits of a number, the first the lowest.
+inline uint64_t up_to(int cell) { return cell >= 64 ? ~0ull : (1ull << cell) - 1; }
+inline uint64_t touched(int x0, int x1) { return up_to((x1 + 15) >> 4) & ~up_to(x0 >> 4); }       // of the pixels [x0, x1), at least one
+inline uint64_t whole(int x0, int x1) { return up_to(x1 >> 4) & ~up_to((x0 + 15) >> 4); }
+
+struct Cells {
+    uint64_t line[VRAM_H] = {};
+
+    bool any(const Box &b) const
+    {
+        const uint64_t m = touched(b.x0, b.x1);
+        for (int y = b.y0; y < b.y1; y++)
+            if (line[y] & m)
+                return true;
+        return false;
+    }
+    // Takes the cells that b touches out, as rectangles: f(Box)
+    template <class F> void take(const Box &b, F f)
+    {
+        const uint64_t m = touched(b.x0, b.x1);
+        for (int y = b.y0; y < b.y1;) {
+            uint64_t bits = line[y] & m;
+            int end = y;
+            for (; end < b.y1 && (line[end] & m) == bits; end++)
+                line[end] &= ~m;
+            while (bits) {
+                const int from = __builtin_ctzll(bits);
+                const uint64_t after = ~(bits >> from);
+                const int count = after ? __builtin_ctzll(after) : 64;
+                f(Box{from * 16, y, std::min(from + count, 64) * 16, end});
+                bits &= ~up_to(from + count);
+            }
+            y = end;
+        }
+    }
+};
+
+// ---- what is waiting to be drawn ----------------------------------------------------
+// Like std::vector, but more() gives room without writing anything there first: it is asked for with every polygon.
+template <class T> struct Row {
+    T *at = nullptr;
+    size_t count = 0, room = 0;
+    Row() = default;
+    Row(const Row &) = delete;
+    Row &operator=(const Row &) = delete;
+    ~Row() { free(at); }
+    size_t size() const { return count; }
+    void clear() { count = 0; }
+    T *more(size_t n)
+    {
+        if (count + n > room) {
+            room = (count + n) * 2;
+            at = static_cast<T *>(realloc(at, room * sizeof(T)));
+            if (!at)
+                abort();
+        }
+        T *to = at + count;
+        count += n;
+        return to;
+    }
+};
+
+// Numbers of 16 bits say which vertices make a triangle. What waits is drawn once there are this many vertices: a single primitive may still add
+// 32768, a rectangle of 1024 x 512 in pieces of 8 x 8.
+constexpr size_t MOST_VERTICES = 30000;
+
+template <class Vertex, class Batch> struct Pile {
+    Row<Vertex> vertices;
+    Row<uint16_t> order;
+    std::vector<Batch> batches;         // the last one is open if is_open; first and count are of `order`
+    bool is_open = false;
+
+    void close()
+    {
+        if (is_open)
+            batches.back().count = order.size() - batches.back().first;
+        is_open = false;
+    }
+    void clear()
+    {
+        vertices.clear(), order.clear(), batches.clear();
+        is_open = false;
+    }
+    // A polygon of 3 corners or 4, the second triangle being 1 2 3
+    Vertex *polygon(int corners)
+    {
+        const uint16_t n = uint16_t(vertices.size());
+        uint16_t *o = order.more(corners == 4 ? 6 : 3);
+        o[0] = n, o[1] = uint16_t(n + 1), o[2] = uint16_t(n + 2);
+        if (corners == 4)
+            o[3] = uint16_t(n + 1), o[4] = uint16_t(n + 2), o[5] = uint16_t(n + 3);
+        return vertices.more(size_t(corners));
+    }
+};
+
+// The numbers of both for one buffer: the solid ones turned round, from the last to the first, and the others, whose vertices come after theirs.
+template <class P> void order_of(const P &solids, const P &rest, std::vector<uint16_t> &to)
+{
+    const size_t n = solids.order.size(), m = rest.order.size();
+    to.resize(n + m);
+    for (size_t i = 0; i < n; i += 3)
+        for (size_t k = 0; k < 3; k++)
+            to[n - 3 - i + k] = solids.order.at[i + k];
+    const uint16_t after = uint16_t(solids.vertices.size());
+    for (size_t i = 0; i < m; i++)
+        to[n + i] = uint16_t(rest.order.at[i] + after);
+}
+
+// ---- what is hidden -----------------------------------------------------------------
+// The order of the game's list is what says who covers whom; the depths that the game has are not looked at. A solid triangle, one without
+// holes and nothing seen through it, gets the next number, and it is its depth. The solid ones are drawn first, the last of them before all others: whatever
+// of an earlier one is behind it is not painted, and most chips see that before they run the shader. Then all others in their order, with the
+// number of the last solid one before them: not where a later solid one is. So every sample ends with what it had when all was painted over.
+struct Depth {
+    using Storage = void(GL_APIENTRY *)(GLenum, GLsizei, GLenum, GLsizei, GLsizei);
+    using Discard = void(GL_APIENTRY *)(GLenum, GLsizei, const GLenum *);
+    bool on = false;
+    Storage storage = nullptr;          // for several samples a pixel
+    Discard discard = nullptr;          // the depths are of no use after the draws: then a chip with tiles never writes them to memory
+    static constexpr int MOST = 32000;  // numbers: 16 bits, two steps for each
+    // As gl_Position.z / w: for the solid one with this number, or for the others that come after it. Those are one step nearer, never at the same
+    // depth and never at the near plane: there the chip's rounding would decide.
+    static float at(int number, bool solid) { return float(number * 2 + !solid) * (2.0f / 65535) - 1; }
+
+    static Depth find(const Multisample &several)
+    {
+        Depth d;
+        const char *all = reinterpret_cast<const char *>(glGetString(GL_EXTENSIONS)), *version = reinterpret_cast<const char *>(glGetString(GL_VERSION));
+        const char *chip = reinterpret_cast<const char *>(glGetString(GL_RENDERER));
+        // Adreno 4xx loses what was drawn, says Chromium's list of driver faults
+        if (chip && strstr(chip, "Adreno (TM) 4"))
+            d.discard = nullptr;
+        else if (all && strstr(all, "GL_EXT_discard_framebuffer"))
+            d.discard = reinterpret_cast<Discard>(eglGetProcAddress("glDiscardFramebufferEXT"));
+        else if (version && strstr(version, "OpenGL ES 3"))
+            d.discard = reinterpret_cast<Discard>(eglGetProcAddress("glInvalidateFramebuffer"));
+        if (several.attach)
+            d.storage = reinterpret_cast<Storage>(eglGetProcAddress(several.img ? "glRenderbufferStorageMultisampleIMG" : "glRenderbufferStorageMultisampleEXT"));
+        d.on = !several.attach || d.storage;
+        return d;
+    }
+
+    // Gives the framebuffer that is bound a buffer for depths; 0 if it cannot be drawn into then.
+    GLuint attach(int w, int h, GLsizei samples) const
+    {
+        GLuint b = 0;
+        glGenRenderbuffers(1, &b);
+        glBindRenderbuffer(GL_RENDERBUFFER, b);
+        if (samples)
+            storage(GL_RENDERBUFFER, samples, GL_DEPTH_COMPONENT16, w, h);
+        else
+            glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT16, w, h);
+        glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, b);
+        glBindRenderbuffer(GL_RENDERBUFFER, 0);
+        if (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE)
+            return b;
+        glDeleteRenderbuffers(1, &b);
+        return 0;
+    }
+
+    // Once the draws into the framebuffer that is bound are done
+    void leave() const
+    {
+        const GLenum depth = GL_DEPTH_ATTACHMENT;
+        if (discard)
+            discard(GL_FRAMEBUFFER, 1, &depth);
+    }
+
+    // Tried out on a small picture, as with smooth edges: a driver that has all of it may still draw wrong. The caller has set the plain state.
+    bool works(const Multisample &several) const
+    {
+        constexpr int SIZE = 64;
+        const char *const name[] = {"a_pos", nullptr};
+        const GLuint program = gles_program("attribute vec3 a_pos; void main() { gl_Position = vec4(a_pos, 1.0); }",
+                                            "precision mediump float; uniform vec4 u_colour; void main() { gl_FragColor = u_colour; }", "depth", name);
+        GLuint t = 0, depth = 0;
+        glActiveTexture(GL_TEXTURE0);
+        glGenTextures(1, &t);
+        glBindTexture(GL_TEXTURE_2D, t);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, SIZE, SIZE, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+        const GLuint plain = gles_framebuffer(t), deep = several.attach ? several.framebuffer(t) : gles_framebuffer(t);
+        if (deep) {
+            glBindFramebuffer(GL_FRAMEBUFFER, deep);
+            depth = attach(SIZE, SIZE, several.attach ? several.samples : 0);
+        }
+        bool good = program && plain && deep && depth;
+        if (good) {
+            glViewport(0, 0, SIZE, SIZE);
+            begin(true);
+            glUseProgram(program);
+            glBindBuffer(GL_ARRAY_BUFFER, 0);
+            glEnableVertexAttribArray(0);
+            const auto draw = [&](float x0, float x1, int number, bool solid, float r, float g, float b) {
+                const float z = at(number, solid), corners[12] = {x0, -1, z, x1, -1, z, x0, 1, z, x1, 1, z};
+                glVertexAttribPointer(0, 3, GL_FLOAT, GL_FALSE, 0, corners);
+                glUniform4f(glGetUniformLocation(program, "u_colour"), r, g, b, 1);
+                glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+            };
+            draw(-1, 0, MOST, true, 1, 0, 0);             // the later one, on the left half
+            draw(-1, 1, MOST - 1, true, 0, 1, 0);         // is over this
+            others();
+            draw(-1, 1, MOST - 2, false, 1, 1, 1);         // behind both
+            draw(-0.5f, 0.5f, MOST - 1, false, 0, 0, 1);   // over the second only
+            leave();
+            glDisable(GL_DEPTH_TEST);
+            glDisableVertexAttribArray(0);
+            glBindFramebuffer(GL_FRAMEBUFFER, plain);
+            uint8_t pixels[SIZE * SIZE * 4] = {};
+            glPixelStorei(GL_PACK_ALIGNMENT, 4);
+            glReadPixels(0, 0, SIZE, SIZE, GL_RGBA, GL_UNSIGNED_BYTE, pixels);
+            for (int i = 0; i < SIZE * SIZE; i++) {
+                const int x = i % SIZE;
+                const uint8_t want[3] = {uint8_t(x < 32 ? 255 : 0), uint8_t(x >= 48 ? 255 : 0), uint8_t(x >= 32 && x < 48 ? 255 : 0)};
+                good = good && !memcmp(&pixels[i * 4], want, 3);
+            }
+        }
+        glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        const GLuint both[2] = {plain, deep};
+        glDeleteFramebuffers(2, both);
+        glDeleteRenderbuffers(1, &depth);
+        glDeleteTextures(1, &t);
+        glDeleteProgram(program);
+        return gl_ok("trying depths") && good;
+    }
+
+    // Before the solid ones. The chip need not fetch depths that are cleared, nor colours.
+    static void begin(bool colour)
+    {
+        glDepthMask(GL_TRUE);
+        glClearDepthf(0);
+        glClear(GL_DEPTH_BUFFER_BIT | (colour ? GL_COLOR_BUFFER_BIT : 0));
+        glEnable(GL_DEPTH_TEST);
+        glDepthFunc(GL_GREATER);
+    }
+    // And before the others
+    static void others() { glDepthMask(GL_FALSE); }
+};
+
+// A target for one of the two pictures that the game draws by turns. It begins when such a picture gets one colour. While it
+// is live it is the newest side: all its cells count as drawn, and whoever wants them in `picture` or in vram has it put there first, by land().
+struct Stage {
+    Box area = {0, 0, 0, 0};
+    GLuint texture = 0, fbo = 0;
+    GLuint draws = 0, depth = 0;    // for drawing: with several samples a pixel, with depths, or neither, and then it is 0
+    bool live = false;
+    bool fresh = false;             // it is to be cleared before anything is drawn: then the chip need not fetch what was there
+    float colour[4] = {};
+};
+
+struct FastGles : GlesBackend {
+    std::vector<uint16_t> vram = std::vector<uint16_t>(size_t(VRAM_W) * VRAM_H);
+    Cells drawn;                        // here something was drawn that vram has not
+    uint32_t version[VRAM_H] = {};      // of a line of vram
+    uint32_t news = 1;                  // goes up when vram has something new, or `drawn` has
+    float step = 8.0f / 255;            // of 31, in the picture
+
+    Multisample several;                // how to draw with several samples a pixel
+    Depth hidden;                       // how to leave out what is hidden
+    int number = 0;                     // of the last solid one that waits
+    GLuint smooth_fbo = 0;              // the picture again, for drawing with several samples a pixel; 0 without smooth edges
+    GLuint readies = 0;                 // 0: there are none
+    int ready_size = READY_SMALL;
+    unsigned since_full = SOON;             // pictures since it was full; if that is not long ago it is too small
+    static constexpr unsigned SOON = 3600;
+
+    // ---- what a backend does its own way -------------------------------------------
+    virtual void submit() = 0;                                  // draws all that waits
+    virtual void plain() = 0;                                   // the state that every pass wants
+    virtual GLuint stage_texture(int w, int h) = 0;             // like the picture, but of this size
+    virtual void from_stage(const Stage &s) = 0;                // copies it into the picture of all VRAM
+    virtual void to_stage_from_picture(const Stage &s) = 0;     // and the other way
+    virtual void into_picture(const Box &b) = 0;                // the picture of all VRAM is to have the newest there
+    virtual void whole_drawn(const Box &b) = 0;                 // the picture is the newer side in all of it now
+    virtual bool fetch(const Box &b, bool texels) = 0;          // vram is to have the newest there; false if it cannot. texels: else a CLUT
+
+    // vram has something new there.
+    void written(const Box &b)
+    {
+        news++;
+        for (int y = b.y0; y < b.y1; y++)
+            version[y]++;
+    }
+    // Something is to be drawn there.
+    void draws_in(const Box &b)
+    {
+        const uint64_t all = touched(b.x0, b.x1);
+        uint64_t first = 0;
+        for (int y = b.y0; y < b.y1; y++) {
+            first |= all & ~drawn.line[y];
+            drawn.line[y] |= all;
+        }
+        news += first != 0;
+    }
+
+    // ---- targets of their own -----------------------------------------------------
+    Stage stages[2];
+    bool no_stages = false;
+    int landings = 0, steady = 0;       // how often one was put back, and pictures shown since. The menus do so much with a picture that it is of no use
+    static constexpr int MOST_LANDINGS = 8, STEADY = 120;
+
+    static bool holds(const Box &a, const Box &b) { return a.x0 <= b.x0 && a.y0 <= b.y0 && a.x1 >= b.x1 && a.y1 >= b.y1; }
+
+    void drop(Stage &s, bool context_alive)
+    {
+        if (context_alive) {
+            glDeleteFramebuffers(1, &s.fbo);
+            glDeleteFramebuffers(1, &s.draws);
+            glDeleteRenderbuffers(1, &s.depth);
+            glDeleteTextures(1, &s.texture);
+        }
+        s = Stage();
+    }
+
+    // Into the picture of all VRAM with it
+    void land(Stage &s)
+    {
+        submit();
+        settle(s);
+        s.live = false;
+        landings++, steady = 0;
+        from_stage(s);
+    }
+    void land_at(const Box &b)
+    {
+        for (Stage &s : stages)
+            if (s.live && s.area.meets(b))
+                land(s);
+    }
+
+    // Binds the target of a batch and clears it if it is fresh. The places in it are those in VRAM: the view begins outside of it.
+    // If it has depths the test is on after this, for solid ones, and leave_stage() has to come when all is drawn.
+    void to_stage(Stage &s)
+    {
+        glBindFramebuffer(GL_FRAMEBUFFER, s.draws ? s.draws : s.fbo);
+        glViewport(-s.area.x0 * scale, -s.area.y0 * scale, VRAM_W * scale, VRAM_H * scale);
+        glDisable(GL_SCISSOR_TEST);
+        if (s.fresh)
+            glClearColor(s.colour[0], s.colour[1], s.colour[2], s.colour[3]);
+        if (s.depth)
+            Depth::begin(s.fresh);
+        else if (s.fresh)
+            glClear(GL_COLOR_BUFFER_BIT);
+        s.fresh = false;
+    }
+    void leave_stage(const Stage &s)
+    {
+        if (!s.depth)
+            return;
+        glDisable(GL_DEPTH_TEST);
+        hidden.leave();
+    }
+    // For what is filled and nothing is drawn in
+    void settle(Stage &s)
+    {
+        if (!s.live || !s.fresh)
+            return;
+        plain();
+        to_stage(s);
+        leave_stage(s);
+    }
+
+    // The target for something in this area, -1 for the picture of all VRAM
+    int stage_of(const Box &b)
+    {
+        for (int i = 0; i < 2; i++)
+            if (stages[i].live && holds(stages[i].area, b))
+                return i;
+        land_at(b);
+        return -1;
+    }
+
+    // The parts of VRAM that were shown last, two different ones: the game's two pictures.
+    Box screens[2] = {{0, 0, 0, 0}, {0, 0, 0, 0}};
+    static bool same(const Box &a, const Box &b) { return a.x0 == b.x0 && a.y0 == b.y0 && a.x1 == b.x1 && a.y1 == b.y1; }
+    void see_screen(const Box &b)
+    {
+        if (same(screens[0], b))
+            return;
+        screens[1] = screens[0];
+        screens[0] = b;
+    }
+
+    // The live target for a screen, made if there is none; nullptr if it cannot be.
+    Stage *stage_for(const Box &b)
+    {
+        Stage &s = same(stages[0].area, b) ? stages[0] : same(stages[1].area, b) ? stages[1] : !stages[0].live ? stages[0] : stages[1];
+        if (s.live && same(s.area, b))
+            return &s;
+        land_at(b);
+        if (s.live)
+            land(s);
+        submit();
+        if (!same(s.area, b)) {
+            drop(s, true);
+            const int w = b.x1 - b.x0, h = b.y1 - b.y0;
+            glActiveTexture(GL_TEXTURE0);
+            s.texture = stage_texture(w * scale, h * scale);
+            s.fbo = gles_framebuffer(s.texture);
+            if (s.fbo && smooth_fbo)
+                s.draws = several.framebuffer(s.texture);
+            else if (s.fbo && hidden.on)
+                s.draws = gles_framebuffer(s.texture);
+            if (s.draws && hidden.on) {
+                glBindFramebuffer(GL_FRAMEBUFFER, s.draws);
+                s.depth = hidden.attach(w * scale, h * scale, smooth_fbo ? several.samples : 0);
+                if (!gl_ok("making the depths of a picture") || !s.depth) {     // then all is painted, as it was
+                    port_log("gpu_gles: what is hidden is drawn all the same: no buffer for the depths");
+                    glDeleteFramebuffers(1, &s.draws);
+                    glDeleteRenderbuffers(1, &s.depth);
+                    s.depth = 0, hidden.on = false;
+                    s.draws = smooth_fbo ? several.framebuffer(s.texture) : 0;
+                }
+            }
+            if (!gl_ok("making a target for a picture") || !s.fbo || (smooth_fbo && !s.draws)) {
+                drop(s, true);
+                no_stages = true;
+                return nullptr;
+            }
+            s.area = b;
+        }
+        return &s;
+    }
+
+    // An area gets one colour, in parts of 31 (more exact with full colour): so a picture begins, or with two players the half of one. True if that
+    // is all done here; false: it is still to be drawn.
+    bool begin_picture(const Box &b, float red, float green, float blue, bool bit15)
+    {
+        if (no_stages || landings >= MOST_LANDINGS || (b.y1 - b.y0) < 100)
+            return false;
+        const Box *screen = nullptr;
+        for (const Box &one : screens)
+            if (!one.empty() && holds(one, b) && b.x0 == one.x0 && b.x1 == one.x1)
+                screen = &one;
+        if (!screen || screen->x0 % 16 || screen->x1 % 16)
+            return false;
+        const bool whole = same(*screen, b);
+        Stage *s = nullptr;
+        for (Stage &one : stages)
+            if (one.live && same(one.area, *screen))
+                s = &one;
+        if (!whole && s)
+            return false;
+        if (!whole)
+            into_picture(*screen);
+        if (!s)
+            s = stage_for(*screen);
+        if (!s)
+            return false;
+        const Box &area = s->area;
+        submit();
+        draws_in(area);
+        whole_drawn(area);
+        s->live = true;
+        s->fresh = whole;
+        if (whole) {
+            s->colour[0] = red * step, s->colour[1] = green * step, s->colour[2] = blue * step, s->colour[3] = bit15;
+            return true;
+        }
+        to_stage_from_picture(*s);
+        return false;
+    }
+
+    // present() has shown a picture
+    void shown_one()
+    {
+        if (++steady >= STEADY)
+            landings = steady = 0;
+        since_full++;
+    }
+
+    // The texture window: along each axis the texel's number is as it is but for its upper bits.
+    struct Axis {
+        int size, mask, offset;         // the first is how far it goes till those bits change
+        Axis(int m, int o) : size(m ? (m & -m) * 8 : 256), mask(m * 8), offset((o & m) * 8) {}
+        int start(int part) const { return ((part * size) & 255 & ~mask) | offset; }        // the texel that the part's first one is
+        bool one() const { return ((mask + size) & 255) == 0; }     // all parts have the same texels
+    };
+
+    // Where in VRAM the texels u0..u1 x v0..v1, inclusive, are: f(Box)
+    template <class F> static void places_of(const GpuStyle &s, const Axis &u, const Axis &v, int u0, int v0, int u1, int v1, F f)
+    {
+        if (u.mask)
+            u0 = u.one() ? u.offset : 0, u1 = u.one() ? u.offset + u.size - 1 : 255;
+        if (v.mask)
+            v0 = v.one() ? v.offset : 0, v1 = v.one() ? v.offset + v.size - 1 : 255;
+        const int shift = s.depth == 0 ? 2 : s.depth == 1 ? 1 : 0;
+        wrapped(s.page_x + (u0 >> shift), s.page_y + v0, (u1 >> shift) - (u0 >> shift) + 1, v1 - v0 + 1,
+                [&](int px, int py, int pw, int ph, int, int) { f(Box{px, py, px + pw, py + ph}); });
+    }
+    // ---- smooth textures made ready ------------------------------------------------
+    // The part of a texture page that polygons have shown so far with one CLUT and one texture window, in colours. All that lies on a page with other
+    // CLUTs is there, too, as nonsense, but no polygon looks at it: the places at its corners are the middles of its own outermost texels, so the
+    // filter never goes beyond them. A texel that is not drawn is 0 in all four parts, any other has 255 in the last. Where some have bit 15 and some
+    // have not, those that have are there once more to the right, and a pixel takes a second look.
+    struct Ready {
+        uint64_t key = 0;               // never 0 for a used one
+        uint64_t of = 0;                // what is there, as a number
+        uint32_t news = 0, versions = 0;        // when it was last looked at, and the sum of `version` of its lines then
+        int u0 = 0, v0 = 0, u1 = -1, v1 = -1;   // inclusive, before the window
+        int x = 0, y = 0;               // the place of u0 v0
+        bool partly = false;            // vram has not the newest of all of it: whoever wants a part has to ask for that first
+        bool some15 = false, all15 = false;     // some of the texels that are drawn have bit 15 and some not; all have it
+    };
+    static constexpr size_t MOST_READY = 2048;     // a power of 2
+    static constexpr int READY_STEP = 16;          // the parts begin and end at multiples of this, not to grow by a little each time
+    std::vector<Ready> ready;           // by the key; the next free one if that is taken
+    size_t ready_count = 0, ready_last = 0;
+    struct Shelf { int y, h, x; };
+    std::vector<Shelf> shelves;
+    int shelves_end = 0;
+    std::vector<uint32_t> pixels;
+    std::vector<uint8_t> with15;
+
+    void forget_ready()
+    {
+        ready.assign(readies ? MOST_READY : 0, Ready());
+        ready_count = ready_last = 0;
+        shelves.clear();
+        shelves_end = 0;
+    }
+
+    bool shelve(int w, int h, int &x, int &y)
+    {
+        Shelf *best = nullptr;
+        for (Shelf &s : shelves)
+            if (s.h >= h && s.h <= h + h / 2 && s.x + w <= ready_size && (!best || s.h < best->h))
+                best = &s;
+        if (!best) {
+            if (shelves_end + h > ready_size)
+                return false;
+            shelves.push_back({shelves_end, h, 0});
+            shelves_end += h;
+            best = &shelves.back();
+        }
+        x = best->x, y = best->y;
+        best->x += w;
+        return true;
+    }
+
+    // Where the key is, or the free one for it
+    size_t ready_place(uint64_t key) const
+    {
+        uint64_t h = (key ^ key >> 32) * 0x9E3779B97F4A7C15ull;
+        size_t at = size_t(h >> 40) & (MOST_READY - 1);
+        while (ready[at].key && ready[at].key != key)
+            at = (at + 1) & (MOST_READY - 1);
+        return at;
+    }
+
+    // Has the texels of t. nullptr: it has to be drawn from the texture as it is in VRAM.
+    const Ready *make_ready(const GpuStyle &s, const GpuTexels &t)
+    {
+        if (t.u1 > 255 || t.v1 > 255 || t.u0 < 0 || t.v0 < 0)
+            return nullptr;
+        const bool direct15 = s.depth == 2;
+        const uint64_t key = look_key(s);
+        const auto has = [&](const Ready &r) { return r.key == key && r.u0 <= t.u0 && r.v0 <= t.v0 && r.u1 >= t.u1 && r.v1 >= t.v1; };
+        if (ready[ready_last].key != key)
+            ready_last = ready_place(key);
+        if (has(ready[ready_last]) && ready[ready_last].news == news && !ready[ready_last].partly)
+            return &ready[ready_last];
+
+        Ready r = ready[ready_last];
+        const bool grows = !has(r);
+        if (r.key != key)
+            r = Ready(), r.key = key, r.u0 = t.u0, r.v0 = t.v0, r.u1 = t.u1, r.v1 = t.v1;
+        if (grows) {
+            r.u0 = std::min(r.u0, t.u0) & ~(READY_STEP - 1), r.v0 = std::min(r.v0, t.v0) & ~(READY_STEP - 1);
+            r.u1 = std::max(r.u1, t.u1) | (READY_STEP - 1), r.v1 = std::max(r.v1, t.v1) | (READY_STEP - 1);
+        }
+        const Axis u(s.window_mask_x, s.window_x), v(s.window_mask_y, s.window_y);
+        const int colours = direct15 ? 0 : s.depth ? 256 : 16, clut_y = s.clut_y & (VRAM_H - 1);
+        // only what this polygon shows has to be there: what is beside it may be part of a picture
+        bool there = true;
+        places_of(s, u, v, t.u0, t.v0, t.u1, t.v1, [&](const Box &b) { there = there && fetch(b, true); });
+        if (colours)
+            wrapped(s.clut_x, clut_y, colours, 1, [&](int px, int py, int pw, int ph, int, int) { there = there && fetch({px, py, px + pw, py + ph}, false); });
+        if (!there)
+            return nullptr;
+        r.versions = colours ? version[clut_y] : 0;
+        r.partly = false;
+        places_of(s, u, v, r.u0, r.v0, r.u1, r.v1, [&](const Box &b) {
+            r.partly = r.partly || drawn.any(b);
+            for (int y = b.y0; y < b.y1; y++)
+                r.versions += version[y];
+        });
+        r.news = news;
+        if (!grows && r.versions == ready[ready_last].versions) {
+            ready[ready_last].news = news, ready[ready_last].partly = r.partly;
+            return &ready[ready_last];
+        }
+
+        const int w = r.u1 - r.u0 + 1, h = r.v1 - r.v0 + 1;
+        enum : uint8_t { NOTHING = 0, WITHOUT = 1, WITH = 2 };
+        uint32_t table[256];
+        uint8_t kinds[256];
+        const auto look = [](uint16_t word, uint32_t &to, uint8_t &kind) {
+            const uint8_t part[4] = {uint8_t((word & 31) << 3), uint8_t((word >> 5 & 31) << 3), uint8_t((word >> 10 & 31) << 3), uint8_t(word ? 255 : 0)};
+            memcpy(&to, part, 4);
+            kind = !word ? NOTHING : word & 0x8000 ? WITH : WITHOUT;
+        };
+        for (int i = 0; i < colours; i++)
+            look(vram[size_t(clut_y) * VRAM_W + ((s.clut_x + i) & (VRAM_W - 1))], table[i], kinds[i]);
+        pixels.resize(size_t(w) * h * 2);
+        with15.resize(size_t(w));
+        uint8_t all = 0;
+        uint64_t of = 1;
+        for (int j = r.v0; j <= r.v1; j++) {
+            const uint16_t *line = &vram[size_t((s.page_y + v.start(j / v.size) + j % v.size) & (VRAM_H - 1)) * VRAM_W];
+            uint32_t *to = &pixels[size_t(j - r.v0) * w * 2];
+            for (int i = 0; i < w; i++) {
+                const int x = u.start((r.u0 + i) / u.size) + (r.u0 + i) % u.size;
+                uint8_t kind;
+                if (direct15) {
+                    look(line[(s.page_x + x) & (VRAM_W - 1)], to[i], kind);
+                } else {
+                    const int index = s.depth ? line[(s.page_x + x / 2) & (VRAM_W - 1)] >> (x % 2 * 8) & 255 : line[(s.page_x + x / 4) & (VRAM_W - 1)] >> (x % 4 * 4) & 15;
+                    to[i] = table[index], kind = kinds[index];
+                }
+                all |= kind;
+                to[w + i] = kind == WITH ? to[i] : 0;
+                of = (of ^ to[i] ^ uint64_t(kind) << 32) * 0x9E3779B97F4A7C15ull;
+                of ^= of >> 29;
+            }
+        }
+        r.some15 = all == (WITHOUT | WITH), r.all15 = all == WITH;
+        const bool same = !grows && of == r.of;         // something else on these lines is new
+        r.of = of;
+        if (!same) {
+            const int wide = r.some15 ? w * 2 : w;
+            if (ready_count >= MOST_READY * 3 / 4 || !shelve(wide, h, r.x, r.y)) {       // full: all anew
+                submit();
+                if (since_full < SOON && ready_size < READY_LARGE)
+                    make_readies(READY_LARGE);
+                since_full = 0;
+                if (!readies)
+                    return nullptr;
+                forget_ready();
+                shelve(wide, h, r.x, r.y);
+            }
+            if (!r.some15)
+                for (int row = 1; row < h; row++)       // close up
+                    memmove(&pixels[size_t(row) * w], &pixels[size_t(row) * w * 2], size_t(w) * 4);
+            // A new place each time: nothing that waits to be drawn, or is being drawn, looks at it.
+            glActiveTexture(GL_TEXTURE0);
+            glBindTexture(GL_TEXTURE_2D, readies);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+            glTexSubImage2D(GL_TEXTURE_2D, 0, r.x, r.y, wide, h, GL_RGBA, GL_UNSIGNED_BYTE, pixels.data());
+        }
+        ready_last = ready_place(key);
+        ready_count += !ready[ready_last].key;
+        ready[ready_last] = r;
+        return &ready[ready_last];
+    }
+
+    // ---- what is solid ----------------------------------------------------------------
+    // Whether all of the texels of t are drawn, with this CLUT and this window. Remembered: the same pieces of the same textures come picture after picture.
+    // vram has to have them; if it has not, the answer is no.
+    struct Answer {
+        uint64_t key = 0;
+        uint32_t part = 0, news = 0, versions = 0;
+        bool yes = false;
+    };
+    static constexpr size_t ANSWERS = 4096;
+    std::vector<Answer> answers = std::vector<Answer>(ANSWERS);
+    static uint64_t look_key(const GpuStyle &s)         // never 0
+    {
+        return 1ull << 63 | uint64_t(s.window_mask_x) | uint64_t(s.window_mask_y) << 5 | uint64_t(s.window_x) << 10 | uint64_t(s.window_y) << 15 |
+               uint64_t(s.depth) << 20 | uint64_t(s.page_x / 64) << 22 | uint64_t(s.page_y / 256) << 26 |
+               (s.depth == 2 ? 0 : uint64_t(s.clut_x / 16) << 27 | uint64_t(s.clut_y) << 33);
+    }
+    bool all_drawn(const GpuStyle &s, const GpuTexels &t)
+    {
+        if (t.u1 > 255 || t.v1 > 255 || t.u0 < 0 || t.v0 < 0 || s.depth == 2)
+            return false;
+        const uint64_t key = look_key(s);
+        const uint32_t part = uint32_t(t.u0) | uint32_t(t.v0) << 8 | uint32_t(t.u1) << 16 | uint32_t(t.v1) << 24;
+        Answer &a = answers[size_t(((key ^ key >> 31) * 0x9E3779B97F4A7C15ull ^ uint64_t(part) * 0xD6E8FEB86659FD93ull) >> 52) & (ANSWERS - 1)];
+        const bool mine = a.key == key && a.part == part;
+        if (mine && a.news == news)
+            return a.yes;
+        const Axis u(s.window_mask_x, s.window_x), v(s.window_mask_y, s.window_y);
+        const int colours = s.depth ? 256 : 16, clut_y = s.clut_y & (VRAM_H - 1);
+        uint32_t versions = version[clut_y];
+        bool here = true;
+        const auto look = [&](const Box &b) {
+            here = here && !drawn.any(b);
+            for (int y = b.y0; y < b.y1; y++)
+                versions += version[y];
+        };
+        places_of(s, u, v, t.u0, t.v0, t.u1, t.v1, look);
+        wrapped(s.clut_x, clut_y, colours, 1, [&](int px, int py, int pw, int ph, int, int) { here = here && !drawn.any({px, py, px + pw, py + ph}); });
+        if (!here)
+            return false;
+        if (!mine || a.versions != versions) {
+            bool nothing[256];
+            bool some = false;
+            for (int i = 0; i < colours; i++)
+                some |= nothing[i] = !vram[size_t(clut_y) * VRAM_W + ((s.clut_x + i) & (VRAM_W - 1))];
+            bool yes = true;
+            for (int j = t.v0; some && yes && j <= t.v1; j++) {
+                const uint16_t *line = &vram[size_t((s.page_y + v.start(j / v.size) + j % v.size) & (VRAM_H - 1)) * VRAM_W];
+                for (int i = t.u0; yes && i <= t.u1; i++) {
+                    const int x = u.start(i / u.size) + i % u.size;
+                    yes = !nothing[s.depth ? line[(s.page_x + x / 2) & (VRAM_W - 1)] >> (x % 2 * 8) & 255 : line[(s.page_x + x / 4) & (VRAM_W - 1)] >> (x % 4 * 4) & 15];
+                }
+            }
+            a = {key, part, news, versions, yes};
+        }
+        a.news = news;
+        return a.yes;
+    }
+
+    // Nothing of a triangle of exact points with this box, in pixels of the picture, is to be seen: it lies between the middles of the pixels. Not
+    // to be asked with several samples a pixel. The chip may move the corners by up to a 16th.
+    static bool between_pixels(float x0, float y0, float x1, float y1)
+    {
+        constexpr float BESIDE = 1.0f / 8;
+        return floorf(x0 - BESIDE - 0.5f) == floorf(x1 + BESIDE - 0.5f) || floorf(y0 - BESIDE - 0.5f) == floorf(y1 + BESIDE - 0.5f);
+    }
+
+    // In place of the one there is, if there is one
+    void make_readies(int size)
+    {
+        glDeleteTextures(1, &readies);
+        ready_size = size;
+        glActiveTexture(GL_TEXTURE0);
+        glGenTextures(1, &readies);
+        glBindTexture(GL_TEXTURE_2D, readies);
+        glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, size, size, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+        glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        if (!gl_ok("making the texture for smooth ones")) {     // the shader mixes them itself then
+            glDeleteTextures(1, &readies);
+            readies = 0;
+        }
+    }
+
+    // For create(), when it is known whether there are smooth edges
+    void find_hidden()
+    {
+        hidden = Depth();
+        if (!g_skip_hidden)
+            return;
+        const Multisample &how = smooth_fbo ? several : Multisample();
+        hidden = Depth::find(how);
+        plain();
+        hidden.on = hidden.on && hidden.works(how);
+        port_log("gpu_gles: what is hidden is %s", hidden.on ? "left out" : "drawn all the same: the chip's depths do not work");
+    }
+    // For create(): nothing is anywhere yet
+    void start_anew()
+    {
+        std::fill(vram.begin(), vram.end(), uint16_t(0));
+        drawn = Cells();
+        written({0, 0, VRAM_W, VRAM_H});
+        no_stages = false;
+        number = 0;
+        answers.assign(ANSWERS, Answer());
+        forget_ready();
+    }
+    // For destroy()
+    void drop_all(bool context_alive)
+    {
+        if (context_alive)
+            glDeleteTextures(1, &readies);
+        readies = 0, since_full = SOON;
+        for (Stage &s : stages)
+            drop(s, context_alive);
+    }
+};

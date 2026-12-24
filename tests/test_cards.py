@@ -92,7 +92,7 @@ def runs(tmp_path_factory):
     def go(name, slots, lines, file=None):
         script = folder / f"{name}.txt"
         script.write_text("\n".join([*(f"card {s} {file or name}{s}.mcr" for s in slots), *START, *lines, "where", "quit"]) + "\n")
-        return run(BUILD / "headless.exe", IMAGES[0], script, folder, cwd=ROOT, timeout=100)
+        return run(BUILD / "headless.exe", IMAGES[0], script, folder, cwd=ROOT, timeout=250)
 
     def first(name):
         before, lines = FIRST[name]

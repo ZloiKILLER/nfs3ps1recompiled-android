@@ -1,5 +1,6 @@
 // What the game needs of the program around it: the Android application, or the run without a window on the PC.
 #pragma once
+#include <atomic>
 #include <cstdint>
 
 struct Disc;
@@ -13,9 +14,21 @@ struct Look {
 };
 extern Look g_look;
 
+// The ground near the camera by the port's own function (native_road.cpp) or by the game's. Both draw the same; the checks have them side by side.
+struct Ctx;
+inline bool g_near_road = true;
+void near_road_draw(Ctx &c);
+int near_road_check(bool on);       // from now on both at each call, and a stop where they differ. Gives how many calls were compared before.
+
 inline bool g_movies = true;      // false: they are left out
-inline unsigned g_picture_halves = 2;     // of a beat for each picture of a race: 1 is 120 a second, 2 is 60, 4 is 30
+inline std::atomic<unsigned> g_picture_halves{2};    // of a beat for each picture of a race: 1 is 120 a second, 2 is 60, 4 is 30
 unsigned port_halves();           // the number of the half of a beat that a picture is for
+// Where the last picture of a race had the first player's camera and the first two cars, 3 and 9 words in the game's units: for the checks (native_fine.cpp).
+struct Drawn {
+    int32_t camera[12], car[2][12];
+    bool evenly;                  // between two steps
+};
+extern Drawn g_drawn;
 bool port_racing();               // a race is driven just now, and not stopped for its menu
 
 // ---- given by the host ---------------------------------------------------------

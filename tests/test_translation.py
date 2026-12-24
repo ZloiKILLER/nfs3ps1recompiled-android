@@ -18,7 +18,7 @@ JOBS = max(2, (os.cpu_count() or 4) - 2)
 
 
 def clang(*args, cwd=None):
-    run_ok(CLANG, "-std=c++17", "-w", "-fwrapv", "-fno-strict-aliasing", "-I", ROOT / "runtime", *args, cwd=cwd)
+    run_ok(CLANG, "-std=c++17", "-w", "-fwrapv", "-fno-strict-aliasing", "-DPSX_STRICT", "-I", ROOT / "runtime", *args, cwd=cwd)
 
 
 def compare(exe, image, runs, shards=JOBS, seed=1):

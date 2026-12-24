@@ -93,7 +93,7 @@
     <string name="resolution_ps1">Net als op de PS1.</string>
     <string name="resolution_times">PS1-resolutie × %1$d. Hoe hoger, hoe scherper, maar je hebt er een sneller apparaat voor nodig.</string>
     <string name="steady">Geen trillende polygonen</string>
-    <string name="steady_note">Op de PS1 trillen modellen en vervormen textures. Dit lost allebei op.</string>
+    <string name="steady_note">Op de PS1 trillen modellen, vervormen textures en hebben hekken en bomen rafelranden. Dit lost het allemaal op.</string>
     <string name="full_colour">True color</string>
     <string name="full_colour_note">Haalt de kleurbanden weg die je op de PS1 ziet waar licht overgaat in schaduw.</string>
     <string name="soft_textures">Texturefiltering</string>
@@ -101,16 +101,13 @@
     <string name="soft_textures_steady">Werkt alleen als “%1$s” aanstaat.</string>
     <string name="soft_edges">Anti-aliasing</string>
     <string name="soft_edges_note">Werkt kartelrandjes weg bij auto\'s, wegen en gebouwen. Vraagt een sneller apparaat, en niet elke grafische chip kan het.</string>
-    <string name="soft_holes">Gladde hekken en bomen</string>
-    <string name="soft_holes_note">Haalt de rafelranden weg bij hekken, bomen en borden.</string>
-    <string name="sharp_gauges">Gladde meters</string>
+    <string name="sharp_gauges">Gladde HUD</string>
     <string name="sharp_gauges_note">De snelheidsmeter, tijden en kaart krijgen strakke contouren in plaats van grove pixels.</string>
     <string name="soft_lights">Zachte schaduwen en lichten</string>
     <string name="soft_lights_note">Schaduwen van auto\'s hebben geen harde randen meer en de lampen krijgen een zachte, ronde gloed.</string>
     <string name="haze">Nevel in de verte</string>
     <string name="haze_note">Verre heuvels en wegen vervagen zachtjes in de lucht, net als in het echt.</string>
-    <string name="television">Oude-tv-effect</string>
-    <string name="television_note">Donkere beeldlijnen en lichte kleurranden, zoals op een oude beeldbuis. De knoppen op het scherm veranderen niet.</string>
+    <string name="television">CRT-filter</string>
     <string name="detail">Maximale details</string>
     <string name="detail_note">Op de PS1 worden auto\'s en omgeving in de verte vereenvoudigd. Hiermee houden ze al hun details. Samen met “Geen trillende polygonen” stopt ook het schokken van de weg vlak voor je auto.</string>
     <string name="distance">Zichtafstand</string>
@@ -118,8 +115,6 @@
     <string name="distance_ps1_note">340 m, net als op de PS1. In breedbeeld kunnen stukken van het circuit opeens aan de zijkanten verschijnen.</string>
     <string name="distance_2_note">680 m, zonder pop-in aan de zijkanten.</string>
     <string name="distance_4_note">1360 m, zonder pop-in aan de zijkanten. Het mooist op open circuits zoals Atlantica, maar zwakkere apparaten kunnen erdoor gaan haperen.</string>
-    <string name="distance_both">Verder zicht met z\'n tweeën</string>
-    <string name="distance_both_note">Op een gesplitst scherm zien beide spelers net zo ver als in je eentje. Vraagt een sneller apparaat.</string>
     <string name="format">Beeldverhouding</string>
     <string name="format_4_3">4:3</string>
     <string name="format_wide">Breedbeeld</string>
@@ -136,8 +131,7 @@
     <string name="renderer">Graphics</string>
     <string name="renderer_2_note">Sneller en werkt op elk apparaat. Start het niet, dan schakelt de game over op OpenGL ES 3.</string>
     <string name="renderer_3_note">Nauwkeuriger, maar trager. Probeer dit als er met OpenGL ES 2 iets raar uitziet.</string>
-    <string name="movies">Video\'s</string>
-    <string name="movies_note">Logo\'s, de intro en demofilmpjes. Met START sla je ze over.</string>
+    <string name="no_movies">Geen introvideo\'s</string>
     <string name="as_ps1">Originele PS1-look</string>
 
     <string name="touch_settings">Touchbediening</string>
@@ -194,6 +188,10 @@
     <string name="update_checking">Zoeken naar updates…</string>
     <string name="update_check_failed">Zoeken naar updates mislukt: %1$s</string>
     <string name="update_none">Je hebt de nieuwste versie.</string>
+    <string name="second_core">Multicore-CPU</string>
+    <string name="second_core_note">EXPERIMENTEEL. De game en het beeld draaien tegelijk, elk op een eigen processorkern. De framerate kan daardoor stabieler worden, vooral op tragere apparaten. Klopt het beeld niet of crasht de game, zet het dan uit. Gaat in zodra je de game opnieuw start.</string>
+    <string name="skip_hidden">Verborgen pixels overslaan</string>
+    <string name="skip_hidden_note">EXPERIMENTEEL. Wat achter andere objecten zit, wordt niet getekend. Het beeld blijft hetzelfde en de grafische chip heeft minder te doen. Klopt het beeld niet, zet het dan uit. Gaat in zodra je de game opnieuw start.</string>
     <string name="debug">Debugmodus</string>
     <string name="debug_note">Houdt een uitgebreid log bij van alles wat de game doet, ook knoppen die je indrukt en de framerate. Staat dit uit, dan worden alleen crashes vastgelegd. Gaat in zodra je de game opnieuw start.</string>
     <string name="debug_file">Je kunt het log exporteren of versturen via Gegevens → Logs.</string>
@@ -224,9 +222,9 @@
     <string name="help_two">Met zijn tweeën racen kan in splitscreen. Kies twee spelers in het eerste menu van de game. Speler 1 kan de knoppen op het scherm gebruiken, speler 2 heeft een controller nodig. Heb je er maar één, wijs die dan aan speler 2 toe via <b>Besturing</b> → <b>Controllers</b>.</string>
     <string name="help_controls"><b>Touchbediening</b> – zet de knoppen op het scherm aan of uit, pas hun grootte en dekking aan en zet ze neer waar je wilt. Races en menu\'s hebben elk hun eigen indeling. Dat kan ook vanuit het pauzemenu.\n<b>Controllers</b> – kies welke speler welke controller gebruikt.</string>
     <string name="help_controls_tv"><b>Controllers</b> – kies welke speler welke controller gebruikt.\n\nJe kunt ook met de afstandsbediening van de tv spelen: de pijltjes werken als D-pad en de middelste knop is ✕.</string>
-    <string name="help_display"><b>Resolutie</b> – hoger is scherper, maar trager.\n<b>Beeldverhouding</b> – de originele 4:3, breedbeeld of uitgerekt.\n<b>Framerate in races</b> – 30, 60 of 120 fps. De game gaat niet sneller.\n<b>Graphics</b> – OpenGL ES 2 is sneller, OpenGL ES 3 nauwkeuriger.\n<b>Video\'s</b> – zet ze uit om sneller in het menu te zijn.</string>
+    <string name="help_display"><b>Resolutie</b> – hoger is scherper, maar trager.\n<b>Beeldverhouding</b> – de originele 4:3, breedbeeld of uitgerekt.\n<b>Framerate in races</b> – 30, 60 of 120 fps. De game gaat niet sneller.\n<b>Graphics</b> – OpenGL ES 2 is sneller, OpenGL ES 3 nauwkeuriger.\n<b>Multicore-CPU</b> – probeer dit als de game hapert.\n<b>Geen introvideo\'s</b> – zo ben je sneller in het menu.</string>
     <string name="help_better_title">Mooiere graphics</string>
-    <string name="help_better"><b>Geen trillende polygonen</b> – geen wiebelende modellen en vervormde textures meer.\n<b>True color</b> – vloeiende kleurovergangen zonder banden.\n<b>Texturefiltering</b> – geen blokkerige textures van dichtbij.\n<b>Anti-aliasing</b> – geen kartelrandjes.\n<b>Gladde hekken en bomen</b> – geen rafelranden, ook niet van dichtbij.\n<b>Gladde meters</b> – strakke contouren voor snelheidsmeter, tijden en kaart.\n<b>Zachte schaduwen en lichten</b> – geen harde randen aan schaduwen en lichtgloed.\n<b>Nevel in de verte</b> – de weg en de heuvels vervagen zachtjes in de verte.\n<b>Oude-tv-effect</b> – beeldlijnen en kleurranden, zoals op een oude beeldbuis.\n<b>Maximale details</b> – auto\'s en omgeving in de verte zien er net zo goed uit als dichtbij.\n<b>Zichtafstand</b> – kijk twee of vier keer zo ver vooruit.\n<b>Verder zicht met z\'n tweeën</b> – dezelfde zichtafstand op een gesplitst scherm.\n\n<b>Originele PS1-look</b> zet dit allemaal uit.</string>
+    <string name="help_better"><b>Geen trillende polygonen</b> – geen wiebelende modellen, vervormde textures of rafelige hekken en bomen meer.\n<b>True color</b> – vloeiende kleurovergangen zonder banden.\n<b>Texturefiltering</b> – geen blokkerige textures van dichtbij.\n<b>Anti-aliasing</b> – geen kartelrandjes.\n<b>Gladde HUD</b> – strakke contouren voor snelheidsmeter, tijden en kaart.\n<b>Zachte schaduwen en lichten</b> – geen harde randen aan schaduwen en lichtgloed.\n<b>Nevel in de verte</b> – de weg en de heuvels vervagen zachtjes in de verte.\n<b>CRT-filter</b> – beeldlijnen en kleurranden, zoals op een oude beeldbuis.\n<b>Maximale details</b> – auto\'s en omgeving in de verte zien er net zo goed uit als dichtbij.\n<b>Zichtafstand</b> – kijk twee of vier keer zo ver vooruit.\n\n<b>Originele PS1-look</b> zet dit allemaal uit.</string>
     <string name="help_data"><b>Disc-images</b> – images toevoegen, kiezen, hernoemen of verwijderen.\n<b>Saves</b> – saves uit een emulator importeren of een back-up van je eigen saves maken.\n<b>Logs</b> – stuur ze naar de ontwikkelaar als er iets misgaat.\n\nVerwijder je de app, dan ben je ook je images en saves kwijt. Maak dus eerst een back-up van je saves.</string>
     <string name="help_advanced"><b>Updates</b> – eén keer per dag, bij de releases van het project op GitHub.\n<b>Debugmodus</b> – houdt een uitgebreid log bij om problemen op te sporen. Om te spelen heb je dit niet nodig.</string>
     <string name="help_trouble_title">Problemen oplossen</string>

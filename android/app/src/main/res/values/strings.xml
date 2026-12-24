@@ -104,7 +104,7 @@
     <string name="resolution_ps1">Same as on the PS1.</string>
     <string name="resolution_times">%1$d times the original. Higher is sharper but needs a faster device.</string>
     <string name="steady">No polygon jitter</string>
-    <string name="steady_note">On the PS1, models shake and textures warp. This fixes both.</string>
+    <string name="steady_note">On the PS1, models shake, textures warp, and fences and trees have jagged outlines. This fixes all of it.</string>
     <string name="full_colour">True color</string>
     <string name="full_colour_note">Gets rid of the color banding you see on the PS1 where light fades into shadow.</string>
     <string name="soft_textures">Texture filtering</string>
@@ -112,16 +112,13 @@
     <string name="soft_textures_steady">Only works with “%1$s” turned on.</string>
     <string name="soft_edges">Anti-aliasing</string>
     <string name="soft_edges_note">Smooths jagged edges on cars, roads and buildings. Needs a faster device, and some graphics chips don\'t support it.</string>
-    <string name="soft_holes">Smooth fences and trees</string>
-    <string name="soft_holes_note">Cleans up the jagged outlines of fences, trees and signs.</string>
-    <string name="sharp_gauges">Smooth gauges</string>
+    <string name="sharp_gauges">Smooth HUD</string>
     <string name="sharp_gauges_note">The speedometer, timers and map get clean outlines instead of chunky pixels.</string>
     <string name="soft_lights">Soft shadows and lights</string>
     <string name="soft_lights_note">Car shadows lose their hard edges, and headlights and taillights get a round, soft glow.</string>
     <string name="haze">Distance haze</string>
     <string name="haze_note">Far-off hills and road fade gently into the air, like in real life.</string>
-    <string name="television">Old TV effect</string>
-    <string name="television_note">Adds scan lines and slight color fringing, like on an old tube TV. Doesn\'t affect the on-screen buttons.</string>
+    <string name="television">CRT Filter</string>
     <string name="detail">Maximum detail</string>
     <string name="detail_note">On the PS1, distant cars and scenery are simplified. This keeps them fully detailed. Together with “No polygon jitter”, it also stops the road from twitching in front of your car.</string>
     <string name="distance">Draw distance</string>
@@ -129,8 +126,6 @@
     <string name="distance_ps1_note">340 m, same as on the PS1. In widescreen, parts of the track may pop in at the sides.</string>
     <string name="distance_2_note">680 m, with no pop-in at the sides.</string>
     <string name="distance_4_note">1360 m, with no pop-in at the sides. Looks best on open tracks like Atlantica, but may slow down weaker devices.</string>
-    <string name="distance_both">Longer view for two players</string>
-    <string name="distance_both_note">In split screen, both players see just as far as in single player. Needs a faster device.</string>
     <string name="format">Aspect ratio</string>
     <string name="format_4_3">4:3</string>
     <string name="format_wide">Widescreen</string>
@@ -147,8 +142,7 @@
     <string name="renderer">Graphics</string>
     <string name="renderer_2_note">Faster and works on every device. If it won\'t start, the game switches to OpenGL ES 3.</string>
     <string name="renderer_3_note">More accurate but slower. Try it if something looks wrong with OpenGL ES 2.</string>
-    <string name="movies">Videos</string>
-    <string name="movies_note">Logos, the intro and demo videos. Press START to skip them.</string>
+    <string name="no_movies">No Intro Movies</string>
     <string name="as_ps1">Make it look like the PS1</string>
 
     <!-- Controls -->
@@ -208,6 +202,10 @@
     <string name="update_checking">Checking for updates…</string>
     <string name="update_check_failed">Couldn\'t check for updates: %1$s</string>
     <string name="update_none">You have the latest version.</string>
+    <string name="second_core">Multicore CPU</string>
+    <string name="second_core_note">EXPERIMENTAL. The game and its graphics run at the same time, each on its own processor core. The frame rate may get steadier, especially on slower devices. If the picture breaks or the game crashes, turn it off. Takes effect the next time you start the game.</string>
+    <string name="skip_hidden">Skip hidden pixels</string>
+    <string name="skip_hidden_note">EXPERIMENTAL. What other objects cover up isn\'t drawn. The picture stays the same, and the graphics chip has less work to do. If the picture breaks, turn it off. Takes effect the next time you start the game.</string>
     <string name="debug">Debug mode</string>
     <string name="debug_note">Keeps a detailed log of everything the game does, including button presses and frame rate. When it\'s off, only crashes are logged. Takes effect the next time you start the game.</string>
     <string name="debug_file">You can export or send the log in Data → Logs.</string>
@@ -240,9 +238,9 @@
     <string name="help_two">You can race together in split screen. Choose two players in the first menu of the game. Player 1 can use the on-screen buttons, player 2 needs a gamepad. If you only have one, assign it to player 2 in <b>Controls</b> → <b>Gamepads</b>.</string>
     <string name="help_controls"><b>Touch controls</b> – turn the on-screen buttons on or off, change their size and opacity, and move them where you like. Races and menus have separate layouts. You can also change them from the pause menu.\n<b>Gamepads</b> – choose which player uses which gamepad.</string>
     <string name="help_controls_tv"><b>Gamepads</b> – choose which player uses which gamepad.\n\nYou can also play with the TV remote: the arrows work as the D-pad and the center button is ✕.</string>
-    <string name="help_display"><b>Resolution</b> – higher is sharper but slower.\n<b>Aspect ratio</b> – the original 4:3, widescreen or stretched.\n<b>Frame rate in races</b> – 30, 60 or 120 fps. The game speed stays the same.\n<b>Graphics</b> – OpenGL ES 2 is faster, OpenGL ES 3 is more accurate.\n<b>Videos</b> – turn them off to get to the menu faster.</string>
+    <string name="help_display"><b>Resolution</b> – higher is sharper but slower.\n<b>Aspect ratio</b> – the original 4:3, widescreen or stretched.\n<b>Frame rate in races</b> – 30, 60 or 120 fps. The game speed stays the same.\n<b>Graphics</b> – OpenGL ES 2 is faster, OpenGL ES 3 is more accurate.\n<b>Multicore CPU</b> – try it if the game stutters.\n<b>No Intro Movies</b> – get to the menu faster.</string>
     <string name="help_better_title">Better graphics</string>
-    <string name="help_better"><b>No polygon jitter</b> – models don\'t shake and textures don\'t warp.\n<b>True color</b> – smooth shading without banding.\n<b>Texture filtering</b> – no blocky textures up close.\n<b>Anti-aliasing</b> – no jagged edges.\n<b>Smooth fences and trees</b> – no jagged outlines on them, even up close.\n<b>Smooth gauges</b> – clean outlines on the speedometer, timers and map.\n<b>Soft shadows and lights</b> – no hard edges on car shadows and light glow.\n<b>Distance haze</b> – the road and hills fade softly into the distance.\n<b>Old TV effect</b> – scan lines and color fringing, like on an old tube TV.\n<b>Maximum detail</b> – distant cars and scenery look as good as nearby ones.\n<b>Draw distance</b> – see the track two or four times farther ahead.\n<b>Longer view for two players</b> – the same draw distance in split screen.\n\n<b>Make it look like the PS1</b> turns all of this off.</string>
+    <string name="help_better"><b>No polygon jitter</b> – models don\'t shake, textures don\'t warp, and fences and trees have clean outlines.\n<b>True color</b> – smooth shading without banding.\n<b>Texture filtering</b> – no blocky textures up close.\n<b>Anti-aliasing</b> – no jagged edges.\n<b>Smooth HUD</b> – clean outlines on the speedometer, timers and map.\n<b>Soft shadows and lights</b> – no hard edges on car shadows and light glow.\n<b>Distance haze</b> – the road and hills fade softly into the distance.\n<b>CRT Filter</b> – scan lines and color fringing, like on an old tube TV.\n<b>Maximum detail</b> – distant cars and scenery look as good as nearby ones.\n<b>Draw distance</b> – see the track two or four times farther ahead.\n\n<b>Make it look like the PS1</b> turns all of this off.</string>
     <string name="help_data"><b>Disc images</b> – add, select, rename or delete images.\n<b>Saves</b> – import saves from an emulator or back up your own.\n<b>Logs</b> – send them to the developer if something goes wrong.\n\nIf you uninstall the app, your images and saves will be deleted too. Back up your saves first.</string>
     <string name="help_advanced"><b>Updates</b> – once a day, from the project\'s releases on GitHub.\n<b>Debug mode</b> – keeps a detailed log for tracking down problems. You don\'t need it to play.</string>
     <string name="help_trouble_title">Troubleshooting</string>

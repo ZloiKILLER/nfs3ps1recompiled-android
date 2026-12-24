@@ -37,3 +37,5 @@ void gpu_gles_again();                          // the last picture once more, f
 void gpu_gles_pretend(int highest_scale, bool snapshot, bool few_bits = false);   // the last: GLES 2 fragment shaders with 16 bits, as on Mali-400
 // For the same: false keeps bit 15 of all that is drawn as the PS1 has it, at the cost of more draws. Before gpu_gles_create().
 void gpu_gles_merge(bool on);
+// Whether what of a race's picture will be covered is left out (on at first): the same picture with less work. Before gpu_gles_create().
+void gpu_gles_skip_hidden(bool on);

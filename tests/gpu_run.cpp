@@ -20,9 +20,7 @@
 #include "gpu_soft.h"
 #include "psx.h"
 
-u8 g_ram[RAM_SIZE];
-u8 g_scratch[0x400];
-u8 g_extra[EXTRA_SIZE];
+u8 g_memory[0x1000000];
 int gte_width = 4096;
 
 void psx_fatal(const Ctx *, const char *format, ...)

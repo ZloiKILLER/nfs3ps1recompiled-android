@@ -27,12 +27,15 @@ struct PsxFunc { u32 addr; Fn fn; };
 extern const PsxFunc g_functions[];     // in the order of the addresses, made by the generator
 extern const int g_function_count;
 
+// All memory in one piece, by the low 24 bits of an address: the RAM at 0, the scratchpad at 800000h, the port's own at C00000h. So one look at
+// the address is enough, and no branch for what most of them are. Of the 16 MB only what is used takes room.
+extern u8 g_memory[0x1000000];
 constexpr u32 RAM_SIZE = 0x200000;
-extern u8 g_ram[RAM_SIZE];
-extern u8 g_scratch[0x400];
+constexpr u8 *g_ram = g_memory;
+constexpr u8 *g_scratch = g_memory + 0x800000;
 // Memory of the port's own at addresses where the console has none, for what does not fit into its 2 MB. The GPU's lists reach it too.
 constexpr u32 EXTRA_RAM = 0x80C00000, EXTRA_SIZE = 0x400000;
-extern u8 g_extra[EXTRA_SIZE];
+constexpr u8 *g_extra = g_memory + 0xC00000;
 
 // Numbers of the game's code that the port may change: tools/recomp/tuned.txt. These are the game's own.
 struct Tune {
@@ -66,17 +69,19 @@ void psx_rfe(Ctx &c);
 [[noreturn]] void psx_fatal(const Ctx *c, const char *format, ...) __attribute__((format(printf, 2, 3)));
 
 // ---- memory ------------------------------------------------------------------
-// RAM is there in KUSEG, KSEG0 and KSEG1, four times over in the first 8 MB of each.
+// RAM is there in KUSEG, KSEG0 and KSEG1. The console has it four times over in the first 8 MB of each; the game only uses the first.
+// nullptr: a device. An address that is nothing at all is not noticed, but for the checks (PSX_STRICT): there it stops the game.
 inline u8 *psx_host(u32 a)
 {
-    u32 p = a & 0x1FFFFFFF;
-    if (__builtin_expect(p < 0x800000, 1))
-        return g_ram + (p & (RAM_SIZE - 1));
-    if (p - 0x1F800000 < 0x400)
-        return g_scratch + (p & 0x3FF);
-    if (p - (EXTRA_RAM & 0x1FFFFFFF) < EXTRA_SIZE)
-        return g_extra + (p - (EXTRA_RAM & 0x1FFFFFFF));
-    return nullptr;
+#ifdef PSX_STRICT
+    const u32 q = a & 0x1FFFFFFF;
+    if (q >= RAM_SIZE && q - 0x1F800000 >= 0x400 && q - (EXTRA_RAM & 0x1FFFFFFF) >= EXTRA_SIZE)
+        return nullptr;                         // psx_io_read() and psx_io_write() know the devices, and stop at the rest
+#endif
+    const u32 p = a & 0xFFFFFF;
+    if (__builtin_expect(p - 0x801000 < 0xC00000 - 0x801000, 0))
+        return nullptr;
+    return g_memory + p;
 }
 
 inline u32 LB(u32 a)

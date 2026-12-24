@@ -24,14 +24,14 @@ The PC version of the game is a separate project:
 <img src="screenshots/race-touch.jpg" alt="racing on the touch controls" width="49%">
 <img src="screenshots/race-camera.jpg" alt="a widescreen race" width="49%">
 <img src="screenshots/split-screen.jpg" alt="split screen for two players" width="49%">
-<img src="screenshots/old-tv.jpg" alt="the old TV effect" width="49%">
+<img src="screenshots/old-tv.jpg" alt="the CRT filter" width="49%">
 <img src="screenshots/display.jpg" alt="the display settings" width="49%">
 
 ## What it adds
 
 - **Picture:** 240p to 1440p, true color, texture filtering, anti-aliasing, steady
   polygons without warped textures, smooth fences, trees and gauges, soft shadows
-  and lights, distance haze, an old TV effect.
+  and lights, distance haze, a CRT filter.
 - **View:** real widescreen without stretching, cars and scenery always in full
   detail, draw distance two or four times the original, for two players as well.
 - **Speed:** 30, 60 or 120 pictures a second. The race itself stays the same.

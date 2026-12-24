@@ -93,7 +93,7 @@
     <string name="resolution_ps1">Ca pe PS1.</string>
     <string name="resolution_times">Rezoluția PS1 × %1$d. Cu cât e mai mare, cu atât imaginea e mai clară, dar ai nevoie de un dispozitiv mai puternic.</string>
     <string name="steady">Poligoane stabile</string>
-    <string name="steady_note">Pe PS1, modelele tremură și texturile se strâmbă. Opțiunea aceasta rezolvă ambele probleme.</string>
+    <string name="steady_note">Pe PS1, modelele tremură, texturile se strâmbă, iar gardurile și copacii au margini zdrențuite. Opțiunea aceasta rezolvă tot.</string>
     <string name="full_colour">Culori pe 24 de biți</string>
     <string name="full_colour_note">Scapi de benzile de culoare care se văd pe PS1 acolo unde lumina trece în umbră.</string>
     <string name="soft_textures">Filtrarea texturilor</string>
@@ -101,16 +101,13 @@
     <string name="soft_textures_steady">Merge doar cu „%1$s” activat.</string>
     <string name="soft_edges">Anti-aliasing</string>
     <string name="soft_edges_note">Netezește marginile zimțate ale mașinilor, drumurilor și clădirilor. Cere un dispozitiv mai puternic, iar unele cipuri grafice nu îl suportă.</string>
-    <string name="soft_holes">Garduri și copaci netezi</string>
-    <string name="soft_holes_note">Elimină marginile zdrențuite ale gardurilor, copacilor și semnelor.</string>
-    <string name="sharp_gauges">Indicatoare netede</string>
+    <string name="sharp_gauges">HUD neted</string>
     <string name="sharp_gauges_note">Vitezometrul, cronometrele și harta au contururi curate în loc de pixeli mari.</string>
     <string name="soft_lights">Umbre și lumini difuze</string>
     <string name="soft_lights_note">Umbrele mașinilor nu mai au margini dure, iar farurile au un halou rotund și difuz.</string>
     <string name="haze">Ceață în depărtare</string>
     <string name="haze_note">Dealurile și drumul se pierd treptat în aer, ca în realitate.</string>
-    <string name="television">Efect de televizor vechi</string>
-    <string name="television_note">Linii întunecate și ușoare margini colorate, ca pe un televizor vechi cu tub. Butoanele de pe ecran rămân la fel.</string>
+    <string name="television">Filtru CRT</string>
     <string name="detail">Detalii maxime</string>
     <string name="detail_note">Pe PS1, mașinile și peisajul din depărtare sunt simplificate. Aici își păstrează toate detaliile. Împreună cu „Poligoane stabile”, nu mai tresare nici drumul din fața mașinii.</string>
     <string name="distance">Distanța de randare</string>
@@ -118,8 +115,6 @@
     <string name="distance_ps1_note">340 m, ca pe PS1. Pe ecran lat, bucăți de traseu pot apărea brusc pe margini.</string>
     <string name="distance_2_note">680 m, fără apariții bruște pe margini.</string>
     <string name="distance_4_note">1360 m, fără apariții bruște pe margini. Se vede cel mai bine pe trasee deschise, cum e Atlantica, dar dispozitivele mai slabe pot încetini.</string>
-    <string name="distance_both">Vedere lungă în doi</string>
-    <string name="distance_both_note">Pe ecran împărțit, ambii jucători văd la fel de departe ca în modul pentru un jucător. Cere un dispozitiv mai puternic.</string>
     <string name="format">Format imagine</string>
     <string name="format_4_3">4:3</string>
     <string name="format_wide">Ecran lat</string>
@@ -136,8 +131,7 @@
     <string name="renderer">Randare</string>
     <string name="renderer_2_note">Mai rapidă și merge pe orice dispozitiv. Dacă nu pornește, jocul trece pe OpenGL ES 3.</string>
     <string name="renderer_3_note">Mai exactă, dar mai lentă. Încearc-o dacă ceva arată ciudat cu OpenGL ES 2.</string>
-    <string name="movies">Videoclipuri</string>
-    <string name="movies_note">Logourile, introul și filmele demo. Apasă START ca să le sari.</string>
+    <string name="no_movies">Fără videoclipuri introductive</string>
     <string name="as_ps1">Arată ca pe PS1</string>
 
     <string name="touch_settings">Comenzi tactile</string>
@@ -194,6 +188,10 @@
     <string name="update_checking">Caut actualizări…</string>
     <string name="update_check_failed">Nu am putut căuta actualizări: %1$s</string>
     <string name="update_none">Ai cea mai nouă versiune.</string>
+    <string name="second_core">Procesor multi-core</string>
+    <string name="second_core_note">EXPERIMENTAL. Jocul și grafica rulează în același timp, fiecare pe propriul nucleu al procesorului. Numărul de cadre pe secundă poate fi mai stabil, mai ales pe dispozitivele mai slabe. Dacă imaginea se strică sau jocul dă crash, oprește-o. Se aplică la următoarea pornire a jocului.</string>
+    <string name="skip_hidden">Omite pixelii ascunși</string>
+    <string name="skip_hidden_note">EXPERIMENTAL. Ce e acoperit de alte obiecte nu se mai desenează. Imaginea rămâne la fel, iar cipul grafic are mai puțin de lucru. Dacă imaginea se strică, oprește opțiunea. Se aplică la următoarea pornire a jocului.</string>
     <string name="debug">Mod depanare</string>
     <string name="debug_note">Notează în detaliu tot ce face jocul, inclusiv apăsările de butoane și numărul de cadre pe secundă. Când e oprit, se înregistrează doar crash-urile. Se aplică la următoarea pornire a jocului.</string>
     <string name="debug_file">Poți exporta sau trimite logul din Date → Loguri.</string>
@@ -224,9 +222,9 @@
     <string name="help_two">Vă puteți întrece în doi, pe ecran împărțit. Alege doi jucători în primul meniu al jocului. Jucătorul 1 poate folosi butoanele de pe ecran, iar jucătorul 2 are nevoie de un gamepad. Dacă ai unul singur, dă-l jucătorului 2 din <b>Comenzi</b> → <b>Gamepaduri</b>.</string>
     <string name="help_controls"><b>Comenzi tactile</b> – activezi sau dezactivezi butoanele de pe ecran, le schimbi mărimea și opacitatea și le muți unde vrei. Cursele și meniurile au aranjări separate. Le poți modifica și din meniul de pauză.\n<b>Gamepaduri</b> – alegi ce jucător folosește fiecare gamepad.</string>
     <string name="help_controls_tv"><b>Gamepaduri</b> – alegi ce jucător folosește fiecare gamepad.\n\nPoți juca și cu telecomanda televizorului: săgețile țin loc de D-pad, iar butonul din mijloc este ✕.</string>
-    <string name="help_display"><b>Rezoluție</b> – mai mare înseamnă mai clar, dar și mai lent.\n<b>Format imagine</b> – 4:3 ca în original, ecran lat sau întins.\n<b>Cadre pe secundă în curse</b> – 30, 60 sau 120 fps. Viteza jocului rămâne aceeași.\n<b>Randare</b> – OpenGL ES 2 e mai rapid, OpenGL ES 3 mai exact.\n<b>Videoclipuri</b> – oprește-le ca să ajungi mai repede în meniu.</string>
+    <string name="help_display"><b>Rezoluție</b> – mai mare înseamnă mai clar, dar și mai lent.\n<b>Format imagine</b> – 4:3 ca în original, ecran lat sau întins.\n<b>Cadre pe secundă în curse</b> – 30, 60 sau 120 fps. Viteza jocului rămâne aceeași.\n<b>Randare</b> – OpenGL ES 2 e mai rapid, OpenGL ES 3 mai exact.\n<b>Procesor multi-core</b> – încearc-o dacă jocul se mișcă sacadat.\n<b>Fără videoclipuri introductive</b> – ca să ajungi mai repede în meniu.</string>
     <string name="help_better_title">Grafică mai frumoasă</string>
-    <string name="help_better"><b>Poligoane stabile</b> – modelele nu mai tremură și texturile nu se mai strâmbă.\n<b>Culori pe 24 de biți</b> – treceri line, fără benzi.\n<b>Filtrarea texturilor</b> – fără pixeli mari de aproape.\n<b>Anti-aliasing</b> – fără margini zimțate.\n<b>Garduri și copaci netezi</b> – fără margini zdrențuite, nici de aproape.\n<b>Indicatoare netede</b> – contururi curate la vitezometru, cronometre și hartă.\n<b>Umbre și lumini difuze</b> – umbre și halouri fără margini dure.\n<b>Ceață în depărtare</b> – drumul și dealurile se pierd treptat în zare.\n<b>Efect de televizor vechi</b> – linii și margini colorate, ca pe un televizor vechi.\n<b>Detalii maxime</b> – mașinile și peisajul din depărtare arată la fel de bine ca de aproape.\n<b>Distanța de randare</b> – vezi traseul de două sau de patru ori mai departe.\n<b>Vedere lungă în doi</b> – aceeași distanță și pe ecran împărțit.\n\n<b>Arată ca pe PS1</b> le dezactivează pe toate.</string>
+    <string name="help_better"><b>Poligoane stabile</b> – modelele nu mai tremură, texturile nu se mai strâmbă, iar gardurile și copacii au margini netede.\n<b>Culori pe 24 de biți</b> – treceri line, fără benzi.\n<b>Filtrarea texturilor</b> – fără pixeli mari de aproape.\n<b>Anti-aliasing</b> – fără margini zimțate.\n<b>HUD neted</b> – contururi curate la vitezometru, cronometre și hartă.\n<b>Umbre și lumini difuze</b> – umbre și halouri fără margini dure.\n<b>Ceață în depărtare</b> – drumul și dealurile se pierd treptat în zare.\n<b>Filtru CRT</b> – linii și margini colorate, ca pe un televizor vechi.\n<b>Detalii maxime</b> – mașinile și peisajul din depărtare arată la fel de bine ca de aproape.\n<b>Distanța de randare</b> – vezi traseul de două sau de patru ori mai departe.\n\n<b>Arată ca pe PS1</b> le dezactivează pe toate.</string>
     <string name="help_data"><b>Imagini de disc</b> – adaugi, alegi, redenumești sau ștergi imagini.\n<b>Salvări</b> – imporți salvări dintr-un emulator sau faci o copie alor tale.\n<b>Loguri</b> – le trimiți dezvoltatorului dacă apare o problemă.\n\nDacă dezinstalezi aplicația, se șterg și imaginile și salvările. Fă mai întâi o copie a salvărilor.</string>
     <string name="help_advanced"><b>Actualizări</b> – o dată pe zi, printre versiunile proiectului de pe GitHub.\n<b>Mod depanare</b> – păstrează un log detaliat pentru găsirea problemelor. Ca să joci nu ai nevoie de el.</string>
     <string name="help_trouble_title">Probleme și soluții</string>

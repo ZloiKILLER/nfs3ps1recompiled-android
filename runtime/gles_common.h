@@ -42,9 +42,9 @@ inline Kind kind_in_part(const GpuStyle &s, bool merge)
 }
 
 // The haze of a batch: its colour, and bit 24 if there is any.
-inline uint32_t haze_of(const GpuStyle &s, const GpuVertex v[3])
+inline uint32_t haze_of(const GpuStyle &s, const GpuVertex *v, int count = 3)
 {
-    return v[0].haze | v[1].haze | v[2].haze ? 1u << 24 | uint32_t(s.haze[0]) << 16 | uint32_t(s.haze[1]) << 8 | s.haze[2] : 0;
+    return v[0].haze | v[1].haze | v[2].haze | v[count - 1].haze ? 1u << 24 | uint32_t(s.haze[0]) << 16 | uint32_t(s.haze[1]) << 8 | s.haze[2] : 0;
 }
 
 // Two batches may be one if one of them has none, or both the same.
@@ -201,9 +201,18 @@ struct Television {
     static constexpr float SHIFT = 0.003f;      // of red and blue, in heights of the picture
     GLuint waves = 0;                           // a pixel for each of the window: red the lines from the top, green the columns
     int w = 0, h = 0, n = 0;
+    float tiles[2] = {};
 
-    // Binds the waves for a picture of this size to the unit. share: how much of the texture its width and its height are.
-    void use(int unit, int new_w, int new_h, float share[2])
+    // Whether the chip can lay a texture of any size side by side with itself. Then one look at it gives both waves.
+    static bool can_tile()
+    {
+        const char *all = reinterpret_cast<const char *>(glGetString(GL_EXTENSIONS)), *version = reinterpret_cast<const char *>(glGetString(GL_VERSION));
+        return (all && strstr(all, "GL_OES_texture_npot")) || (version && strstr(version, "OpenGL ES 3"));
+    }
+
+    // Binds the waves for a picture of this size to the unit. share: how much of the texture its width and its height are. tiled: the texture is
+    // one period of each wave, and the picture's width and height are many of it.
+    void use(int unit, int new_w, int new_h, float share[2], bool tiled)
     {
         glActiveTexture(GLenum(GL_TEXTURE0 + unit));
         if (!waves)
@@ -218,17 +227,21 @@ struct Television {
             auto wave = [](long i, long period, float depth) {
                 return uint8_t(lroundf(127.5f + 127.5f * depth * cosf(6.2831853f * float(i % period) / float(period))));
             };
-            std::vector<uint8_t> all(size_t(n) * 4, 255);
-            for (int i = 0; i < n; i++)
-                all[size_t(i) * 4] = wave(i, line, 0.55f), all[size_t(i) * 4 + 1] = wave(i, column, 0.08f);
+            const int across = tiled ? int(column) : n, down = tiled ? int(line) : 1;
+            std::vector<uint8_t> all(size_t(across) * down * 4, 255);
+            for (int i = 0; i < across * down; i++) {
+                const int x = i % across, y = tiled ? i / across : x;
+                all[size_t(i) * 4] = wave(y, line, 0.55f), all[size_t(i) * 4 + 1] = wave(x, column, 0.08f);
+            }
+            tiles[0] = float(w) / float(column), tiles[1] = float(h) / float(line);
             glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
-            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, n, 1, 0, GL_RGBA, GL_UNSIGNED_BYTE, all.data());
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, across, down, 0, GL_RGBA, GL_UNSIGNED_BYTE, all.data());
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
             glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
-            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, tiled ? GL_REPEAT : GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, tiled ? GL_REPEAT : GL_CLAMP_TO_EDGE);
         }
-        share[0] = float(w) / float(n), share[1] = float(h) / float(n);
+        share[0] = tiled ? tiles[0] : float(w) / float(n), share[1] = tiled ? tiles[1] : float(h) / float(n);
     }
 
     void destroy(bool context_alive)
@@ -251,7 +264,13 @@ struct GlesBackend : GpuBackend {
     // asks for that: checks the mask, or looks at what was drawn as a texture.
     bool merge = true, may_merge = true;
     // The menu looks at bit 15 of what it has drawn. A race does not, it starts anew.
-    void race() override { merge = may_merge; }
+    // What it has drawn is taken back first: the race's textures lie there, and the game gives the end of some of them a row too far.
+    void race() override
+    {
+        take_back();
+        merge = may_merge;
+    }
+    virtual void take_back() = 0;                   // all that was drawn is as if it had been loaded
     void stop_merging(const char *why)
     {
         if (merge)
@@ -305,6 +324,7 @@ struct GlesBackend : GpuBackend {
 GlesBackend *gpu_gles2_new();
 extern int g_highest_scale;             // see gpu_gles_pretend
 extern bool g_snapshot_fits, g_few_bits;
+extern bool g_skip_hidden;             // see gpu_gles_skip_hidden
 
 struct Box {
     int x0, y0, x1, y1;         // x1, y1 are past the end
@@ -441,6 +461,7 @@ struct Multisample {
     using Attach = void(GL_APIENTRY *)(GLenum, GLenum, GLenum, GLuint, GLint, GLsizei);
     Attach attach = nullptr;
     GLsizei samples = 0;
+    bool img = false;           // it is PowerVR's own extension
 
     static Multisample find()
     {
@@ -452,6 +473,7 @@ struct Multisample {
             glGetIntegerv(0x8D57, &most);       // GL_MAX_SAMPLES_EXT
         } else if (all && strstr(all, "GL_IMG_multisampled_render_to_texture")) {
             m.attach = reinterpret_cast<Attach>(eglGetProcAddress("glFramebufferTexture2DMultisampleIMG"));
+            m.img = true;
             glGetIntegerv(0x9135, &most);       // GL_MAX_SAMPLES_IMG
         }
         m.samples = std::min(most, 4);

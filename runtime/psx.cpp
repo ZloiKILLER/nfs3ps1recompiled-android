@@ -1,8 +1,6 @@
 #include "psx.h"
 
-alignas(4096) u8 g_ram[RAM_SIZE];
-alignas(64) u8 g_scratch[0x400];
-alignas(64) u8 g_extra[EXTRA_SIZE];
+alignas(4096) u8 g_memory[0x1000000];
 Tune g_tune;
 
 namespace {

@@ -120,6 +120,27 @@ def test_raw_sectors_of_movies(exe, game, tmp_path):
     assert len(submodes) > 1    # the movies really mix kinds of sectors
 
 
+def reads_ahead(exe, image, seed):
+    """The thread that reads ahead gives the same sectors, and the same ones cannot be read."""
+    code, out, _ = call(exe, image, "ahead", seed)
+    count, differ = map(int, out.split())
+    assert code == 0 and count > 500 and differ == 0
+
+
+@pytest.mark.parametrize("seed", range(4))
+def test_reading_ahead(exe, game, seed):
+    reads_ahead(exe, IMAGE, seed)
+
+
+def test_reading_ahead_of_damage(exe, tmp_path):
+    sectors = [sector(i, d) for i, d in enumerate(volume(sectors=200))]
+    image = make_chd(tmp_path / "x.chd", [cht2(1, "MODE2_RAW", 200)], sectors)
+    reads_ahead(exe, image, 1)
+    image.write_bytes(image.read_bytes()[:-60 * 2448])
+    assert "fail" in call(exe, image, "raw", tmp_path / "raw", 150, 199)[1]
+    reads_ahead(exe, image, 2)
+
+
 @needs_image
 def test_truncated_chd(exe, tmp_path):
     cut = tmp_path / "cut.chd"
@@ -323,6 +344,7 @@ def test_every_form_of_image(exe, tmp_path, name):
     image = tmp_path / name
     image.write_bytes(FORMS[name](sectors))
     check_volume(exe, image)
+    reads_ahead(exe, image, 1)
     count = int(call(exe, image, "info")[1])
     assert 200 <= count < 216                   # behind it may be something, and a PBP is filled up to 16
     order = [100, 16, 199, 0, 17, 21, 100, 1]

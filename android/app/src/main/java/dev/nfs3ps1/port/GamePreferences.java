@@ -26,23 +26,26 @@ final class GamePreferences
     /** The track drawn so many times as far as on the PS1: one of the three. */
     static final String DISTANCE = "distance";
     static final int[] DISTANCES = {1, 2, 4};
-    /** The same for two players. */
-    static final String DISTANCE_BOTH = "distance_both";
 
     /** Pictures a second in a race: one of the three. */
     static final String RATE = "picture_rate";
     static final int[] RATES = {30, 60, 120};
     /** Which OpenGL ES the picture is drawn with, 3 or 2: runtime/gpu_gles.cpp or gpu_gles2.cpp. */
     static final String GLES = "gles";
-    /** The movies are shown; on unless switched off. */
+    /** The movies are shown, unless switched off. The switch says it the other way round. */
     static final String MOVIES = "movies";
     static final String FULL_COLOUR = "full_colour";
     static final String SOFT_TEXTURES = "soft_textures";     // only with STEADY
     static final String SOFT_EDGES = "soft_edges";
-    /** GpuExtras in runtime/gpu.h; all on unless switched off, the holes only with STEADY. */
-    static final String SOFT_HOLES = "soft_holes", SHARP = "sharp_gauges", SOFT_LIGHTS = "soft_lights", HAZE = "haze";
+    /** GpuExtras in runtime/gpu.h; all on unless switched off. Its soft_holes comes with STEADY. */
+    static final String SHARP = "sharp_gauges", SOFT_LIGHTS = "soft_lights", HAZE = "haze";
     /** The picture as an old television shows it; off unless switched on. */
     static final String TELEVISION = "television";
+
+    /** The picture is drawn on a processor core of its own (runtime/gpu_queue.h); off unless switched on. */
+    static final String SECOND_CORE = "second_core";
+    /** What is covered up is not drawn (Depth in runtime/gles_fast.h), the picture is the same; on unless switched off. */
+    static final String SKIP_HIDDEN = "skip_hidden";
 
     /** The game writes all it does to game.log, not only what went wrong (runtime/journal.h). */
     static final String DEBUG = "debug_mode";
@@ -134,13 +137,14 @@ final class GamePreferences
         list.add("--scale");
         list.add(Integer.toString(scale(preferences)));
         if (preferences.getBoolean(STEADY, false))
+        {
             list.add("--exact");
+            list.add("--soft-holes");       // fences and trees
+        }
         if (preferences.getBoolean(DETAIL, true))
             list.add("--detail");
         list.add("--far");
         list.add(Integer.toString(distance(preferences)));
-        if (preferences.getBoolean(DISTANCE_BOTH, true))
-            list.add("--far-both");
         list.add("--rate");
         list.add(Integer.toString(rate(preferences)));
         if (gles(preferences) == 2)
@@ -151,8 +155,6 @@ final class GamePreferences
             list.add("--soft-textures");
         if (preferences.getBoolean(SOFT_EDGES, true))
             list.add("--soft-edges");
-        if (preferences.getBoolean(SOFT_HOLES, true))
-            list.add("--soft-holes");
         if (preferences.getBoolean(SHARP, true))
             list.add("--sharp-gauges");
         if (preferences.getBoolean(SOFT_LIGHTS, true))
@@ -166,6 +168,10 @@ final class GamePreferences
         int format = format(preferences);
         if (format != FORMAT_4_3)
             list.add(format == FORMAT_WIDE ? "--wide" : "--stretch");
+        if (preferences.getBoolean(SECOND_CORE, false))
+            list.add("--second-core");
+        if (!preferences.getBoolean(SKIP_HIDDEN, true))
+            list.add("--draw-hidden");
         if (preferences.getBoolean(DEBUG, false))
             list.add("--debug");
         return list.toArray(new String[0]);

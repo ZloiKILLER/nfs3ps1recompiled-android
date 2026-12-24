@@ -91,22 +91,18 @@ inline void gte_ctc2(Gte &g, int reg, uint32_t v)
     }
 }
 
-// Those that the game gives by the thousand in each picture have functions of their own.
-constexpr uint32_t GTE_RTPS = 0x180001, GTE_RTPT = 0x280030, GTE_NCLIP = 0x1400006, GTE_AVSZ4 = 0x168002E, GTE_TURN = 0x480012;
-void gte_rtps(Gte &g);
-void gte_rtpt(Gte &g);
-void gte_nclip(Gte &g);
-void gte_avsz4(Gte &g);
-void gte_turn(Gte &g);                  // MVMVA: matrix * V0 + place
+// Every command that the game's code has gets a function of its own, in which what it asks for is known when this is compiled.
+#define GTE_COMMANDS(X) \
+    X(0x180001) /* RTPS */ X(0x280030) /* RTPT */ X(0x1400006) /* NCLIP */ X(0x168002E) /* AVSZ4 */ X(0x480012) X(0x486012) X(0x49E012) /* MVMVA */ \
+    X(0x780010) /* DPCS */ X(0xF8002A) /* DPCT */ X(0x108041B) /* NCCS */ X(0x178000C) /* OP */ X(0xA00428) /* SQR */ X(0x190003D) /* GPF */
+template <uint32_t op> void gte_one(Gte &g);
 void gte_any(Gte &g, uint32_t op);
 inline void gte_cmd(Gte &g, uint32_t op)
 {
     switch (op) {
-    case GTE_RTPS: return gte_rtps(g);
-    case GTE_RTPT: return gte_rtpt(g);
-    case GTE_NCLIP: return gte_nclip(g);
-    case GTE_AVSZ4: return gte_avsz4(g);
-    case GTE_TURN: return gte_turn(g);
+#define GTE_CASE(word) case word: return gte_one<word>(g);
+    GTE_COMMANDS(GTE_CASE)
+#undef GTE_CASE
     default: return gte_any(g, op);
     }
 }
