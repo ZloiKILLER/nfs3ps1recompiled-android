@@ -21,6 +21,8 @@ CALLED = ROOT / "tools" / "recomp" / "called.txt"
 # see ScreenPoint in psx.h.
 # In PIECES a point is a corner or a middle point of a near quadrangle that is drawn in pieces, and the port knows it better than the GTE.
 PIECES = {0x800B084C, 0x800B1168}
+# These draw what is near, cars, shadows, the ground and what lies on it, and take places in 1/256 m instead of 1/64.
+NEAR = {0x800A7AB4, 0x800A81C8, 0x800A8884, 0x800A8DCC, 0x800A988C, 0x800A9DB4, 0x800ACC94, 0x800AD8B4, 0x800AE7A4, 0x800B2EA8, 0x800B31CC, 0x800B3C18}
 POINTS = [range(0x800A7A00, 0x800C7000), range(0x8003DABC, 0x8003DABD)]
 POINT_ON_STACK = (0x800B97F8, "lw")             # the panorama: one corner of each piece
 
@@ -149,6 +151,8 @@ class Writer:
             text = text.replace(literal, value)
         if self.f.entry in PIECES:
             text = text.replace("SXY(", "SXY_PIECE(", 1)
+        elif self.f.entry in NEAR:
+            text = text.replace("SXY(", "SXY_NEAR(", 1)
         return [("do", text, frozenset(written(i)))] if text else []
 
     def call(self, target):
@@ -398,8 +402,8 @@ def main():
     loops = discover.loops_of_tails(program)
     if loops:
         sys.exit("gen: jumps between functions go round in a loop at " + " ".join(f"{a:08X}" for a in loops))
-    global PIECES, POINTS, POINT_ON_STACK
-    PIECES = {at(a) for a in PIECES}
+    global PIECES, NEAR, POINTS, POINT_ON_STACK
+    PIECES, NEAR = {at(a) for a in PIECES}, {at(a) for a in NEAR}
     POINTS = [range(at(r[0]), at(r[-1] & ~3) + 4) for r in POINTS]
     POINT_ON_STACK = (at(POINT_ON_STACK[0]), POINT_ON_STACK[1])
     Writer.tuned = moved(load_native(TUNED), image, True)

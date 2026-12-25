@@ -21,7 +21,7 @@ struct GpuVertex {
 // The texels that a triangle can show, inclusive.
 struct GpuTexels {
     int u0, v0, u1, v1;
-    explicit GpuTexels(const GpuVertex p[3])
+    explicit GpuTexels(const GpuVertex p[3], bool flat = false)
     {
         // in 256ths of a texel, as whole numbers: this is asked for every triangle
         const int u[3] = {p[0].u * 256 + p[0].exact.u, p[1].u * 256 + p[1].exact.u, p[2].u * 256 + p[2].exact.u};
@@ -29,6 +29,15 @@ struct GpuTexels {
         const auto least = [](const int *n) { const int m = n[0] < n[1] ? n[0] : n[1]; return (m < n[2] ? m : n[2]) >> 8; };
         const auto most = [](const int *n) { const int m = n[0] > n[1] ? n[0] : n[1]; return ((m > n[2] ? m : n[2]) + 255) >> 8; };
         u0 = least(u), v0 = least(v), u1 = most(u), v1 = most(v);
+        if (flat) {                     // GpuStyle::flat: what its pixels show on the PS1, and not what lies next to it
+            const auto own = [](const int n[3], int a, int b, int c, int &first, int &last) {
+                const int low = std::min({n[0], n[1], n[2]}), high = std::max({n[0], n[1], n[2]});
+                first = std::max((low + 128) >> 8, std::min({a, b, c}));
+                last = std::max(std::min((high + 127) >> 8, std::max({a, b, c})), first);
+            };
+            own(u, p[0].u, p[1].u, p[2].u, u0, u1);
+            own(v, p[0].v, p[1].v, p[2].v, v0, v1);
+        }
     }
 };
 
@@ -48,6 +57,10 @@ struct GpuStyle {
     bool sharp;                 // an instrument, for GpuExtras::sharp
     bool holes;                 // it may have texels that are not drawn, for GpuExtras::soft_holes
     uint8_t haze[3];
+    bool sky;                   // behind everything, however deep its points are
+    bool whole;                 // its exact points are only there to be moved (redraw.h): in the end it is drawn as the PS1 does, from whole pixels
+    int16_t to_x, to_y;         // the drawing offset, which is in all of its points
+    bool flat;                  // a picture of the menus, for GpuExtras::soft_flat: its points are the PS1's own whole ones, and have no depth
 };
 
 struct GpuDisplay {
@@ -55,6 +68,7 @@ struct GpuDisplay {
     bool rgb24;                 // 3 bytes a pixel, from x on
     bool enabled;               // false: a black screen
     float wide = 1;             // how much of its width the picture has (gpu_wide): it is shown 1/wide times as wide as 4:3
+    bool photo = false;         // most of it has been loaded and not drawn (gpu_is_photo): it has no more than the PS1's pixels at any scale
 };
 
 // All coordinates in VRAM pixels, 1024x512, 16 bits: bit 15 mask, then 5 bits each of blue, green, red (red lowest).
@@ -93,8 +107,14 @@ struct GpuExtras {
     bool soft_lights = false;   // the cars' shadows and the glow of their lights without hard edges
     bool sharp = false;         // the instruments with smooth outlines in place of large pixels
     bool soft_holes = false;    // fences, trees: smooth where the texture ends. Only with gpu_exact()
+    bool soft_flat = false;     // not of a race but of the menus: their pieces get exact points, for a backend that smooths textures
 };
 void gpu_extras(const GpuExtras &extras);
+// For a race whose pictures are shown several times (redraw.h). gpu_fast: there may be such ones, so all has exact points, even if they are not
+// drawn by them. gpu_keep: what comes now is one of them, and what has an owner is told with its exact points (GpuStyle::whole). wider: so many
+// times as much is drawn to the sides as is shown, as the cameras are moved afterwards.
+void gpu_fast(bool on);
+void gpu_keep(bool on, float wider = 1);
 void gpu_haze_depth(float depth);               // how far the world is drawn, as Exact::z has it
 // The sky and the hills around the track have depths of their own, unlike the world's. They are told by this: theirs are so many times as large.
 constexpr float SKY_FAR = 1048576;
@@ -111,6 +131,7 @@ bool gpu_wide_put(int x, int y, int w, int h, const uint16_t *pixels);
 void gpu_load(int x, int y, int w, int h, const uint16_t *pixels);
 void gpu_wide_race(bool on);                    // whether there is a race: all else stays 4:3
 float gpu_picture_width(const GpuDisplay &d);   // for GpuDisplay::wide
+bool gpu_is_photo(const GpuDisplay &d);         // for GpuDisplay::photo
 // A list as the game links it: a word at each address has the number of words that follow (bits 24-31) and the next address (bits 0-23),
 // FFFFFFh ends it. The addresses are the game's, in RAM or scratchpad. Stops with psx_fatal() on a list that never ends.
 void gpu_list(uint32_t address);

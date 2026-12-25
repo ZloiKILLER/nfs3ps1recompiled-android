@@ -10,6 +10,7 @@
 #include "psx.h"
 
 Look g_look;
+uint16_t race_view(Ctx &c, u32 view);             // a view begins: the owner of what is in it (native_fine.cpp)
 
 namespace {
 constexpr u32 PLAYERS = at(0x800F9F54);             // 1: two on a split screen
@@ -353,7 +354,9 @@ void N_View(Ctx &c)
     g_tune.car_range_two = g_reach > 1 ? 400u << 16 : 150u << 16;
     gpu_wide_view(LW(c.r[4]) == 1);             // the kind of the view: 1 is the mirror
     gte_fine_forget();
+    gte_owner = race_view(c, c.r[4]);
     T_View(c);
+    gte_owner = 0;
 }
 
 // Makes the two depth tables and the two rooms for packets, the latter of what is free of the console's memory: with all in its finest form and

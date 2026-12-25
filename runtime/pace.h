@@ -1,46 +1,80 @@
 // Which refresh of the screen a picture is for, and how long the game's beat is to be. A screen of 120 Hz shows a picture at the first refresh
 // after it is ready, and when the game's beat falls close to a refresh, that is now one and now the next: 60 pictures a second, but not evenly.
 // So each picture is given a refresh, always as many after the last one's as its beat is after that one's. And no screen has just the rate it
-// is named by (120.44 Hz on the S20+): the beat is made a whole number of its refreshes, or one picture in every two seconds would stay longer.
+// is named by (120.44 Hz on the S20+): the beat is made as many of its refreshes as the name says, or one picture in every two seconds would stay
+// longer. At 90 or 144 Hz that is no whole number: 60 pictures a second stay for one and two refreshes there, or two and three, in turns that are
+// always the same. A picture for each refresh is even on any screen.
 // No system calls here: tests/pace_run.cpp plays the screen.
 #pragma once
 #include <cmath>
 #include <cstdint>
+#include <initializer_list>
 
-class Pacer {
+// When the refreshes of the screen are, by what Android tells of the pictures that have come on it.
+class Refreshes {
 public:
     static constexpr double BEAT = 1e9 / 60;
 
+    // How many refreshes a beat has, by the rate the screen is named by; 0: it is none of these
+    static double in_a_beat(double length)
+    {
+        for (const int hertz : {60, 72, 75, 80, 90, 96, 100, 120, 144, 165, 180, 200, 240})
+            if (std::fabs(length * hertz / 1e9 - 1) < 0.02)
+                return hertz / 60.0;
+        return 0;
+    }
+
+protected:
+    static constexpr double MOST_OFF = 0.01;            // how far from the named rate one may be
+
     // The time from refresh to refresh as Android tells it, in ns. It wavers from call to call: good to know the screen's mode by, no more.
-    void refresh(double length)
+    // True: it is another than before.
+    bool another(double length)
     {
         if (told && std::fabs(length / told - 1) < 0.03)
-            return;
+            return false;
         told = R = length;
-        const double n = std::round(BEAT / length);
-        per_beat = n >= 2 && std::fabs(n * length / BEAT - 1) < 0.02 ? (int)n : 0;       // at 60 Hz the pictures queue up evenly by themselves
-        known = started = false, heard = 0;
+        per_beat = in_a_beat(length);
+        known = false, heard = 0;
+        return true;
+    }
+    // A picture came on the screen at that time. False: nothing can be said by it yet.
+    bool one_at(int64_t at)
+    {
+        if (!known) {
+            zero = (double)at, zero_number = 0, known = true;
+            return false;
+        }
+        // The refresh `zero_number` was at `zero`: both move on with each picture, so a small error of R never adds up.
+        const double n = std::round(((double)at - zero) / R), off = (double)at - zero - n * R;
+        if (n <= 0)
+            return false;
+        zero += n * R + off * 0.05;
+        zero_number += (int64_t)n;
+        const double nominal = per_beat ? BEAT / per_beat : told;
+        R = std::fmin(std::fmax(R + off * 0.0006 / n, nominal * (1 - MOST_OFF)), nominal * (1 + MOST_OFF));
+        heard++;
+        return true;
+    }
+
+    double told = 0, R = 1, zero = 0, per_beat = 0;
+    int64_t zero_number = 0;
+    int heard = 0;
+    bool known = false;
+};
+
+class Pacer : public Refreshes {
+public:
+    void refresh(double length)
+    {
+        if (another(length))
+            lead = std::fmax(LEAST * per_beat / 2, SHORTEST), longest = lead + 1, started = false;
     }
 
     // An earlier picture came on the screen at that time; `wanted` is what next() said about it, or 0.
     void shown(int64_t at, int64_t wanted)
     {
-        if (!per_beat)
-            return;
-        if (!known) {
-            zero = (double)at, zero_number = 0, known = true;
-            return;
-        }
-        // The refresh `zero_number` was at `zero`: both move on with each picture, so a small error of R never adds up.
-        const double n = std::round(((double)at - zero) / R), off = (double)at - zero - n * R;
-        if (n <= 0)
-            return;
-        zero += n * R + off * 0.05;
-        zero_number += (int64_t)n;
-        const double nominal = BEAT / per_beat;
-        R = std::fmin(std::fmax(R + off * 0.0006 / n, nominal * (1 - MOST_OFF)), nominal * (1 + MOST_OFF));
-        heard++;
-        if (!started || !wanted)
+        if (!per_beat || !one_at(at) || !started || !wanted)
             return;
         late += (double)at > (double)wanted + R;        // by a refresh or more
         if (++seen == WINDOW) {
@@ -66,13 +100,15 @@ public:
     double beat() const { return per_beat && heard >= WINDOW ? per_beat * R : 0; }
 
     // The time to ask for, for a picture that is ready now and `halves` halves of a beat after the last one; 0: none
-    int64_t next(int64_t now, int halves)
+    int64_t next(int64_t now, double halves)
     {
         if (!known || !per_beat)
             return 0;
         const double soonest = (double)zero_number + ((double)now - zero) / R + lead;
-        number += (all_halves + halves) * per_beat / 2 - all_halves * per_beat / 2;      // three to a beat: one and two by turns
         all_halves += halves;
+        const double whole = std::floor(all_halves * per_beat / 2 + 0.01);      // three to a beat: one and two by turns
+        number += (int64_t)(whole - before);
+        before = whole;
         const double spare = (double)number - soonest;  // 0 to 1 at the start, less for one that was drawn too long
         if (!started || halves < 0 || halves > 120 || std::fabs(spare) > 4) {
             number = (int64_t)std::ceil(soonest);
@@ -85,20 +121,130 @@ public:
                 clear();
             }
         }
-        return (int64_t)(zero + ((double)(number - zero_number) - 0.5) * R);
+        // At 60 Hz pictures queue up evenly by themselves, once the beat is the screen's, and are seen sooner.
+        return per_beat > 1 ? (int64_t)(zero + ((double)(number - zero_number) - 0.5) * R) : 0;
     }
 
     // After a stay in the background
-    void restart() { told = 0, per_beat = 0, known = started = false, lead = LEAST, longest = MOST, seen = late = heard = given = blocked = all_halves = 0; }
+    void restart() { told = 0, per_beat = 0, known = started = false, seen = late = heard = given = blocked = 0, all_halves = before = 0; }
 
 private:
     static constexpr int WINDOW = 120;
-    static constexpr double LEAST = 2, MOST = 3, SHORTEST = 1;      // refreshes from the end of the drawing to the screen
-    static constexpr double MOST_OFF = 0.01;            // how far the beat may be moved from 60 Hz
+    static constexpr double LEAST = 2, SHORTEST = 1;    // refreshes from the end of the drawing to the screen: LEAST at 120 Hz, and for others as long
     void clear() { count = 0, least = 1e9, most = -1e9; }
 
-    double told = 0, R = 1, zero = 0, lead = LEAST, longest = MOST, least = 1e9, most = -1e9;
-    int per_beat = 0, count = 0, seen = 0, late = 0, heard = 0, given = 0, blocked = 0;
-    int64_t all_halves = 0, number = 0, zero_number = 0;
-    bool known = false, started = false;
+    double lead = LEAST, longest = LEAST + 1, least = 1e9, most = -1e9;
+    double all_halves = 0, before = 0;
+    int count = 0, seen = 0, late = 0, given = 0, blocked = 0;
+    int64_t number = 0;
+    bool started = false;
+};
+
+// The same for pictures that are drawn for a refresh, and not for a beat (redraw.h): what is on them is where it is at that time. So the refresh has
+// to be known before the drawing, and the thread that draws has nothing else to go by.
+class Rhythm : public Refreshes {
+public:
+    struct Turn {
+        double time;            // of the refresh, ns
+        int64_t wanted;         // the time to ask for; 0: none
+        int64_t start;          // before that there is no room for another picture
+        unsigned went;          // turns since the last one, 1 if none was left out; 0: it begins anew
+    };
+    void refresh(double length)
+    {
+        if (another(length))
+            lead = std::fmax(AHEAD / R, SHORTEST), longest = lead + 2, started = false;
+    }
+    void shown(int64_t at, int64_t wanted)
+    {
+        const bool was = known;
+        if (told <= 0)
+            return;
+        const bool counts = one_at(at);
+        if (!was)
+            started = false;                    // from now on by the screen's own count
+        if (!counts || !started || !wanted)
+            return;
+        late += (double)at > (double)wanted + R;
+        if (++seen == WINDOW) {
+            if (late > WINDOW / 40 && lead < longest)
+                lead += 0.5;
+            seen = late = 0;
+        }
+    }
+    // How long handing over the picture took: with too many ahead in the screen's queue it is the drawing that waits.
+    void handed(double ns)
+    {
+        blocked += ns > R * 0.5;
+        if (++given < WINDOW)
+            return;
+        if (blocked > WINDOW / 4 && lead > SHORTEST)
+            lead -= 0.5, longest = std::fmax(longest - 0.5, lead);
+        given = blocked = 0;
+    }
+    // The next picture, for the refresh that is `every` after the last one's or, if there is no time for it, so many more
+    Turn next(int64_t now, unsigned every)
+    {
+        if (told <= 0)
+            refresh(BEAT);
+        const double at = known ? (double)zero_number + ((double)now - zero) / R : (double)now / R;
+        unsigned went = 1;
+        number += every;
+        if (!started || (double)number > at + lead + every + 2 || (double)number < at - 60) {
+            number = (int64_t)std::ceil(at + lead);
+            started = true, went = 0;
+        }
+        for (; (double)number < at + lead - std::fmin(1, lead / 2); went += went != 0)
+            number += every;
+        const double wait = std::fmax((double)number - lead - at, 0), till = ((double)number - at) * R;
+        return {(double)now + till, known ? now + (int64_t)(till - 0.5 * R) : 0, now + (int64_t)(wait * R), went};
+    }
+    void restart() { *this = Rhythm(); }
+
+private:
+    static constexpr int WINDOW = 120;
+    static constexpr double AHEAD = 25e6, SHORTEST = 1.5;       // from the beginning of the drawing to the screen: ns, and refreshes
+    double lead = 3, longest = 5;
+    int seen = 0, late = 0, given = 0, blocked = 0;
+    int64_t number = 0;
+    bool started = false;
+};
+
+// For a picture at each refresh: a phone that cannot keep up shows one at every second refresh, or third. That is slower, but even.
+class Keeping {
+public:
+    // A picture is done, `went` turns after the last one; one turn is every() refreshes. hertz: the screen's
+    void picture(unsigned went, double hertz)
+    {
+        if (!went || went > 60)             // the first of a race, or after a stop
+            return;
+        turns += went, lost += went - 1;
+        const double second = hertz / each;
+        if (turns < second)
+            return;
+        const bool bad = lost * 20 > turns;
+        turns = lost = 0;
+        if (settling) {                     // a race begins with some that take long, and so does a new rate
+            settling--;
+            return;
+        }
+        since++;
+        if (bad && hertz / (each + 1) >= LEAST) {
+            if (tried)
+                patience = std::fmin(patience * 2, LONGEST);
+            tried = false, each++, since = 0, settling = 1;
+        } else if (each > 1 && !tried && since >= patience) {
+            tried = true, each--, since = 0, settling = 1;      // perhaps it was something that is over
+        } else if (tried && since >= 10) {
+            tried = false, patience = SHORTEST;
+        }
+    }
+    unsigned every() const { return each; }
+    void restart() { *this = Keeping(); }
+
+private:
+    static constexpr double LEAST = 40, SHORTEST = 15, LONGEST = 240;       // pictures a second; seconds till it tries the faster one again
+    unsigned each = 1, turns = 0, lost = 0, settling = 2;
+    double since = 0, patience = SHORTEST;
+    bool tried = false;
 };

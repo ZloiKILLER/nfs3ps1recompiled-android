@@ -89,29 +89,41 @@ picture back.
 - **No polygon jitter:** the GTE rounds points to whole pixels and textures ignore
   depth. The runtime keeps the exact point beside each rounded one. The game itself
   still gets the rounded numbers. With it the edges inside a texture with holes, such
-  as fences and trees, are blended with what is behind.
+  as fences and trees, are blended with what is behind. In a race the same exact
+  points give each pixel a depth, so a far part no longer shows in front of a near
+  one. The PS1 has no depth buffer: it paints whole polygons from the far to the near.
 - **Widescreen:** the camera's matrix is squeezed, not the finished picture, so the
   game also keeps what is at the sides. The HUD stays at its edges.
 - **Draw distance:** 680 m or 1360 m, with every block of the track to the sides.
   It also applies to both halves of the split screen.
 - **Maximum detail:** the finest form of cars and scenery at any distance.
 - **True color, texture filtering, anti-aliasing.** Anti-aliasing on OpenGL ES 2
-  needs `GL_EXT_multisampled_render_to_texture`.
+  needs `GL_EXT_multisampled_render_to_texture`. Texture filtering also works in the
+  menus, where a glyph never picks up its neighbors in the texture. The videos, the
+  loading picture and the showcase photos are enlarged with a bicubic filter.
 - **Smooth HUD:** an xBR filter for the 16-color pictures of the instruments.
 - **Soft shadows and lights:** a car's shadow and a light's glow are drawn as finer
   meshes with soft edges.
 - **Distance haze:** its color is taken from the sky and the hills of the track.
 - **CRT Filter:** scan lines and color fringes, off by default.
-- **Frame rate:** the game thinks 30 times a second. The pictures in between are
-  drawn by the runtime, so a race goes the same at 30, 60 and 120.
+- **Frame rate:** the game draws a race about 30 times a second at any setting, so
+  its physics and effects stay the same. Above 30 a second thread draws, on a core of
+  its own. It keeps the game's last picture and draws it again for each refresh of the
+  screen, with the camera and every car moved to where they are at that time
+  (`redraw.h`, `gpu_queue.h`). What is shown is a little more than one of the game's
+  pictures behind it. **Max** uses all the refreshes of the screen, 90, 144 or 165 Hz
+  as well. A device that is too slow for that shows a picture at every second or third
+  refresh.
 
-Two switches change how the picture is made, not how it looks:
+One switch changes how the picture is made, not how it looks:
 
-- **Multicore CPU** (experimental, off by default): the game's calls to the renderer
-  go into a queue, and a thread of its own draws them.
 - **Skip hidden pixels** (experimental, on by default): solid polygons are drawn from
   the front to the back with a depth test. The depth is the order the game draws in,
-  so the result is the same.
+  so the result is the same. With **No polygon jitter** on, races use the real depth
+  instead, whatever this switch says.
+
+**Show FPS** (Advanced, off by default) puts the number of pictures that reached the screen
+in the last second at the top of it, in menus and movies too.
 
 OpenGL ES 2 is the default: it is faster on the tested phone and works on more
 devices. If it cannot start, the game goes over to OpenGL ES 3. What needs no

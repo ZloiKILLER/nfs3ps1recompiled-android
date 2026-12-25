@@ -152,11 +152,19 @@ inline void SXY(u32 a, const Gte &g, int reg)   // SWC2 of SXY0-SXY2, SXYP
     if (ScreenPoint *p = gte_points ? psx_point(a) : nullptr)
         *p = {v, g.exact[reg == 15 ? 2 : reg - 12]};
 }
+// The same in the functions that take places in 1/256 m instead of 1/64
+inline void SXY_NEAR(u32 a, const Gte &g, int reg)
+{
+    SXY(a, g, reg);
+    if (gte_points && g.guessed[reg == 15 ? 2 : reg - 12])
+        if (ScreenPoint *p = psx_point(a))
+            p->exact.z /= 4;
+}
 // SXY of a point of a piece of a near quadrangle, see "exact points" in native_gpu.cpp. The port has put the exact point down eight bytes
 // before the word, at the point's place in the game's own record of it.
 inline void SXY_PIECE(u32 a, const Gte &g, int reg)
 {
-    SXY(a, g, reg);
+    SXY_NEAR(a, g, reg);
     if (!gte_points)
         return;
     ScreenPoint *to = psx_point(a), *known = psx_point(a - 8);

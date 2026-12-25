@@ -8,6 +8,7 @@
 #include "addresses.h"
 #include "events.h"
 #include "gpu.h"
+#include "gpu_queue.h"
 #include "gte.h"
 #include "port.h"
 #include "psx.h"
@@ -68,7 +69,7 @@ void car(u32 part)
                 if (i == 1 && down)
                     place[i] = 0u - place[i];
             }
-            gte_fine_move(place, t);
+            gte_fine_move(place, t, shift == 8 ? 4.0f : 1.0f);
         }
         for (int i = 3; i < 6; i++)
             cut[i] = -cut[i], m[i] = -m[i];
@@ -188,7 +189,7 @@ Exact seen(const Ctx &c, float x, float y, float z)
         return {0, 0, 0};
     const float q = (float)(c.gte.c[26] & 0xFFFF) / depth;
     return {(m[0] * x + m[1] * y + m[2] * z) * q * ((float)gte_width / 4096.0f) + (float)(s32)c.gte.c[24] / ONE,
-            (m[3] * x + m[4] * y + m[5] * z) * q + (float)(s32)c.gte.c[25] / ONE, depth};
+            (m[3] * x + m[4] * y + m[5] * z) * q + (float)(s32)c.gte.c[25] / ONE, depth, 0, 0, gte_owner};
 }
 void put(u32 a, const Exact &exact)
 {
@@ -200,7 +201,7 @@ Exact between(const Exact &a, const Exact &b, float way)
     const float za = a.z * (1 - way), zb = b.z * way, z = za + zb;
     if (a.z <= 0 || b.z <= 0 || z <= 0)
         return {0, 0, 0};
-    return {(a.x * za + b.x * zb) / z, (a.y * za + b.y * zb) / z, z};
+    return {(a.x * za + b.x * zb) / z, (a.y * za + b.y * zb) / z, z, 0, 0, a.owner};
 }
 }
 
@@ -341,7 +342,7 @@ Mover movers[2 + 16];
 u32 camera_kind[2][HISTORY];
 s64 last_step = -1, last_beat = -1;             // the number of the last step, and the game's beat it was at
 double moment;
-u32 moment_half;
+double moment_drawn;                            // port_moment() of the last picture
 
 u32 mover_count() { return 2 + std::min(LW(CAR_COUNT), 16u); }
 u32 mover_place(u32 i) { return i < 2 ? CAMERA_PLACE + CAMERA_BYTES * i : LW(CARS + 4 * (i - 2)) + 0x98; }
@@ -390,6 +391,8 @@ void N_Step(Ctx &c)
 {
     T_Step(c);
     const s64 beat = (s32)LW(BEATS);
+    if (g_step_done)
+        g_step_done((int)beat);
     const bool on = last_step >= 0 && goes_on(beat);
     last_beat = beat;
     last_step = beat < 0 ? -1 : on ? last_step + 1 : 0;
@@ -408,16 +411,150 @@ void N_Step(Ctx &c)
     }
 }
 
+// ---- a picture that is shown several times ----------------------------------------
+// See g_fast in port.h. The game draws it as it is, at every second beat; where the cameras and the cars are goes along with it.
+void gpu_keep_picture(const Scene &s, int x, int y);
+void T_Picture(Ctx &c);
+bool gpu_new_picture();
+enum class Drew { USUAL, KEPT, STOPPED, NOTHING };
+namespace {
+constexpr u32 PLAYERS = at(0x800F9F54), GHOST_ON = at(0x800F9F6C), GHOST = at(0x80125FB8), REAL_CARS = at(0x80125C84);
+constexpr u32 SCREENS = at(0x80109940), SCREEN_NOW = at(0x80126118);       // the two pictures' display settings, and which is to be drawn next
+Scene scene;
+SceneView last_view[2], shown_last[2];           // of the last picture and of the one before
+float wider = 1;                                // how much more to the sides it is drawn than is shown
+bool scene_open, scene_told;                    // a picture is being drawn; all views have begun
+Drew drew = Drew::USUAL;
+bool kept;
+s64 drawn_beat = -1, drawn_step = -1;
+double number(u32 a, double unit) { return (double)(s32)LW(a) / unit; }
+
+ScenePlace place_at(u32 place, u32 turn)
+{
+    ScenePlace p;
+    for (u32 i = 0; i < 3; i++)
+        p.place[i] = number(place + 4 * i, 65536);
+    for (u32 i = 0; i < 9; i++)
+        p.turn[i] = number(turn + 4 * i, 65536);
+    return p;
+}
+void fast_picture(Ctx &c)
+{
+    const s64 beat = (s32)LW(BEATS), since = beat - drawn_beat;
+    // All turn at every second step, those of the odd beats: a picture is of one of these, if the phone keeps up.
+    // The first after a pause is always drawn: it is there that the game gives back the memory of the pause, even if the race is left.
+    if (kept && since > 0 && since < 3 && !(since == 2 && (beat & 1)) && !scene.anew) {
+        drew = Drew::NOTHING;
+        return;
+    }
+    scene = Scene{};
+    scene.step = last_step;
+    scene.steps_a_second = 64 * speed();
+    scene.turned = (beat & 1) || since > 2;
+    scene.stands = LW(REPLAY) == 2 && LW(REPLAY_STOPPED);
+    scene.anew = !kept || since < 0 || last_step < drawn_step;
+    drawn_beat = beat, drawn_step = last_step;
+    scene_open = true, scene_told = false;
+    kept = true;
+    wider = 1;
+    for (int v = 0; v < 2; v++)
+        wider = std::max(wider, redraw_wider(shown_last[v], last_view[v]));
+    gpu_keep(true, wider);
+    T_Picture(c);
+    gpu_keep(false);
+    scene_open = false;
+    const u32 at = SCREENS + 28 * (LW(SCREEN_NOW) & 1);
+    if (g_fast)                                     // the thread may have been lost in the meantime
+        gpu_keep_picture(scene, (int)LH(at), (int)LH(at + 2));
+    scene.anew = false;
+    std::copy(last_view, last_view + 2, shown_last);
+    std::copy(scene.view, scene.view + 2, last_view);
+    drew = since == 0 ? Drew::STOPPED : Drew::KEPT;
+}
+}
+Drew race_drew() { return drew; }
+bool race_kept() { return kept && (scene_open || !gpu_new_picture()); }
+
+// (a view of a picture, its camera ready)
+uint16_t race_view(Ctx &c, u32 view)
+{
+    if (!scene_open || LW(view) == 1)           // the mirror is an instrument
+        return 0;
+    const u32 player = LW(view + 4) & 1;
+    SceneView &v = scene.view[player];
+    v.there = true;
+    v.kind = (s32)LW(CAMERA_KIND + CAMERA_BYTES * player);
+    v.at = place_at(view + 8, view + 0x44);
+    // it lies on its side for the GTE, whose y goes down
+    std::swap(v.at.turn[1], v.at.turn[3]), std::swap(v.at.turn[2], v.at.turn[6]), std::swap(v.at.turn[5], v.at.turn[7]);
+    for (int i = 3; i < 6; i++)
+        v.at.turn[i] = -v.at.turn[i];
+    v.lens = (float)(c.gte.c[26] & 0xFFFF);
+    v.x = (float)(s32)c.gte.c[24] / ONE, v.y = (float)(s32)c.gte.c[25] / ONE;
+    v.width = (float)gte_width / 4096;
+    v.shown_width = v.width * wider;
+    if (!scene.cars) {
+        const u32 real = std::min(LW(REAL_CARS), 16u);
+        for (u32 i = 0; i < real; i++)
+            scene.car[i] = place_at(LW(CARS + 4 * i) + 0x98, LW(CARS + 4 * i) + 0xE4);
+        const u32 ghost = LW(GHOST_ON) ? LW(GHOST) : 0;
+        if (ghost)
+            scene.car[real] = place_at(ghost + 0x4C, ghost + 0x58);
+        scene.cars = (int)(real + (ghost != 0));
+    }
+    if (!scene_told && (LW(PLAYERS) != 1 || (scene.view[0].there && scene.view[1].there))) {
+        scene_told = true;
+        scene.time = port_seconds();
+        if (g_fast)
+            g_fast->note(scene);
+    }
+    return owner_of((int)player);
+}
+
+// (car, view, ...): the whole of one, and then what is around it: its lights, its shadow
+namespace {
+struct OfCar {
+    uint16_t was = gte_owner;
+    OfCar(u32 car)
+    {
+        for (u32 i = 0; was && i < std::min(LW(CAR_COUNT), (u32)MOST_CARS); i++)
+            if (LW(CARS + 4 * i) == car)
+                gte_owner = owner_of((was & 0xFF) - 1, (int)i);
+    }
+    ~OfCar() { gte_owner = was; }
+};
+}
+void T_CarWhole(Ctx &c);
+void T_CarRound(Ctx &c);
+void N_CarWhole(Ctx &c) { OfCar of(c.r[4]); T_CarWhole(c); }
+void N_CarRound(Ctx &c) { OfCar of(c.r[4]); T_CarRound(c); }
+
+// (view, list): rain or snow. A drop is a line from where it was in the picture before, in whole pixels: it stays as it is, as wide as it is shown.
+void T_Weather(Ctx &c);
+void N_Weather(Ctx &c)
+{
+    constexpr u32 RAIN = at(0x80126838);
+    const int width = gte_width;
+    const uint16_t owner = gte_owner;
+    if (owner && LW(RAIN) == 1)
+        gte_width = (int)std::lround((float)width * wider), gte_owner = 0;
+    T_Weather(c);
+    gte_width = width, gte_owner = owner;
+}
+
 // (whether the game is paused): a picture of the race, of both views if there are two
 void T_Picture(Ctx &c);
 void N_Picture(Ctx &c)
 {
+    if (g_fast && !c.r[4] && last_step >= 0)
+        return fast_picture(c);
+    drew = Drew::USUAL, kept = false;
     const double latest = (double)last_step, a_beat = speed();
     const double steps = std::max(a_beat, 1.0), delay = 0.2 + steps / 2, most_delay = 0.6 + steps;        // so many come at once
-    const u32 half = port_halves(), went = half - moment_half;
+    const double now_is = port_moment(), went = std::max(now_is - moment_drawn, 0.0);
     moment += went * BEATS_A_HALF * a_beat;
-    moment_half = half;
-    moment += 0.01 * std::min(went, 4u) * (latest - delay - moment);
+    moment_drawn = now_is;
+    moment += 0.01 * std::min(went, 4.0) * (latest - delay - moment);
     moment = std::min(std::max(moment, latest - most_delay), latest);
     if (!gte_fine || c.r[4] || last_step < 0 || !steps_done()) {
         T_Picture(c);

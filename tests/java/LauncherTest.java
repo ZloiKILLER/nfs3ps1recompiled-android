@@ -55,6 +55,37 @@ final class LauncherTest
         }
     }
 
+    /** The rate that a screen with these is asked for, 0 if it is left as it is. */
+    private static float asked(int rate, float now, float... modes)
+    {
+        float best = 0;
+        for (float mode : modes)
+            if (ScreenRate.better(rate, mode, best))
+                best = mode;
+        return ScreenRate.asked(rate, now) ? best : 0;
+    }
+
+    private static void screens()
+    {
+        int max = GamePreferences.RATE_MAX;
+        same("60 on 120 Hz", 0f, asked(60, 120.44f, 60, 96, 120.44f));
+        same("60 on 59.94 Hz", 0f, asked(60, 59.94f, 50, 59.94f));
+        same("60 on 144 Hz", 60f, asked(60, 144, 144, 60, 90, 120));
+        same("60 on 90 Hz, no other", 90f, asked(60, 90, 90));
+        same("30 on 90 Hz", 0f, asked(30, 90, 60, 90));
+        same("120 on 60 Hz", 120f, asked(120, 60, 60, 90, 120, 144));
+        same("120, but there are only slower ones", 90f, asked(120, 60, 60, 90));
+        same("120 with 144 Hz", 144f, asked(120, 60, 60, 90, 144));
+        same("max", 165f, asked(max, 60, 60, 165, 90, 120));
+        same("max on a plain screen", 60f, asked(max, 60, 60));
+
+        same("a Redmi", true, XiaomiScreen.made("Xiaomi", "Redmi") && XiaomiScreen.made("XIAOMI", "POCO"));
+        same("no Xiaomi", false, XiaomiScreen.made("samsung", "samsung") || XiaomiScreen.made(null, null));
+        same("PowerKeeper, 120", 120, XiaomiScreen.rate(true, 120.44f));
+        same("PowerKeeper, 60 and any", 0, XiaomiScreen.rate(true, 60.2f) + XiaomiScreen.rate(true, 0));
+        same("no PowerKeeper", 0, XiaomiScreen.rate(false, 144));
+    }
+
     private static void images() throws IOException
     {
         byte[] image = new byte[300000], text = "FILE \"a.bin\"".getBytes();
@@ -165,6 +196,7 @@ final class LauncherTest
     public static void main(String[] args) throws Exception
     {
         images();
+        screens();
         places();
         cards();
         gamepads();

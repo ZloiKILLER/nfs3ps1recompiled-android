@@ -1,13 +1,19 @@
 // The port's own libetc (interrupts, the screen's beat), pad driver and start of the memory card.
+#include <chrono>
+
 #include "addresses.h"
 #include "events.h"
 #include "gte.h"
+#include "pace.h"
 #include "port.h"
 #include "spu.h"
 
 void gpu_show();
 bool gpu_new_picture();
 void N_Picture(Ctx &c);
+enum class Drew { USUAL, KEPT, STOPPED, NOTHING };
+Drew race_drew();                                // what the last call of it did
+bool race_kept();                               // the picture on the screen is one that g_fast shows by itself
 
 namespace {
 constexpr u32 PAD_BUFFER[2] = {at(0x80130368), at(0x8013038A)};     // what EA's driver fills: status, kind, 2 bytes of buttons, 4 of sticks
@@ -19,8 +25,15 @@ u32 g_dma[7];           // 1 movie decoder, 2 GPU, 3 disc, 4 sound
 bool g_pads;
 u32 g_race_beat = 0u - 1000;                    // when the race's loop last went round
 bool g_half;                                    // the middle of this beat has been
+u64 g_beat_time;                                // when it began
+double g_moment;                                // port_moment()
+double g_refresh;                               // g_refresh_beats as it was at the last beat of a race that uses it, else 0
+unsigned g_turns;                               // so many pictures there was time for since it does
+Keeping g_keeping;
 
 bool in_race() { return LW(VSYNC_COUNT) - g_race_beat < 30; }
+unsigned halves() { return LW(VSYNC_COUNT) * 2 + g_half; }
+u64 next_turn() { return (u64)(g_refresh * g_keeping.every() * (double)VBLANK_CYCLES + 0.5); }
 
 void read_pads()
 {
@@ -49,7 +62,13 @@ void read_pads()
 }
 }
 
-unsigned port_halves() { return LW(VSYNC_COUNT) * 2 + g_half; }
+double port_moment() { return g_moment; }
+double port_seconds()
+{
+    if (ev_fixed())
+        return (double)ev_now() / (double)CPU_HZ;
+    return std::chrono::duration<double>(std::chrono::steady_clock::now().time_since_epoch()).count();
+}
 bool port_racing() { return in_race() && !LW(at(0x801083D4)); }
 
 void sys_vblank(Ctx &c)
@@ -58,15 +77,28 @@ void sys_vblank(Ctx &c)
     read_pads();
     SW(VSYNC_COUNT, LW(VSYNC_COUNT) + 1);
     g_half = false;
-    if (g_picture_halves == 1 && in_race())
-        ev_schedule_after(EV_HALF, VBLANK_CYCLES / 2);
+    g_beat_time = ev_now();
+    const double refresh = gte_fine && in_race() ? g_refresh_beats.load() : 0;
+    if ((refresh > 0) != (g_refresh > 0))
+        ev_cancel(EV_HALF), g_keeping.restart();
+    g_refresh = refresh;
+    if (refresh > 0) {
+        if (!ev_waits_for(EV_HALF))
+            ev_schedule_after(EV_HALF, next_turn());
+    } else {
+        g_moment = halves();
+        if (g_picture_halves == 1 && in_race())
+            ev_schedule_after(EV_HALF, VBLANK_CYCLES / 2);
+    }
     ev_interrupt(c, g_irq[0]);
     // Showing waits for the phone's screen, and that time is lost to the game. So of the beats it catches up with only the last one is
     // shown, and none while it is still at work on a picture: where a show takes longer than a beat the game would get no time at all.
     // The race turns to a new picture each time it draws. The rest of the game does not always: there the beats with time to spare are shown
     // too, and every fourth in any case.
     static int left_out;
-    if (ev_late())
+    if (race_kept() && in_race())
+        return;
+    if ((g_refresh > 0 && !g_fast) || ev_late())
         return;
     bool rested = ev_rested();
     if (gpu_new_picture() || ev_fixed() || (!in_race() && (rested || ++left_out == 4))) {
@@ -77,7 +109,19 @@ void sys_vblank(Ctx &c)
 // Between two beats only a race has something new to show. The game itself knows nothing of this time.
 void sys_half(Ctx &)
 {
-    g_half = true;
+    if (g_refresh > 0) {
+        g_moment = LW(VSYNC_COUNT) * 2.0 + (double)(ev_now() - g_beat_time) * 2 / (double)VBLANK_CYCLES;
+        g_turns++;
+        ev_schedule_after(EV_HALF, next_turn());
+    } else {
+        g_half = true;
+        g_moment = halves();
+    }
+    if (g_fast) {
+        if (g_refresh_alone && race_kept())
+            g_refresh_alone(port_seconds());
+        return;
+    }
     if (!ev_late() && (gpu_new_picture() || ev_fixed()))
         gpu_show();
 }
@@ -176,13 +220,28 @@ void N_Delay(Ctx &c)
 }
 
 // After a picture of the race: the next one is for a later time.
-void picture_done(Ctx &c, u32 &last)
+void picture_done(Ctx &c)
 {
-    if (port_halves() != last && gpu_new_picture() && !ev_fixed())
+    static u32 last, last_turn;
+    if (g_fast) {
+        const Drew drew = race_drew();
+        const u32 pause = drew == Drew::USUAL ? 2 : drew == Drew::STOPPED ? 4 : 0;
+        while (halves() - last < pause)
+            ev_wait(c);
+        last = halves();
+        return;
+    }
+    if ((g_refresh > 0 ? g_turns != last_turn : halves() != last) && gpu_new_picture() && !ev_fixed())
         gpu_show();                             // its time came while it was being drawn: now, or the next one would replace it
-    while (port_halves() - last < g_picture_halves)         // fewer pictures: the race catches up with its steps by itself
+    while (g_refresh > 0 ? g_turns == last_turn : halves() - last < g_picture_halves)       // fewer pictures: the race catches up with its steps by itself
         ev_wait(c);
-    last = port_halves();
+    if (g_refresh > 0 && !ev_fixed()) {         // that clock says nothing of how long the work takes
+        const unsigned every = g_keeping.every();
+        g_keeping.picture(g_turns - last_turn, 60 / g_refresh);
+        if (every != g_keeping.every())
+            port_log("%.0f pictures a second", 60 / g_refresh / g_keeping.every());
+    }
+    last = halves(), last_turn = g_turns;
 }
 
 // EA's scheduler. The race's loop calls it first in each round, and loops that wait for the disc or for a sound call it all the time: the
@@ -191,19 +250,18 @@ void T_Service(Ctx &c);
 void N_Service(Ctx &c)
 {
     constexpr u32 NO_STEP_DUE = at(0x80125FEC), TICKS = at(0x80126A14), SERVED = at(0x801269BC);
-    static u32 last;
     switch (c.r[31]) {
     case at(0x8009C590):                            // the race
         g_race_beat = LW(VSYNC_COUNT);
         if (!LW(NO_STEP_DUE)) {                 // a picture was drawn, in the pause too
-            picture_done(c, last);
-        } else if (g_picture_halves == 1 && gte_fine) {
+            picture_done(c);
+        } else if ((g_picture_halves == 1 || g_refresh > 0) && gte_fine && !g_fast) {
             // Of its 64 steps a second none is due yet, and the game drew nothing. But N_Picture() has the cars and the cameras between
             // two steps, and there they are somewhere else already.
             c.r[4] = 0;
             N_Picture(c);
             c.r[4] = 0, c.r[31] = at(0x8009C590);
-            picture_done(c, last);
+            picture_done(c);
         } else {
             ev_wait(c);
         }

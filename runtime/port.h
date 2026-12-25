@@ -4,6 +4,7 @@
 #include <cstdint>
 
 struct Disc;
+class GpuQueue;
 
 // What the player has chosen beyond the PS1 (native_world.cpp).
 struct Look {
@@ -22,13 +23,22 @@ int near_road_check(bool on);       // from now on both at each call, and a stop
 
 inline bool g_movies = true;      // false: they are left out
 inline std::atomic<unsigned> g_picture_halves{2};    // of a beat for each picture of a race: 1 is 120 a second, 2 is 60, 4 is 30
-unsigned port_halves();           // the number of the half of a beat that a picture is for
+// Or a picture at each refresh of the screen, whatever its rate is: how many beats a refresh is long, 0 for g_picture_halves. Only with exact points,
+// as else there is nothing between two steps to draw. A phone that is too slow for it leaves out every second refresh, see Keeping in pace.h.
+inline std::atomic<double> g_refresh_beats{0};
+// More than 30 pictures a second: the game draws 32 a second of a race, whatever is shown, and this shows them several times with all moved on
+// (redraw.h). nullptr: each picture is shown once, and g_picture_halves is how often.
+inline GpuQueue *g_fast = nullptr;
+inline void (*g_refresh_alone)(double time) = nullptr;      // the checks on the PC: called at each refresh, of g_refresh_beats, while there is such a picture
+double port_seconds();            // the time for both sides of it
+double port_moment();             // the time that a picture is for, in halves of a beat
 // Where the last picture of a race had the first player's camera and the first two cars, 3 and 9 words in the game's units: for the checks (native_fine.cpp).
 struct Drawn {
     int32_t camera[12], car[2][12];
     bool evenly;                  // between two steps
 };
 extern Drawn g_drawn;
+inline void (*g_step_done)(int beat) = nullptr;     // for the same: after each step of a race
 bool port_racing();               // a race is driven just now, and not stopped for its menu
 
 // ---- given by the host ---------------------------------------------------------

@@ -8,7 +8,7 @@
 //   real (goes on with the real clock; a script's times stay pictures shown), slow MS (showing a picture takes as long), away MS (the app is
 //   in the background), clock (milliseconds of the day and of the processor's work, and how many pictures were never shown)
 //   card SLOT FILE (a memory card in slot 1 or 2, a file in <folder>; without it there is none)
-//   movies on|off (off at the start), rate 30|60|120 (pictures of a race a second), racing (says whether a race is driven)
+//   movies on|off (off at the start), rate 30|60|120 (pictures of a race a second), screen HERTZ (a picture at each refresh of such a screen; 0: by the rate), racing (says whether a race is driven)
 //   queue on|off [N [taken]] (the drawing in a thread of its own, gpu_queue.h; with N both threads stop now and then, N being the seed; taken: the
 //   thread is ended and begun again now and then, whatever the game is at), calls (how many of each kind the
 //   backend had so far: triangles, rectangles, lines, fills, uploads, copies, reads, squeezes, races, pictures; and a hash of
@@ -61,6 +61,8 @@ int g_wait;
 std::atomic<int> g_frame;
 uint32_t g_until, g_until_value;                // an address, 0: none
 std::vector<std::pair<uint32_t, uint32_t>> g_keep;
+std::vector<int> g_steps;                       // `steps`
+std::string g_steps_name;
 int g_pad;                                      // the one the buttons go to, 0 or 1
 unsigned g_pressed[2], g_held[2];
 bool g_unplugged[2] = {false, true};
@@ -176,15 +178,56 @@ struct Heard : GpuBackend {
     void present(const GpuDisplay &d) override { call({10, d.x, d.y, d.w, d.h, d.rgb24, d.enabled}), add(&d.wide, 4), g_gpu.present(d); }
 } g_heard;
 GpuQueue g_queue(g_heard);
+bool g_from_refresh;
+FILE *g_trace;                                  // `trace`
+long g_moves[3];                                // `moves`
+int g_pairs, g_pairs_clear = -1;                // `pairs`
+std::string g_pairs_name;
+long g_pair_step = -1;
+void refresh_alone(double time)
+{
+    if (g_pairs > 0)
+        g_queue.compare([](const GpuDisplay &d, const Scene &s, bool moved) {
+            if (moved ? s.step == g_pair_step : false)
+                return;
+            g_gpu.write_png((g_folder + "/" + g_pairs_name + std::to_string(s.step) + (moved ? "m" : "o") + ".png").c_str(), d);
+            if (!moved)
+                g_pairs -= g_pair_step != s.step, g_pair_step = (long)s.step;
+        }, g_pairs_clear);
+    if (!g_queue.refresh(time))
+        return;
+    g_moves[0]++, g_moves[1] += g_queue.shown().between, g_moves[2] += g_queue.shown().short_of > 0;
+    if (g_trace) {
+        const Between::Shown &s = g_queue.shown();
+        fprintf(g_trace, "%.6f %.4f %.3f", time, g_queue.between().now(), g_queue.between().behind());
+        for (int v = 0; v < 2; v++)
+            for (const ScenePlace *p : {&s.view[v].at, &s.car[v][0], &s.car[v][1]})
+                for (double d : {p->place[0], p->place[1], p->place[2], p->turn[6], p->turn[7], p->turn[8]})
+                    fprintf(g_trace, " %.5f", d);
+        fprintf(g_trace, "\n");
+    }
+    g_from_refresh = true;
+    host_frame();
+    g_from_refresh = false;
+}
+void refresh_apart(double)                      // the thread shows what it can in the meantime
+{
+    g_from_refresh = true;
+    host_frame();
+    g_from_refresh = false;
+}
 void show_slowly()
 {
     for (auto end = std::chrono::steady_clock::now() + std::chrono::milliseconds(g_slow); std::chrono::steady_clock::now() < end;) {}
 }
 // begins or ends the thread that draws
+std::atomic<double> g_seconds{0};               // the time of the game, for the other thread
+std::atomic<long> g_drawn_again{0};
 void queue(bool on)
 {
     g_queue.stop();
-    if (on && !g_queue.start({[] { return true; }, [](const GpuQueue::Picture &) { show_slowly(), stop_somewhere(); }, [] {}}))
+    if (on && !g_queue.start({[] { return true; }, [](const GpuQueue::Picture &) { show_slowly(), stop_somewhere(), g_drawn_again++; }, [] {},
+                             [] { std::this_thread::sleep_for(std::chrono::microseconds(500)), stop_somewhere(); return g_seconds.load(); }}))
         host_stop("no thread for the drawing");
 }
 
@@ -201,7 +244,7 @@ void record_words(const uint32_t *words, int count, const Exact *exact)
     for (int i = 0; known && i < count; i++)
         if (exact[i].z > 0) {
             fwrite(&i, 4, 1, g_record);
-            fwrite(&exact[i], sizeof(Exact), 1, g_record);
+            fwrite(&exact[i], 16, 1, g_record);     // without the owner
         }
 }
 void record(const std::string &path)
@@ -276,6 +319,17 @@ void watch(HANDLE game)
     }
     quit(4);
 }
+void write_ram(const std::string &name)
+{
+    if (FILE *f = fopen((g_folder + "/" + name + ".ram").c_str(), "wb"))
+        fwrite(g_ram, 1, RAM_SIZE, f), fclose(f);
+}
+void step_done(int beat)
+{
+    for (int s : g_steps)
+        if (s == beat)
+            write_ram(g_steps_name + std::to_string(beat));
+}
 void sound_file(const std::string &path);
 [[noreturn]] void quit(int code)
 {
@@ -312,6 +366,7 @@ void host_stop(const char *why)
 }
 void host_pad(int port, HostPad &pad)
 {
+    g_seconds = port_seconds();
     if (g_taken && perhaps(6))
         queue(true);
     static int asked;
@@ -325,7 +380,7 @@ void host_pad(int port, HostPad &pad)
 
 void host_frame()
 {
-    if (g_queue.running())
+    if (!g_from_refresh && (g_queue.running() || g_fast))
         g_queue.picture({}), stop_somewhere();
     else
         show_slowly();
@@ -411,8 +466,11 @@ void host_frame()
         }
         in >> name;
         if (what == "ram") {
-            if (FILE *f = fopen((g_folder + "/" + name + ".ram").c_str(), "wb"))
-                fwrite(g_ram, 1, RAM_SIZE, f), fclose(f);
+            write_ram(name);
+        } else if (what == "steps") {           // NAME BEAT BEAT ...: the RAM as it is after those steps of a race, in NAMEbeat.ram
+            g_steps_name = name, g_steps.clear(), g_step_done = step_done;
+            for (int beat; in >> beat;)
+                g_steps.push_back(beat);
         } else if (what == "release")
             g_pressed[g_pad] = g_held[g_pad] = 0;
         else if (what == "unplug" || what == "plug")
@@ -428,6 +486,8 @@ void host_frame()
             g_gpu.write_png((g_folder + "/" + name + ".png").c_str(), g_gpu.display);
             if (g_gpu.display.wide != 1)
                 printf("[%d] %s is %.2f wide\n", (int)g_frame, name.c_str(), g_gpu.display.wide);
+            if (g_gpu.display.photo)
+                printf("[%d] %s is a photo\n", (int)g_frame, name.c_str());
         }
         else if (what == "vram")
             g_gpu.write_vram_png((g_folder + "/" + name + ".png").c_str());
@@ -462,6 +522,22 @@ void host_frame()
             printf(" %08X %08X\n", g_heard.hash, g_heard.seen);
         } else if (what == "rate")
             g_picture_halves = 120 / (unsigned)std::stoi(name);
+        else if (what == "screen")              // HERTZ: a picture at each refresh of such a screen; 0: by the rate
+            g_refresh_beats = std::stod(name) > 0 ? 60 / std::stod(name) : 0;
+        else if (what == "fast") {              // HERTZ: the race's pictures shown several times, on such a screen, as redraw.h has it; 0: ends it. After `queue on` by the thread
+            const double hertz = std::stod(name);
+            const bool alone = !g_queue.running();      // else the thread shows them as often as it can
+            g_refresh_beats = hertz > 0 ? 60 / hertz : 0;
+            g_refresh_alone = alone ? refresh_alone : refresh_apart;
+            g_queue.alone(hertz > 0 && alone), g_fast = hertz > 0 ? &g_queue : nullptr, gpu_fast(hertz > 0);
+        } else if (what == "pairs")             // NAME N [CLEAR]: of the next N pictures of `fast` the one before moved to the same moment, and the picture itself; CLEAR: GpuQueue::compare()
+            g_pairs_name = name, in >> g_pairs, in >> std::hex >> g_pairs_clear || (g_pairs_clear = -1);
+        else if (what == "trace") {             // NAME: at each refresh the time, the moment and how far behind it is, then for each view the camera and two cars: place and direction. off: ends it
+            if (g_trace)
+                fclose(g_trace);
+            g_trace = name == "off" ? nullptr : fopen((g_folder + "/" + name + ".txt").c_str(), "w");
+        } else if (what == "moves")               // of the refreshes since the last call: all, those between two pictures of the game, those not moved all the way; pictures drawn by the thread
+            printf("[%d] moves %ld %ld %ld %ld\n", (int)g_frame, g_moves[0], g_moves[1], g_moves[2], g_drawn_again.exchange(0)), g_moves[0] = g_moves[1] = g_moves[2] = 0;
         else if (what == "racing")
             printf("[%d] racing %d\n", (int)g_frame, port_racing());
         else if (what == "movies")
@@ -472,9 +548,9 @@ void host_frame()
             gpu_exact(name == "on");
         else if (what == "both")
             g_look.both = name == "on";
-        else if (what == "extras") {            // letters: h the haze, l soft shadows and lights, s sharp instruments, t textures with holes
+        else if (what == "extras") {            // letters: h the haze, l soft shadows and lights, s sharp instruments, t textures with holes, m smooth menus
             const auto has = [&](char letter) { return name.find(letter) != std::string::npos; };
-            gpu_extras({has('h'), has('l'), has('s'), has('t')});
+            gpu_extras({has('h'), has('l'), has('s'), has('t'), has('m')});
         }
         else if (what == "record")
             record(g_folder + "/" + name + ".gpu");

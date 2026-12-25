@@ -8,7 +8,7 @@ constexpr u64 VBLANK_CYCLES = 565045;           // 59.94 Hz
 
 enum Event {
     EV_VBLANK, EV_TIMER2,                       // these two come again by themselves
-    EV_HALF,                                    // the middle of a beat, for 120 pictures a second
+    EV_HALF,                                    // the middle of a beat, for 120 pictures a second; or the next refresh of the screen
     EV_DRAW_DONE, EV_SECTOR, EV_SOUND_DMA, EV_SOUND, EV_CARD,
     EV_COUNT
 };

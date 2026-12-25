@@ -1,6 +1,6 @@
 // Runs on the phone: the same GP0 commands through gpu.cpp into the GLES backend and into the software one, then VRAM of the two is compared.
 //
-//   gpu_compare [--scale N] [--seed N] [--step] [--dump prefix] [--whole] [--poor] [--window picture.ppm] [--time PICTURES] [--gles2] [--merge] [--full] [--soft] [--edges] [--television] [--extras LETTERS] [--queue] [--draw-hidden] [file]
+//   gpu_compare [--scale N] [--seed N] [--step] [--dump prefix] [--whole] [--poor] [--window picture.ppm] [--time PICTURES] [--gles2] [--merge] [--full] [--soft] [--edges] [--television] [--again] [--extras LETTERS] [--queue] [--draw-hidden] [--deep] [file]
 //
 // Without a file: built-in groups of edge cases and random primitives, the window's picture and suspend/resume.
 // A file is GP0 commands as 32-bit words. If it starts with "GPUR", then follow 96 bytes of gpu_save_state(), 1 MB of VRAM (1024x512
@@ -18,18 +18,23 @@
 //            their own, the last two with --merge only; a file is drawn with them as a race is
 //   --queue  the backend is told everything through gpu_queue.h and draws on a thread of its own; between the commands the context comes back
 //   --draw-hidden  what is covered up is drawn as well, as the launcher's switch has it; without this and with --merge it is left out
+//   --deep   a file with exact points is drawn by its true depth, as a race with them is; what differs from the console's order is meant to
+//   --again  a file with exact points is drawn as a race is above 30 pictures a second (redraw.h): once, once more where it is, which has to come
+//            to the same but for a pixel or two, and then with the camera further on, turned and rolled
 //   --window write the picture as a window of 1440x1080 shows it
+//   --fps N  the window shows that number, see fps.h
 //   --dump   write <prefix>_soft.bin and <prefix>_gl.bin, VRAM as raw 16-bit words
 // Exit code: 0 agreement (exact where nothing is blended, one 5-bit step where it is, a few pixels in
 // a thousand with exact points), 1 differences, 2 cannot run.
 //
 // Build, from the project's folder (one line):
 //   aarch64-linux-android26-clang++ -std=c++17 -O2 -Wall -static-libstdc++ -Iruntime -Itools/headless tests/gpu_compare.cpp
-//       runtime/gpu.cpp runtime/gpu_queue.cpp runtime/gpu_gles.cpp runtime/gpu_gles2.cpp runtime/gte.cpp tools/headless/gpu_soft.cpp -lEGL -lGLESv3 -llog -o gpu_compare
+//       runtime/gpu.cpp runtime/gpu_queue.cpp runtime/redraw.cpp runtime/gpu_gles.cpp runtime/gpu_gles2.cpp runtime/gte.cpp tools/headless/gpu_soft.cpp -lEGL -lGLESv3 -llog -o gpu_compare
 #include <EGL/egl.h>
 #include <GLES3/gl3.h>
 
 #include <algorithm>
+#include <cmath>
 #include <chrono>
 #include <cstdarg>
 #include <cstdio>
@@ -93,6 +98,8 @@ struct Tee : GpuBackend {
     // what gpu.cpp reads to apply the mask is the reference's: both get the same upload after it
     void read(int x, int y, int w, int h, uint16_t *p) override { soft->read(x, y, w, h, p); }
     void present(const GpuDisplay &d) override { soft->present(d), gl->present(d); }
+    void squeeze(float width, float still) override { gl->squeeze(width, still); }
+    void race() override { gl->race(); }
 };
 
 Tee tee;
@@ -627,20 +634,34 @@ bool window_test(int scale)
         std::vector<uint8_t> shown(size_t(WINDOW_W) * WINDOW_H * 4);
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         glReadPixels(0, 0, WINDOW_W, WINDOW_H, GL_RGBA, GL_UNSIGNED_BYTE, shown.data());
+        // With smooth textures a movie is enlarged by Catmull and Rom's curves: at twice the size a pixel lies a quarter to either side of a texel.
+        const bool curves = rgb24 && gpu_gles_is.soft_textures;
+        const auto smooth = [&](int x, int y, int c) {
+            static const float SHARE[4] = {-0.0703125f, 0.8671875f, 0.2265625f, -0.0234375f};
+            float sum = 0;
+            for (int j = 0; j < 4; j++)
+                for (int i = 0; i < 4; i++) {
+                    const int u = std::clamp(x / 2 + (x % 2 ? i - 1 : 1 - i), 0, 319), v = std::clamp(y / 2 + (y % 2 ? j - 1 : 1 - j), 0, 239), byte = u * 3 + c;
+                    sum += SHARE[i] * SHARE[j] * float(soft.vram[v * W + byte / 2] >> (byte % 2 * 8) & 255);
+                }
+            return int(std::clamp(sum, 0.0f, 255.0f) + 0.5f);
+        };
         long wrong = 0;
         for (int y = 0; y < WINDOW_H; y++)
             for (int x = 0; x < WINDOW_W; x++) {
                 const uint8_t *got = &shown[(size_t(WINDOW_H - 1 - y) * WINDOW_W + x) * 4];
                 for (int c = 0; c < 3; c++) {
                     int want;
-                    if (rgb24) {
+                    if (curves) {
+                        want = smooth(x, y, c);
+                    } else if (rgb24) {
                         int byte = (x / 2) * 3 + c;
                         want = soft.vram[(y / 2) * W + byte / 2] >> (byte % 2 * 8) & 255;
                     } else {
                         want = ((soft.vram[(y / 2) * W + x / 2] >> (5 * c) & 31) * 255 + 15) / 31;
                     }
                     // at higher scales the window is not a whole multiple of the picture: only whole multiples are exact
-                    if (std::abs(got[c] - want) > 1) {
+                    if (std::abs(got[c] - want) > (curves ? 4 : 1)) {       // a chip's own filter knows 256 places between two texels
                         wrong++;
                         break;
                     }
@@ -899,6 +920,56 @@ bool soft_edges_test()
 bool extras_on;
 GpuExtras extras;
 
+// The menus' pictures with smooth textures: at scale 1 the middle of a pixel is that of a texel, so what goes texel for pixel is as the PS1 has it,
+// and nothing of what lies beside it in the texture shows. Upright ones, mirrored ones, turned ones and rectangles.
+bool soft_menu_test()
+{
+    std::vector<uint32_t> words;
+    const auto add = [&](std::initializer_list<uint32_t> w) { words.insert(words.end(), w); };
+    prepare();
+    send();
+    add({0x60000000, xy(0, 0), xy(512, 480)});
+    for (int i = 0; i < 600; i++) {
+        const Texture &t = textures[rnd(4)];
+        const int size = between(1, 60), dx = size, dy = i % 4 == 3 ? size : between(1, 60), x = between(0, 450), y = between(0, 420), u = rnd(256 - dx), v = rnd(256 - dy);
+        const auto uv = [&](int right, int down) { return uint32_t((u + right) | (v + down) << 8); };
+        if (i % 4 == 0) {
+            add({uint32_t(0xE1000000 | t.page(0)), 0x65000000 | colour(), xy(x, y), uv(0, 0) | t.clut() << 16, xy(dx, dy)});
+            continue;
+        }
+        const bool turned = i % 4 == 3, left = rnd(2), up = rnd(2);
+        const auto corner = [&](int n) {
+            const int right = (n & 1) != left ? dx : 0, down = (n >> 1) != up ? dy : 0;
+            return turned ? uv(down, right) : uv(right, down);
+        };
+        add({0x2D000000 | colour(), xy(x, y), corner(0) | t.clut() << 16, xy(x + dx, y), corner(1) | t.page(0) << 16, xy(x, y + dy), corner(2), xy(x + dx, y + dy), corner(3)});
+    }
+    draw(words.data(), int(words.size()));
+    const std::vector<uint16_t> want(soft.vram, soft.vram + size_t(W) * H);
+    GpuExtras menu = extras;
+    menu.soft_flat = true;
+    gpu_extras(menu);
+    draw(words.data(), int(words.size()));
+    gpu_extras(extras);
+    read_gl();
+    long wrong = 0;
+    for (int y = 0; y < 480; y++)
+        for (int x = 0; x < 512; x++) {
+            const uint16_t a = want[size_t(y) * W + x], b = gl_vram[size_t(y) * W + x];
+            for (int c = 0; c < 15; c += 5)
+                if (std::abs((a >> c & 31) - (b >> c & 31)) > 1) {
+                    wrong++;
+                    break;
+                }
+        }
+    memcpy(soft.vram, want.data(), want.size() * 2);
+    tee.gl->upload(0, 0, W, H, soft.vram);
+    // Smooth edges of GLES 3 look at the texture where the drawn part of a pixel is: where two halves of a picture meet that is not the middle.
+    const bool ok = wrong <= (gpu_gles_is.soft_edges && !gles2 ? 10000 : 0) && gl_ok_here();
+    printf("%-44s %s (%ld pixels wrong)\n", "smooth menus, a texel for a pixel", ok ? "ok" : "FAILED", wrong);
+    return ok;
+}
+
 // Triangles that fade into a colour, with exact points and without, opaque and of all modes
 bool haze_test(int scale)
 {
@@ -1058,7 +1129,7 @@ bool built_in(int scale, bool poor)
         slack = AS_PS1;
     }
     if (gpu_gles_is.soft_textures && scale == 1)
-        ok &= soft_textures_test();
+        ok &= soft_textures_test(), ok &= soft_menu_test();
     if (gpu_gles_is.soft_edges && scale == 1)
         ok &= soft_edges_test();
     ok &= squeeze_test(scale);
@@ -1179,7 +1250,58 @@ int time_it(const std::vector<Piece> &pieces, int pictures, const GpuDisplay &sh
     return 0;
 }
 
-int from_file(const char *path, bool step, const char *dump, const char *window, bool with_exact, int scale, int pictures)
+// What the game has just drawn, as a picture that is shown several times. allowed: of a thousand pixels, those that may be others than the software's
+bool drawn_again(GpuQueue &keeper, const GpuDisplay &d, int allowed)
+{
+    Scene s;
+    SceneView &view = s.view[0];
+    s.step = 0;
+    view.there = true;
+    for (int i = 0; i < 3; i++)
+        view.at.turn[4 * i] = 1;
+    view.lens = (float)d.w * 0.6f, view.x = (float)d.w / 2, view.y = (float)d.h / 2;
+    keeper.present(d);
+    keeper.note(s);
+    GpuQueue::Picture p;
+    p.racing = true;
+    keeper.keep(p, s);
+    bool ok = keeper.refresh(0);
+    read_gl();
+    const std::vector<uint16_t> once = gl_vram;
+    difference(d.x, d.y, d.w, d.h).print("drawn once");
+    for (int i = 1; i < 4; i++)
+        ok &= keeper.refresh(i * 0.004);
+    read_gl();
+    long other = 0;
+    int most = 0;
+    for (size_t i = 0; i < once.size(); i++)
+        if (once[i] != gl_vram[i]) {
+            other++;
+            for (int c = 0; c < 15; c += 5)
+                most = std::max(most, std::abs((once[i] >> c & 31) - (gl_vram[i] >> c & 31)));
+        }
+    printf("%-44s %s (%ld pixels are others, by %d at most)\n", "once more where it is", other > 5 ? "FAILED" : "ok", other, most);
+    ok &= other <= 5;                       // a pixel just at an edge may fall to the other side, as the rest of the memory is not drawn again
+    s.step = 2, s.time = 2 / 64.0;
+    const double a = 0.02, r = 0.03, turn[9] = {cos(a) * cos(r), sin(r), -sin(a), -cos(a) * sin(r), cos(r), 0, sin(a), 0, cos(a)};
+    std::copy(turn, turn + 9, view.at.turn);
+    view.at.place[0] = 0.1, view.at.place[1] = -0.05, view.at.place[2] = 1.1;
+    keeper.note(s);
+    for (int i = 4; i < 14; i++) {
+        keeper.refresh(i * 0.008);
+        read_gl();
+        const Difference far = difference(d.x, d.y, d.w, d.h);
+        const long part = far.far * 1000 / (d.w * d.h);
+        const bool same = part <= allowed;
+        printf("the camera at %.2f of the way: %ld of a thousand pixels differ%s\n", keeper.shown().view[0].at.place[2] / 1.1, part, same ? "" : ", FAILED");
+        ok &= same;
+    }
+    if (keeper.shown().view[0].at.place[2] <= 0.3)
+        printf("the camera has not moved, FAILED\n"), ok = false;
+    return ok && gl_ok_here();
+}
+
+int from_file(const char *path, bool step, const char *dump, const char *window, bool with_exact, int scale, int pictures, GpuQueue *keeper)
 {
     FILE *f = fopen(path, "rb");
     if (!f) {
@@ -1231,9 +1353,14 @@ int from_file(const char *path, bool step, const char *dump, const char *window,
         };
         gpu_exact(with_exact);
         const size_t first = at;
-        for (int again = extras.haze && !pictures; at < bytes.size() || again--;) {        // the sky is hazy from the second picture on
-            if (at >= bytes.size())
+        for (int again = keeper ? 3 : extras.haze && !pictures; at < bytes.size() || again--;) {        // the sky is hazy from the second picture on
+            if (at >= bytes.size()) {
                 at = first;
+                if (keeper) {               // the renderer draws a place in a way of its own once it has been on the screen, and once it has been read
+                    keeper->present({shown[0], shown[1], shown[2], shown[3], false, true}), keeper->picture({});
+                    read_gl();
+                }
+            }
             uint32_t count = 0, known = 0, word = 0;
             get(&count, 4);
             words.resize(std::min<size_t>(count, bytes.size()));
@@ -1244,7 +1371,8 @@ int from_file(const char *path, bool step, const char *dump, const char *window,
             for (uint32_t i = 0; i < known; i++) {
                 Exact e;
                 get(&word, 4);
-                get(&e, sizeof e);
+                get(&e, 16);
+                e.owner = keeper && e.z > 0 ? owner_of(0) : 0;
                 if (word < exact.size())
                     exact[word] = e;
             }
@@ -1258,8 +1386,16 @@ int from_file(const char *path, bool step, const char *dump, const char *window,
             d.x = shown[0], d.y = shown[1], d.w = shown[2], d.h = shown[3], d.enabled = true, d.wide = 1;
             return time_it(kept, pictures, d);
         }
-        printf("%ld primitives, %ld exact points\n", tee.primitives, points);
         const GpuDisplay d = {shown[0], shown[1], shown[2], shown[3], false, true};
+        if (keeper) {
+            const bool better = gpu_gles_is.full_colour || gpu_gles_is.soft_textures || gpu_gles_is.soft_edges || extras_on || scale > 1;
+            const bool ok = drawn_again(*keeper, d, better ? 1000 : EXACT_FAR * (gles2 ? 2 : 1));
+            if (window && !write_window(window, d))
+                printf("cannot write %s\n", window);
+            printf("%s, %ld primitives, %ld exact points: %s\n", path, tee.primitives, points, ok ? "ok" : "FAILED");
+            return ok ? 0 : 1;
+        }
+        printf("%ld primitives, %ld exact points\n", tee.primitives, points);
         if (window && !write_window(window, d))
             printf("cannot write %s\n", window);
         read_gl();
@@ -1321,8 +1457,8 @@ int main(int argc, char **argv)
     int scale = 1;
     bool step = false;
     GpuBetter better;
-    bool with_exact = true, poor = false, apart = false;
-    int pictures = 0;
+    bool with_exact = true, poor = false, apart = false, again = false;
+    int pictures = 0, fps = -1;
     const char *path = nullptr, *dump = nullptr, *window = nullptr;
     for (int i = 1; i < argc; i++) {
         if (!strcmp(argv[i], "--scale") && i + 1 < argc)
@@ -1353,6 +1489,10 @@ int main(int argc, char **argv)
         }
         else if (!strcmp(argv[i], "--queue"))
             apart = true;
+        else if (!strcmp(argv[i], "--again"))
+            again = true;
+        else if (!strcmp(argv[i], "--deep"))
+            gpu_gles_true_depth(true);
         else if (!strcmp(argv[i], "--draw-hidden"))
             gpu_gles_skip_hidden(false);
         else if (!strcmp(argv[i], "--merge"))
@@ -1363,6 +1503,8 @@ int main(int argc, char **argv)
             window = argv[++i], surface_w = 1440, surface_h = 1080;
         else if (!strcmp(argv[i], "--time") && i + 1 < argc)
             pictures = atoi(argv[++i]), surface_w = 2400, surface_h = 1080;
+        else if (!strcmp(argv[i], "--fps") && i + 1 < argc)
+            fps = atoi(argv[++i]);
         else if (!strcmp(argv[i], "--dump") && i + 1 < argc)
             dump = argv[++i];
         else
@@ -1386,9 +1528,13 @@ int main(int argc, char **argv)
         tee.gl = queue = new GpuQueue(*tee.gl);
     tee.soft = &soft;
     gpu_gles_window(surface_w, surface_h);
-    gpu_init(&tee);
+    gpu_gles_fps(fps);
+    GpuQueue keeper(tee);
+    if (again)
+        keeper.alone(true), gpu_fast(true);
+    gpu_init(again ? (GpuBackend *)&keeper : &tee);
     if (path)
-        return from_file(path, step, dump, window, with_exact, scale, pictures);
+        return from_file(path, step, dump, window, with_exact, scale, pictures, again ? &keeper : nullptr);
     bool ok = built_in(scale, poor);
     if (gles2)
         printf("%ld pixels in all are more than a step beside\n", drawn_wrong);

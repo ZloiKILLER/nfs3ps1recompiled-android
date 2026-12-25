@@ -6,12 +6,15 @@
 struct Exact {
     float x, y, z;
     int16_t u = 0, v = 0;       // what is to be added to the texture's coordinates there, in 256ths of a texel: see N_MiddlePoint()
+    uint16_t owner = 0, spare = 0;      // what it moves with between two pictures of the game, see redraw.h; 0: nothing
 };
+inline uint16_t gte_owner = 0;  // of all that is projected just now
 
 struct Gte {
     uint32_t d[32];         // as MFC2 gives them, but for 15, 28, 29 and 31, which are worked out when read
     uint32_t c[32];         // as CFC2 gives them
     Exact exact[3];         // of SXY0-SXY2; nothing the game can see
+    bool guessed[3];        // nobody has said in what units those are
 };
 
 // How much of its width a projected picture has, of 4096: less for a window wider than 4:3, over which the picture is then stretched.
@@ -26,8 +29,8 @@ inline bool gte_beyond = false;
 // GTE says what they were (native_fine.cpp); they are found again by the cut words, so it does not matter how these get there.
 inline bool gte_fine = false;
 void gte_fine_turn(const uint32_t cut[5], const float matrix[9]);       // the words as in control registers 0-4; the matrix by rows
-void gte_fine_move(const uint32_t cut[3], const float move[3]);         // as in 5-7, in the same unit
-void gte_fine_vertex(int x, int y, int z, const float place[3]);        // a point the game has turned itself and only projects by the GTE
+void gte_fine_move(const uint32_t cut[3], const float move[3], float units = 1);  // as in 5-7, in the same unit, of which 1/64 m has so many
+void gte_fine_vertex(int x, int y, int z, const float place[3], float units = 1); // a point the game has turned itself and only projects by the GTE
 void gte_fine_forget();                                                 // the vertices so far
 inline float gte_rest[3] = {};                                              // what was cut off a place that is added to every vertex
 bool gte_fine_now(const Gte &g, float matrix[9]);                       // the one that is loaded, if it is known

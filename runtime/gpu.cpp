@@ -18,6 +18,8 @@ enum { E1, E2, E3, E4, E5, E6 };
 // The start of a command whose end has not arrived yet: the GPU takes words one by one and does not care where a packet of a list ends.
 std::vector<uint32_t> pending;
 bool use_exact;
+bool fast, keeping;                     // gpu_fast(), gpu_keep()
+float wider = 1;
 
 float wide = 1;
 bool racing;
@@ -79,16 +81,16 @@ void set_clut(GpuStyle &s, uint32_t uv_word)
 bool too_large(const GpuVertex &a, const GpuVertex &b) { return std::abs(a.x - b.x) > 1023 || std::abs(a.y - b.y) > 511; }
 
 // The exact points of a polygon in VRAM, if all of its vertices have one, before the camera. They may be far from the game's: the GTE stops at
-// the edges of what it can say, and close to the camera the game rounds places by several pixels.
-bool places_of(const Exact *const *exact, int count, Exact *to, bool &sky)
+// the edges of what it can say, and close to the camera the game rounds places by several pixels. One that is to be moved may lie behind the camera.
+bool places_of(const Exact *const *exact, int count, Exact *to, bool &sky, bool moves)
 {
     const float to_x = (float)sext11(env[E5]), to_y = (float)sext11(env[E5] >> 11);
     for (int i = 0; i < count; i++)
-        if (!(exact[i]->z > 0))
+        if (!(exact[i]->z > 0) && !(moves && exact[i]->z != 0))
             return false;
     sky = exact[0]->z >= SKY_FAR;
     for (int i = 0; i < count; i++)
-        to[i] = {exact[i]->x + to_x, exact[i]->y + to_y, sky ? exact[i]->z / SKY_FAR : exact[i]->z, exact[i]->u, exact[i]->v};
+        to[i] = {exact[i]->x + to_x, exact[i]->y + to_y, sky ? exact[i]->z / SKY_FAR : exact[i]->z, exact[i]->u, exact[i]->v, exact[i]->owner};
     return true;
 }
 
@@ -168,7 +170,7 @@ void set_haze(GpuStyle &s, GpuVertex *v, const Exact *place, int count, bool sky
         s.haze[k] = (uint8_t)haze.colour[k];
     if (!sky) {
         for (int i = 0; i < count; i++) {
-            const float t = place[i].z / std::clamp(haze.depth, THIN_AT, THICK_AT);
+            const float t = std::max(place[i].z, 0.0f) / std::clamp(haze.depth, THIN_AT, THICK_AT);
             v[i].haze = (uint8_t)(220 * (1 - std::exp(-2.0f * t * t)));
         }
     } else if (place[0].z > HILLS_FROM) {                   // the hills' foot is in it, the tops are nearly clear
@@ -215,7 +217,7 @@ bool soft_shadow(GpuStyle s, const GpuVertex *v, const Exact *place)
             const float side = std::fabs(u - 0.5f) * WIDTH - (WIDTH / 2 - ROUND), end = std::fabs(w - 0.5f) * LENGTH - (LENGTH / 2 - ROUND);
             const float beyond = std::hypot(std::max(side, 0.0f), std::max(end, 0.0f)) + std::min(std::max(side, end), 0.0f) - ROUND;
             const float t = std::clamp((OUT - beyond) / (OUT + IN), 0.0f, 1.0f), dark = t * t * (3 - 2 * t) * 10 / 16;        // the texture's field is 10 of 31
-            net[j][i] = {{x / z, y / z, z}, (int)((float)v[0].r * dark), (int)((float)v[0].g * dark), (int)((float)v[0].b * dark), std::clamp((int)hidden, 0, 255)};
+            net[j][i] = {{x / z, y / z, z, 0, 0, place[0].owner}, (int)((float)v[0].r * dark), (int)((float)v[0].g * dark), (int)((float)v[0].b * dark), std::clamp((int)hidden, 0, 255)};
         }
     s.textured = s.raw_texture = false;
     for (int j = 0; j + 1 < ACROSS; j++)
@@ -234,11 +236,11 @@ bool soft_shadow(GpuStyle s, const GpuVertex *v, const Exact *place)
 bool soft_glow(const GpuStyle &s, const GpuVertex *v, const Exact *place)
 {
     const auto black = [](const GpuVertex &p) { return !(p.r | p.g | p.b); };
-    if (!black(v[0]) || black(v[1]) || !black(v[2]))
+    if (!black(v[0]) || black(v[1]) || !black(v[2]) || !(place[0].z > 0 && place[1].z > 0 && place[2].z > 0))
         return false;
     constexpr float LARGER = 1.35f;
     constexpr int RINGS = 6;
-    const float squeezed = wide;
+    const float squeezed = place[1].owner ? wide / wider : wide;
     const float ax = (place[0].x - place[1].x) / squeezed, ay = place[0].y - place[1].y, bx = (place[2].x - place[1].x) / squeezed, by = place[2].y - place[1].y;
     const float a = std::hypot(ax, ay), b = std::hypot(bx, by);
     if (a < 0.01f || b < 0.01f)
@@ -250,7 +252,7 @@ bool soft_glow(const GpuStyle &s, const GpuVertex *v, const Exact *place)
     for (int ring = 0; ring <= rings; ring++) {
         const float t = (float)ring / (float)rings, light = (1 - t * t) * (1 - t * t);
         for (int i = 0; i < 3; i++)
-            next[i] = {{place[1].x + ways[i][0] * squeezed * LARGER * t, place[1].y + ways[i][1] * LARGER * t, place[1].z},
+            next[i] = {{place[1].x + ways[i][0] * squeezed * LARGER * t, place[1].y + ways[i][1] * LARGER * t, place[1].z, 0, 0, place[1].owner},
                        (int)((float)v[1].r * light + 0.5f), (int)((float)v[1].g * light + 0.5f), (int)((float)v[1].b * light + 0.5f), v[1].haze};
         for (int i = 0; ring && i < 2; i++) {
             if (ring > 1)
@@ -288,14 +290,47 @@ bool has_holes(const GpuStyle &s)
 bool is_sharp(const GpuStyle &s) { return extras.sharp && racing && s.textured && s.depth == 0; }
 
 // Not one pixel of it is inside the clip.
-bool beside(const GpuStyle &s, const Exact *p, int count)
+bool beside(const GpuStyle &s, const Exact *p, int count, bool moves)
 {
+    const float more_x = moves ? (float)(s.clip_x1 - s.clip_x0) * 0.3f : 0, more_y = moves ? (float)(s.clip_y1 - s.clip_y0) * 0.3f : 0;
+    for (int i = 0; i < count; i++)
+        if (!(p[i].z > 0))
+            return false;
     float x0 = p[0].x, y0 = p[0].y, x1 = x0, y1 = y0;
     for (int i = 1; i < count; i++) {
         x0 = std::min(x0, p[i].x), x1 = std::max(x1, p[i].x);
         y0 = std::min(y0, p[i].y), y1 = std::max(y1, p[i].y);
     }
-    return x1 < (float)s.clip_x0 - 1 || y1 < (float)s.clip_y0 - 1 || x0 > (float)s.clip_x1 + 2 || y0 > (float)s.clip_y1 + 2;
+    return x1 < (float)s.clip_x0 - 1 - more_x || y1 < (float)s.clip_y0 - 1 - more_y || x0 > (float)s.clip_x1 + 2 + more_x || y0 > (float)s.clip_y1 + 2 + more_y;
+}
+
+// ---- the menus with smooth textures ----------------------------------------------
+// The points of the PS1's pixels as exact ones, all equally deep. The PS1 takes the texel for the upper left corner of a pixel, a backend with
+// exact points for its middle: the texture has to go back by half a pixel.
+void make_flat(GpuStyle &s, GpuVertex *v, int count)
+{
+    s.flat = true;
+    const int ax = v[1].x - v[0].x, ay = v[1].y - v[0].y, bx = v[2].x - v[0].x, by = v[2].y - v[0].y;
+    const float area = (float)(ax * by - ay * bx);
+    const auto back = [&](uint8_t GpuVertex::*texel) {
+        const float a = (float)(v[1].*texel - v[0].*texel), b = (float)(v[2].*texel - v[0].*texel);
+        const float across = a * (float)by - b * (float)ay, down = b * (float)ax - a * (float)bx;
+        return s.textured && area != 0 ? (int16_t)std::lround(std::clamp((across + down) / area * -128, -512.0f, 512.0f)) : (int16_t)0;
+    };
+    const int16_t u = back(&GpuVertex::u), t = back(&GpuVertex::v);
+    for (int i = 0; i < count; i++)
+        v[i].exact = {(float)v[i].x, (float)v[i].y, 65536, u, t};
+}
+
+// ---- pictures that are loaded, as those of a showcase ----------------------------
+// Which parts of VRAM, 32 x 16 pixels each, were loaded outside a race, and nothing was drawn over all of them since
+uint32_t loaded[32];
+void mark_loaded(int x, int y, int w, int h, bool now)
+{
+    const int part = now ? 0 : 1;       // loaded are only whole ones, drawn over any
+    for (int j = (y + (part ? 0 : 15)) / 16; j < 32 && (part ? j * 16 < y + h : j * 16 + 16 <= y + h); j++)
+        for (int i = (x + (part ? 0 : 31)) / 32; i < 32 && (part ? i * 32 < x + w : i * 32 + 32 <= x + w); i++)
+            loaded[j] = now ? loaded[j] | 1u << i : loaded[j] & ~(1u << i);
 }
 
 void polygon(const uint32_t *w, const Exact *exact)
@@ -332,16 +367,23 @@ void polygon(const uint32_t *w, const Exact *exact)
         set_clut(s, uv[0]);
     Exact place[4];
     bool sky = false;
-    const bool world = exact && places_of(points, count, place, sky);
+    bool moves = keeping && exact && points[0]->owner;
+    for (int i = 1; moves && i < count; i++)
+        moves = points[i]->owner == points[0]->owner;
+    const bool world = exact && places_of(points, count, place, sky, moves);
+    moves = moves && world;
     // Beside the picture, as a tenth of all is and more. The sky is looked at all the same, for the colour of the haze; and what is drawn of a
     // shadow or a light may be larger than what the game has.
-    if (world && use_exact && !sky && !s.semi && beside(s, place, count)) {
+    if (world && (use_exact || moves) && !sky && !s.semi && beside(s, place, count, moves)) {
         if (racing && extras.haze && (haze.hills.count || haze.dome.count))
             mix_haze();                 // as set_haze() would at the first one that is not the sky
         return;
     }
-    for (int i = 0; world && use_exact && i < count; i++)
+    for (int i = 0; world && (use_exact || moves) && i < count; i++)
         v[i].exact = place[i];
+    s.whole = moves && !use_exact;
+    s.to_x = (int16_t)sext11(env[E5]), s.to_y = (int16_t)sext11(env[E5] >> 11);
+    s.sky = sky;
     if (world && racing) {
         if (extras.haze)
             set_haze(s, v, place, count, sky);
@@ -355,6 +397,14 @@ void polygon(const uint32_t *w, const Exact *exact)
     s.sharp = !world && count == 4 && v[0].y == v[1].y && v[2].y == v[3].y && v[0].x == v[2].x && v[1].x == v[3].x && v[0].v == v[1].v && v[2].v == v[3].v &&
               v[0].u == v[2].u && v[1].u == v[3].u && std::abs(v[1].u - v[0].u) == std::abs(v[1].x - v[0].x) &&
               std::abs(v[2].v - v[0].v) == std::abs(v[2].y - v[0].y) && is_sharp(s);
+    if (extras.soft_flat && !racing && !(world && use_exact))
+        make_flat(s, v, count);
+    if (moves) {                        // how large it will be is not known yet
+        bool before = true;
+        for (int i = 0; i < count; i++)
+            before = before && v[i].exact.z > 0;
+        return count == 4 && before && !folded(v) ? backend->quad(s, v) : count == 4 ? (backend->triangle(s, v), backend->triangle(s, v + 1)) : backend->triangle(s, v);
+    }
     if (count == 4 && !too_large(v[0], v[1]) && !too_large(v[1], v[2]) && !too_large(v[0], v[2]) && !too_large(v[2], v[3]) && !too_large(v[1], v[3]) &&
         !folded(v))
         return backend->quad(s, v);
@@ -448,7 +498,21 @@ void rectangle(const uint32_t *w)
     if (width == 0 || height == 0)
         return;
     s.sharp = is_sharp(s);
+    if (!textured && !s.semi)
+        mark_loaded(std::max<int>(corner.x, s.clip_x0), std::max<int>(corner.y, s.clip_y0), std::min(corner.x + width, s.clip_x1 + 1) - std::max<int>(corner.x, s.clip_x0),
+                    std::min(corner.y + height, s.clip_y1 + 1) - std::max<int>(corner.y, s.clip_y0), false);
     bool flip_x = textured && (env[E1] >> 12 & 1), flip_y = textured && (env[E1] >> 13 & 1);
+    if (textured && extras.soft_flat && !racing && !flip_x && !flip_y && corner.u + width <= 256 && corner.v + height <= 256) {
+        s.flat = true;
+        GpuVertex v[4] = {corner, corner, corner, corner};
+        for (int i = 0; i < 4; i++) {
+            const int right = i & 1 ? width : 0, down = i >> 1 ? height : 0, u = corner.u + right, t = corner.v + down;
+            v[i].x = (int16_t)(corner.x + right), v[i].y = (int16_t)(corner.y + down);
+            v[i].u = (uint8_t)std::min(u, 255), v[i].v = (uint8_t)std::min(t, 255);
+            v[i].exact = {(float)v[i].x, (float)v[i].y, 65536, (int16_t)((u - v[i].u) * 256 - 128), (int16_t)((t - v[i].v) * 256 - 128)};
+        }
+        return backend->quad(s, v);
+    }
     if (!flip_x && !flip_y)
         return backend->rect(s, corner, width, height);
     // A flipped rectangle: the backend only counts u and v upwards, so it gets one column, row or pixel at a time.
@@ -497,6 +561,8 @@ void upload(const uint32_t *words)
     pixels.resize((size_t)w * h);
     memcpy(pixels.data(), words + 3, pixels.size() * 2);        // the first pixel is in the low half of a word
     remember(x, y, w, h, pixels.data());
+    if (!racing)
+        mark_loaded(x, y, w, h, true);
     if (!(env[E6] & 3))
         return backend->upload(x, y, w, h, pixels.data());
     for (int row = 0; row < h; row++)
@@ -530,7 +596,7 @@ void fill(const uint32_t *words)
     int x = (int)(words[1] & 0x3F0), y = (int)(words[1] >> 16 & 0x1FF);
     int w = (int)(((words[2] & 0x3FF) + 15) & ~15u), h = (int)(words[2] >> 16 & 0x1FF);
     if (w && h)
-        backend->fill(x, y, w, h, colour);
+        mark_loaded(x, y, w, h, false), backend->fill(x, y, w, h, colour);
 }
 
 // Runs the command at w if all of it is among the n words; gives the number of words it took, or 0.
@@ -611,7 +677,7 @@ const uint8_t *list_host(uint32_t address)
 }
 
 // Whether polygons are to know how deep they lie
-static bool wants_depth() { return use_exact || extras.haze || extras.soft_lights; }
+static bool wants_depth() { return use_exact || fast || extras.haze || extras.soft_lights; }
 
 // A wide picture needs the points too: by them the world is told from what is flat.
 static void points_wanted()
@@ -637,8 +703,21 @@ GpuBackend *gpu_backend() { return backend; }
 
 void gpu_exact(bool on)
 {
-    use_exact = gte_fine = on;
+    use_exact = on;
+    gte_fine = use_exact || fast;
     points_wanted();
+}
+void gpu_fast(bool on)
+{
+    fast = on;
+    gte_fine = use_exact || fast;
+    points_wanted();
+}
+void gpu_keep(bool on, float more)
+{
+    keeping = on;
+    wider = on ? more : 1;
+    gpu_wide_view();
 }
 void gpu_extras(const GpuExtras &e)
 {
@@ -841,14 +920,25 @@ void gpu_wide(float width)
     wide = std::min(std::max(width, 0.25f), 1.0f);         // the window may change in the middle of a view: the GTE learns of it at the next
     points_wanted();
 }
-void gpu_wide_view(bool mirror) { gte_width = racing && !mirror ? (int)lroundf(wide * 4096) : 4096; }
+void gpu_wide_view(bool mirror) { gte_width = racing && !mirror ? (int)lroundf(wide / wider * 4096) : 4096; }
 void gpu_wide_race(bool on)
 {
     racing = on;
+    memset(loaded, 0, sizeof loaded);
     if (on && backend)
         backend->race();
     haze.known = false, haze.hills = haze.dome = {};
     gpu_wide_view();
+}
+bool gpu_is_photo(const GpuDisplay &d)
+{
+    if (racing || d.rgb24)
+        return false;
+    int all = 0, of = 0;
+    for (int j = std::max(d.y, 0) / 16; j < 32 && j * 16 < d.y + d.h; j++)
+        for (int i = std::max(d.x, 0) / 32; i < 32 && i * 32 < d.x + d.w; i++)
+            all++, of += loaded[j] >> i & 1;
+    return of * 2 > all;
 }
 float gpu_picture_width(const GpuDisplay &d)
 {

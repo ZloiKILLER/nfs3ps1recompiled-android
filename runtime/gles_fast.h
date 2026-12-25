@@ -5,6 +5,7 @@
 //    in one look at the texture; else the shader takes eight, each after some arithmetic.
 //  - What of a race's picture will be covered is not painted (Depth). The game paints from the far to the near, everything over everything: near
 //    half of what it paints is not seen in the end.
+// And with true depth (Layer) a race's world is not painted in the game's order alone, which puts each polygon before or behind another as a whole.
 // Include a GL header before it.
 #pragma once
 #include "gles_common.h"
@@ -79,6 +80,7 @@ template <class T> struct Row {
 // Numbers of 16 bits say which vertices make a triangle. What waits is drawn once there are this many vertices: a single primitive may still add
 // 32768, a rectangle of 1024 x 512 in pieces of 8 x 8.
 constexpr size_t MOST_VERTICES = 30000;
+constexpr size_t MOST_EXACT = 56000;    // if the next one has exact points: that has a few corners only
 
 template <class Vertex, class Batch> struct Pile {
     Row<Vertex> vertices;
@@ -109,17 +111,35 @@ template <class Vertex, class Batch> struct Pile {
     }
 };
 
-// The numbers of both for one buffer: the solid ones turned round, from the last to the first, and the others, whose vertices come after theirs.
-template <class P> void order_of(const P &solids, const P &rest, std::vector<uint16_t> &to)
+// A part of what waits. In the first there is no true depth, see Depth. Each of the others is a view of the world, and what is flat and comes after
+// it. There every sample first gets the depth of what is nearest, by all that is not seen through. Then all is painted as the game has it, the solid
+// ones before the rest, but where something is farther than that by more than a hand's breadth: what lies on the road or on a car is hardly farther
+// than the thing itself, and so the game's order still says which of those is seen.
+// The cars are never with the solid ones: a wheel lies just behind the body, and the game's order is right there. And a view may have several parts:
+// solid ones that come after a shadow or smoke, which may be much farther than what they are seen on, are not to be painted before it. The depths
+// are there once, for all the parts.
+struct Layer {
+    bool real = false, goes_on = false;         // goes_on: a further part of the view before it
+    Box clip = {0, 0, 0, 0};                    // what a view is known by
+    float width = 1, still = 0;
+    size_t solids = 0, rest = 0, fronts = 0;    // where its batches begin
+};
+
+// The numbers of all for one buffer: the solid ones, those of the first layer without true depth turned round, from the last to the first; the
+// others, whose vertices come after theirs; and those of the others that are not seen through.
+template <class P> void order_of(const P &solids, size_t turned, const P &rest, const P &fronts, std::vector<uint16_t> &to)
 {
-    const size_t n = solids.order.size(), m = rest.order.size();
-    to.resize(n + m);
-    for (size_t i = 0; i < n; i += 3)
+    const size_t n = solids.order.size(), m = rest.order.size(), f = fronts.order.size();
+    to.resize(n + m + f);
+    for (size_t i = 0; i < turned; i += 3)
         for (size_t k = 0; k < 3; k++)
-            to[n - 3 - i + k] = solids.order.at[i + k];
+            to[turned - 3 - i + k] = solids.order.at[i + k];
+    std::copy(solids.order.at + turned, solids.order.at + n, to.begin() + std::ptrdiff_t(turned));
     const uint16_t after = uint16_t(solids.vertices.size());
     for (size_t i = 0; i < m; i++)
         to[n + i] = uint16_t(rest.order.at[i] + after);
+    for (size_t i = 0; i < f; i++)
+        to[n + m + i] = uint16_t(fronts.order.at[i] + after);
 }
 
 // ---- what is hidden -----------------------------------------------------------------
@@ -133,10 +153,31 @@ struct Depth {
     bool on = false;
     Storage storage = nullptr;          // for several samples a pixel
     Discard discard = nullptr;          // the depths are of no use after the draws: then a chip with tiles never writes them to memory
+    bool fine = false;                  // 24 bits; else 16
     static constexpr int MOST = 32000;  // numbers: 16 bits, two steps for each
     // As gl_Position.z / w: for the solid one with this number, or for the others that come after it. Those are one step nearer, never at the same
     // depth and never at the near plane: there the chip's rounding would decide.
     static float at(int number, bool solid) { return float(number * 2 + !solid) * (2.0f / 65535) - 1; }
+
+    // True depth, also as gl_Position.z / w: it goes with 1 / z, so it is right all over a polygon by what it is at the corners. z as in Exact, 64 a
+    // metre. What is painted is taken for nearer than it is, or the nearest for farther, by a share of its depth, but no more than so much and a
+    // smaller share. The start line lies 2 to 4 cm under the road, tyre marks up to 30. The game's shadows lie deeper, the glow around a lamp stands
+    // in the middle of the car, and smoke is flat pictures that stand half in the road.
+    struct Slack {
+        float share, most, more;
+        float at(float z) const { return std::min(z * share, most + z * more); }
+    };
+    static constexpr Slack NEAREST = {0.015f, 8, 0.0012f}, NONE = {0, 0, 0}, MARK = {0.02f, 20, 0.002f}, SHADOW = {0.1f, 26, 0.04f}, GLOW = {0.25f, 96, 0.02f},
+                           SMOKE = {0.3f, 256, 0};
+    static constexpr float SKY = -1 + 1e-5f, FLAT = 0.99f;      // behind all, and over all
+    float front() const { return fine ? 8.0f : 16.0f; }         // nothing is nearer than half of this
+    float real(float z, const Slack &s) const { return std::min(front() / (z - s.at(z)) - 1, 0.98f); }
+    static const Slack &slack(const GpuStyle &s, float least, float most)
+    {
+        static constexpr Slack all[] = {NONE, MARK, SHADOW, GLOW, SMOKE};
+        return all[!s.semi ? 0 : s.blend == 2 ? 2 : !s.textured ? 3 : most <= least * 1.002f ? 4 : s.blend == 1 ? 0 : 1];     // 1: the light on a car
+    }
+    static bool wide(const GpuStyle &s, float least, float most) { return s.semi && (s.blend == 2 || !s.textured || most <= least * 1.002f); }
 
     static Depth find(const Multisample &several)
     {
@@ -153,19 +194,30 @@ struct Depth {
         if (several.attach)
             d.storage = reinterpret_cast<Storage>(eglGetProcAddress(several.img ? "glRenderbufferStorageMultisampleIMG" : "glRenderbufferStorageMultisampleEXT"));
         d.on = !several.attach || d.storage;
+        d.fine = (version && strstr(version, "OpenGL ES 3")) || (all && strstr(all, "GL_OES_depth24"));
         return d;
     }
 
     // Gives the framebuffer that is bound a buffer for depths; 0 if it cannot be drawn into then.
-    GLuint attach(int w, int h, GLsizei samples) const
+    GLuint attach(int w, int h, GLsizei samples)
+    {
+        if (fine) {
+            if (const GLuint b = attach(w, h, samples, 0x81A6))         // GL_DEPTH_COMPONENT24
+                return b;
+            while (glGetError() != GL_NO_ERROR) {}
+            fine = false;
+        }
+        return attach(w, h, samples, GL_DEPTH_COMPONENT16);
+    }
+    GLuint attach(int w, int h, GLsizei samples, GLenum format) const
     {
         GLuint b = 0;
         glGenRenderbuffers(1, &b);
         glBindRenderbuffer(GL_RENDERBUFFER, b);
         if (samples)
-            storage(GL_RENDERBUFFER, samples, GL_DEPTH_COMPONENT16, w, h);
+            storage(GL_RENDERBUFFER, samples, format, w, h);
         else
-            glRenderbufferStorage(GL_RENDERBUFFER, GL_DEPTH_COMPONENT16, w, h);
+            glRenderbufferStorage(GL_RENDERBUFFER, format, w, h);
         glFramebufferRenderbuffer(GL_FRAMEBUFFER, GL_DEPTH_ATTACHMENT, GL_RENDERBUFFER, b);
         glBindRenderbuffer(GL_RENDERBUFFER, 0);
         if (glCheckFramebufferStatus(GL_FRAMEBUFFER) == GL_FRAMEBUFFER_COMPLETE)
@@ -183,7 +235,7 @@ struct Depth {
     }
 
     // Tried out on a small picture, as with smooth edges: a driver that has all of it may still draw wrong. The caller has set the plain state.
-    bool works(const Multisample &several) const
+    bool works(const Multisample &several)
     {
         constexpr int SIZE = 64;
         const char *const name[] = {"a_pos", nullptr};
@@ -251,7 +303,51 @@ struct Depth {
     }
     // And before the others
     static void others() { glDepthMask(GL_FALSE); }
+
+    // True depth: first what is nearest, without colours and a little farther than it is (BACK_GLSL); then all of it.
+    static void begin_nearest(bool again)
+    {
+        glDepthMask(GL_TRUE);
+        if (again) {                    // another view has been here
+            glDisable(GL_SCISSOR_TEST);
+            glClear(GL_DEPTH_BUFFER_BIT);
+            glEnable(GL_SCISSOR_TEST);
+        }
+        glDepthFunc(GL_GEQUAL);
+        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+    }
+    static void end_nearest()
+    {
+        glDepthMask(GL_FALSE);
+        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+    }
 };
+
+// For the vertex shaders: Depth::real() of what is as much farther as Depth::NEAREST says. u_back: 0, or Depth::front()
+const char *const BACK_GLSL = R"(
+uniform highp float u_back;
+highp float deep()
+{
+    highp float z = a_pos.z * 65536.0;
+    return u_back > 0.0 ? min(u_back / (z + min(z * 0.015, 8.0 + z * 0.0012)) - 1.0, 0.98) : a_pos.w;
+}
+)";
+
+// For the solid ones of a view: only where they are. The place is reckoned as in the shaders that paint them, to come out the same.
+const char *const COVER_VS = R"(
+attribute vec4 a_pos;
+uniform vec2 u_size;
+uniform vec2 u_squeeze;
+invariant gl_Position;
+BACK_HERE
+void main()
+{
+    vec2 at = vec2(a_pos.x * u_squeeze.x + u_squeeze.y, a_pos.y);
+    gl_Position = vec4((at / u_size * 2.0 - 1.0) * a_pos.z, deep() * a_pos.z, a_pos.z);
+}
+)";
+inline std::string with_back(std::string shader) { return shader.replace(shader.find("BACK_HERE"), strlen("BACK_HERE"), BACK_GLSL); }
+const char *const COVER_FS = "precision mediump float; void main() { gl_FragColor = vec4(0.0); }";
 
 // A target for one of the two pictures that the game draws by turns. It begins when such a picture gets one colour. While it
 // is live it is the newest side: all its cells count as drawn, and whoever wants them in `picture` or in vram has it put there first, by land().
@@ -274,6 +370,17 @@ struct FastGles : GlesBackend {
     Multisample several;                // how to draw with several samples a pixel
     Depth hidden;                       // how to leave out what is hidden
     int number = 0;                     // of the last solid one that waits
+    std::vector<Layer> layers;          // of what waits
+    bool real = false;                  // the primitive that is being made has true depth
+    float depth_now = 0;                // and else this one
+    float least_now = 0, most_now = 0;  // its depths, see depths_of()
+    float reach_now = 0;                // and how large it is, in the same units
+    Depth::Slack slack_now = Depth::NONE;
+    int parts = 0;                      // of the last view
+    bool parted = false;                // the next solid one is to begin another
+    static constexpr int MOST_PARTS = 40, MOST_SMOKY = 16;
+    GLuint cover_program = 0;
+    GLint cover_squeeze = -1;
     GLuint smooth_fbo = 0;              // the picture again, for drawing with several samples a pixel; 0 without smooth edges
     GLuint readies = 0;                 // 0: there are none
     int ready_size = READY_SMALL;
@@ -289,6 +396,109 @@ struct FastGles : GlesBackend {
     virtual void into_picture(const Box &b) = 0;                // the picture of all VRAM is to have the newest there
     virtual void whole_drawn(const Box &b) = 0;                 // the picture is the newer side in all of it now
     virtual bool fetch(const Box &b, bool texels) = 0;          // vram is to have the newest there; false if it cannot. texels: else a CLUT
+
+    // As gl_Position.z / w of a corner of it; z as in Exact
+    float depth_of(float z) const { return real ? hidden.real(z, slack_now) : depth_now; }
+
+    // Before begin(), of what has exact points
+    void depths_of(const GpuVertex *v, int count)
+    {
+        least_now = most_now = v[0].exact.z;
+        for (int i = 1; i < count; i++)
+            least_now = std::min(least_now, v[i].exact.z), most_now = std::max(most_now, v[i].exact.z);
+        float across = 0;
+        for (int i = 1; i < count; i++)
+            across = std::max(across, std::max(std::fabs(v[i].exact.x - v[0].exact.x), std::fabs(v[i].exact.y - v[0].exact.y)));
+        reach_now = across * least_now / 256;       // 256: about what the game's lens is, in pixels
+    }
+
+    // The layer for a primitive that is to be drawn into a target with depths; close_all() is asked to close the batches if a new one begins.
+    // solid: it may go with the solid ones. Returns whether it is to.
+    template <class P, class C> bool into_layer(const GpuStyle &s, bool exact, bool solid, const Box &clip, float width, float still, const P &solids, const P &rest, const P &fronts, C close_all)
+    {
+        const bool view = exact && !s.flat && g_true_depth;
+        const bool same = !layers.empty() && layers.back().real && !memcmp(&layers.back().clip, &clip, sizeof clip) && layers.back().width == width && layers.back().still == still;
+        if (layers.empty() || (view && !same)) {
+            close_all();
+            layers.push_back({view, false, clip, width, still, solids.batches.size(), rest.batches.size(), fronts.batches.size()});
+            parts = 0, parted = false;
+        }
+        real = view && !s.sky;
+        if (!in_view())
+            return solid && g_skip_hidden;
+        // The sky's parts lie over one another as the game has them. The cars' textures are in the lower half of VRAM and the track's in the upper one.
+        solid = solid && real && s.page_y < 256;
+        if (solid && parted) {
+            close_all();
+            layers.push_back({true, true, clip, width, still, solids.batches.size(), rest.batches.size(), fronts.batches.size()});
+            parts++, parted = false;
+        }
+        slack_now = Depth::slack(s, least_now, most_now);
+        if (s.semi && !s.textured)
+            slack_now.most = std::max(slack_now.most, reach_now);       // a street lamp's glow is as large as a house, and stands beside a wall
+        parted |= real && Depth::wide(s, least_now, most_now) && parts < (s.blend == 2 ? MOST_PARTS : MOST_SMOKY);
+        return solid;
+    }
+    bool in_view() const { return !layers.empty() && layers.back().real; }
+    // Of what has no true depth
+    float depth_without(bool sky, bool solid) const { return !in_view() ? Depth::at(number, solid) : sky ? Depth::SKY : Depth::FLAT; }
+
+    // Draws all that waits from the buffer that order_of() has made the numbers for:
+    //   to(state)                  binds the target
+    //   use(state)                 the state and the program for a batch, false if nothing of it is seen
+    //   cover(state)               the same with the program for what is only to give its depth
+    //   draw(first, count)         some of the numbers
+    //   others(batch, first)       draws one of `rest`
+    //   front(batch, first)        gives the depths of one of `fronts`
+    template <class P> size_t turned(const P &solids) const
+    {
+        if (layers.empty())
+            return solids.order.size();
+        return layers[0].real ? 0 : layers.size() > 1 && layers[1].solids < solids.batches.size() ? solids.batches[layers[1].solids].first : solids.order.size();
+    }
+    template <class P, class To, class Use, class Cover, class Draw, class Others, class Front>
+    void draw_layers(const P &solids, const P &rest, const P &fronts, To to, Use use, Cover cover, Draw draw, Others others, Front front)
+    {
+        const size_t after = solids.order.size(), last = after + rest.order.size(), backwards = turned(solids);
+        if (layers.empty())
+            layers.push_back(Layer());
+        for (size_t k = 0; k < layers.size(); k++) {
+            const Layer &l = layers[k];
+            const bool ends = k + 1 == layers.size();
+            const size_t solids_end = ends ? solids.batches.size() : layers[k + 1].solids, rest_end = ends ? rest.batches.size() : layers[k + 1].rest;
+            size_t whole = k + 1;               // the end of its view
+            while (whole < layers.size() && layers[whole].goes_on)
+                whole++;
+            const size_t covers_end = whole == layers.size() ? solids.batches.size() : layers[whole].solids, fronts_end = whole == layers.size() ? fronts.batches.size() : layers[whole].fronts;
+            if (l.solids == solids_end && l.rest == rest_end && (l.goes_on || whole == k + 1))
+                continue;
+            // All that waits is for one target if that has depths; see `elsewhere` in the backends.
+            const auto &state = l.solids < covers_end ? solids.batches[l.solids].state : rest.batches[l.rest].state;
+            to(state);
+            if (!l.real) {
+                for (size_t i = solids_end; i-- > l.solids;)
+                    if (use(solids.batches[i].state))
+                        draw(backwards - solids.batches[i].first - solids.batches[i].count, solids.batches[i].count);
+                if (state.stage >= 0 && stages[state.stage].depth)
+                    Depth::others();
+            } else {
+                if (!l.goes_on) {
+                    Depth::begin_nearest(k > 0);
+                    if (l.solids < covers_end && cover(state))
+                        draw(solids.batches[l.solids].first, solids.batches[covers_end - 1].first + solids.batches[covers_end - 1].count - solids.batches[l.solids].first);
+                    for (size_t i = l.fronts; i < fronts_end; i++)
+                        front(fronts.batches[i], last + fronts.batches[i].first);
+                    Depth::end_nearest();
+                }
+                for (size_t i = l.solids; i < solids_end; i++)
+                    if (use(solids.batches[i].state))
+                        draw(solids.batches[i].first, solids.batches[i].count);
+            }
+            for (size_t i = l.rest; i < rest_end; i++)
+                others(rest.batches[i], after + rest.batches[i].first);
+        }
+        layers.clear();
+    }
 
     // vram has something new there.
     void written(const Box &b)
@@ -504,6 +714,24 @@ struct FastGles : GlesBackend {
         wrapped(s.page_x + (u0 >> shift), s.page_y + v0, (u1 >> shift) - (u0 >> shift) + 1, v1 - v0 + 1,
                 [&](int px, int py, int pw, int ph, int, int) { f(Box{px, py, px + pw, py + ph}); });
     }
+    std::vector<uint8_t> bytes;
+
+    // A picture of a movie, 3 bytes a pixel, from vram into the bound texture
+    void movie_picture(const GpuDisplay &d)
+    {
+        const int w = std::min(d.w, VRAM_W), h = std::min(d.h, VRAM_H);
+        bytes.resize(size_t(w) * h * 4);
+        uint8_t *to = bytes.data();
+        for (int y = 0; y < h; y++) {
+            const uint16_t *line = &vram[size_t((d.y + y) & (VRAM_H - 1)) * VRAM_W];
+            auto byte = [&](int n) { return uint8_t(line[(d.x + n / 2) & (VRAM_W - 1)] >> (n % 2 * 8)); };
+            for (int x = 0; x < w; x++, to += 4)
+                to[0] = byte(x * 3), to[1] = byte(x * 3 + 1), to[2] = byte(x * 3 + 2), to[3] = 255;
+        }
+        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
+        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, bytes.data());
+    }
+
     // ---- smooth textures made ready ------------------------------------------------
     // The part of a texture page that polygons have shown so far with one CLUT and one texture window, in colours. All that lies on a page with other
     // CLUTs is there, too, as nonsense, but no polygon looks at it: the places at its corners are the middles of its own outermost texels, so the
@@ -567,6 +795,8 @@ struct FastGles : GlesBackend {
     // Has the texels of t. nullptr: it has to be drawn from the texture as it is in VRAM.
     const Ready *make_ready(const GpuStyle &s, const GpuTexels &t)
     {
+        if (s.flat)
+            return nullptr;             // its corners are half a texel beyond those middles
         if (t.u1 > 255 || t.v1 > 255 || t.u0 < 0 || t.v0 < 0)
             return nullptr;
         const bool direct15 = s.depth == 2;
@@ -759,13 +989,22 @@ struct FastGles : GlesBackend {
     void find_hidden()
     {
         hidden = Depth();
-        if (!g_skip_hidden)
+        if (!g_skip_hidden && !g_true_depth)
             return;
         const Multisample &how = smooth_fbo ? several : Multisample();
         hidden = Depth::find(how);
         plain();
         hidden.on = hidden.on && hidden.works(how);
-        port_log("gpu_gles: what is hidden is %s", hidden.on ? "left out" : "drawn all the same: the chip's depths do not work");
+        const char *const name[] = {"a_pos", nullptr};
+        if (hidden.on && g_true_depth) {
+            cover_program = gles_program(with_back(COVER_VS).c_str(), COVER_FS, "cover", name);
+            hidden.on = cover_program;
+            glUseProgram(cover_program);
+            cover_squeeze = glGetUniformLocation(cover_program, "u_squeeze");
+            glUniform1f(glGetUniformLocation(cover_program, "u_back"), hidden.front());
+            glUniform2f(glGetUniformLocation(cover_program, "u_size"), float(VRAM_W * scale), float(VRAM_H * scale));
+        }
+        port_log("gpu_gles: what is hidden is %s", hidden.on ? g_true_depth ? "left out by its true depth" : "left out" : "drawn all the same: the chip's depths do not work");
     }
     // For create(): nothing is anywhere yet
     void start_anew()
@@ -775,14 +1014,18 @@ struct FastGles : GlesBackend {
         written({0, 0, VRAM_W, VRAM_H});
         no_stages = false;
         number = 0;
+        layers.clear();
         answers.assign(ANSWERS, Answer());
         forget_ready();
     }
     // For destroy()
     void drop_all(bool context_alive)
     {
-        if (context_alive)
+        if (context_alive) {
             glDeleteTextures(1, &readies);
+            glDeleteProgram(cover_program);
+        }
+        cover_program = 0;
         readies = 0, since_full = SOON;
         for (Stage &s : stages)
             drop(s, context_alive);

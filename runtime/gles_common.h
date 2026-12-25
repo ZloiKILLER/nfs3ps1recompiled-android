@@ -9,6 +9,7 @@
 #include <cstring>
 #include <vector>
 
+#include "fps.h"
 #include "gpu_gles.h"
 #include "port.h"
 
@@ -252,6 +253,199 @@ struct Television {
     }
 };
 
+// ---- movies and photos -------------------------------------------------------------------
+inline GLuint gles_program(const char *vs, const char *fs, const char *name, const char *const *attributes = nullptr);
+inline GLuint gles_framebuffer(GLuint t);
+
+// A picture that has no more than the PS1's pixels, several times as large and smooth: by Catmull and Rom's curves, which leave it sharper than the
+// chip's own filter does. It goes into a texture, and that to the window as any other picture. Shaders of GLES 2, which a context of GLES 3 has too.
+struct Enlarged {
+    static constexpr const char *VS = R"(
+attribute vec2 a_corner;    // 0 to 1
+uniform vec4 u_part;        // of the texture: where it begins, and how large it is
+varying highp vec2 v_at;
+void main()
+{
+    v_at = u_part.xy + a_corner * u_part.zw;
+    gl_Position = vec4(a_corner * 2.0 - 1.0, 0.0, 1.0);
+}
+)";
+    static constexpr const char *COPY_FS = R"(
+precision mediump float;
+uniform sampler2D u_texture;
+varying highp vec2 v_at;
+void main()
+{
+    gl_FragColor = vec4(texture2D(u_texture, v_at).rgb, 1.0);
+}
+)";
+    // 16 texels with 9 looks: the two in the middle of a line are one, at the place between them that gives their shares
+    static constexpr const char *CURVES_FS = R"(
+precision highp float;
+uniform mediump sampler2D u_texture;
+uniform vec2 u_size;
+uniform float u_gain;
+varying highp vec2 v_at;
+void main()
+{
+    vec2 p = v_at * u_size;
+    vec2 c = floor(p - 0.5) + 0.5;
+    vec2 f = p - c;
+    vec2 w0 = f * (f * (1.0 - 0.5 * f) - 0.5);
+    vec2 w1 = 1.0 + f * f * (1.5 * f - 2.5);
+    vec2 w2 = f * (0.5 + f * (2.0 - 1.5 * f));
+    vec2 w3 = f * f * (0.5 * f - 0.5);
+    vec2 w = w1 + w2;
+    vec2 a = (c - 1.0) / u_size;
+    vec2 b = (c + w2 / w) / u_size;
+    vec2 d = (c + 2.0) / u_size;
+    vec3 sum = (texture2D(u_texture, a).rgb * w0.x + texture2D(u_texture, vec2(b.x, a.y)).rgb * w.x + texture2D(u_texture, vec2(d.x, a.y)).rgb * w3.x) * w0.y;
+    sum += (texture2D(u_texture, vec2(a.x, b.y)).rgb * w0.x + texture2D(u_texture, b).rgb * w.x + texture2D(u_texture, vec2(d.x, b.y)).rgb * w3.x) * w.y;
+    sum += (texture2D(u_texture, vec2(a.x, d.y)).rgb * w0.x + texture2D(u_texture, vec2(b.x, d.y)).rgb * w.x + texture2D(u_texture, d).rgb * w3.x) * w3.y;
+    gl_FragColor = vec4(clamp(sum * u_gain, 0.0, 1.0), 1.0);
+}
+)";
+
+    GLuint small = 0, small_fbo = 0, large = 0, large_fbo = 0, copy = 0, curves = 0;
+    int w = 0, h = 0, times = 0;
+    bool fails = false;
+
+    // Has the textures for a picture of this size and a window so high. false: it cannot be done.
+    bool fits(int new_w, int new_h, int window_h)
+    {
+        GLint largest = 0;
+        glGetIntegerv(GL_MAX_TEXTURE_SIZE, &largest);
+        const int wanted = std::min({std::max((window_h + new_h - 1) / new_h, 1), MAX_SCALE, int(largest) / std::max(new_w, new_h)});
+        if (fails || wanted < 1)
+            return false;
+        if (new_w == w && new_h == h && wanted == times)
+            return true;
+        if (!copy) {
+            const char *const names[] = {"a_corner", nullptr};
+            copy = gles_program(VS, COPY_FS, "copy a photo", names), curves = gles_program(VS, CURVES_FS, "enlarge", names);
+        }
+        forget_pictures();
+        w = new_w, h = new_h, times = wanted;
+        const auto make = [](int across, int down) {
+            GLuint t = 0;
+            glActiveTexture(GL_TEXTURE0);
+            glGenTextures(1, &t);
+            glBindTexture(GL_TEXTURE_2D, t);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, across, down, 0, GL_RGBA, GL_UNSIGNED_BYTE, nullptr);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_LINEAR);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+            return t;
+        };
+        small = make(w, h), large = make(w * times, h * times);
+        small_fbo = gles_framebuffer(small), large_fbo = gles_framebuffer(large);
+        fails = !copy || !curves || !small_fbo || !large_fbo;
+        if (fails)
+            port_log("gpu_gles: movies and photos are not smoothed");
+        return !fails;
+    }
+
+    // A part of a texture into the small one; corners() draws a quad of 0 to 1 with attribute 0
+    template <class F> void take(GLuint from, const float part[4], F corners)
+    {
+        glBindFramebuffer(GL_FRAMEBUFFER, small_fbo);
+        glViewport(0, 0, w, h);
+        glUseProgram(copy);
+        run(copy, from, part, corners);
+    }
+
+    // The small one into the large one
+    template <class F> void enlarge(float gain, F corners)
+    {
+        const float whole[4] = {0, 0, 1, 1};
+        glBindFramebuffer(GL_FRAMEBUFFER, large_fbo);
+        glViewport(0, 0, w * times, h * times);
+        glUseProgram(curves);
+        glUniform2f(glGetUniformLocation(curves, "u_size"), float(w), float(h));
+        glUniform1f(glGetUniformLocation(curves, "u_gain"), gain);
+        run(curves, small, whole, corners);
+    }
+
+    template <class F> static void run(GLuint program, GLuint from, const float part[4], F corners)
+    {
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, from);
+        glUniform1i(glGetUniformLocation(program, "u_texture"), 0);
+        glUniform4fv(glGetUniformLocation(program, "u_part"), 1, part);
+        corners();
+    }
+
+    void forget_pictures()
+    {
+        const GLuint fbos[2] = {small_fbo, large_fbo}, textures[2] = {small, large};
+        glDeleteFramebuffers(2, fbos);
+        glDeleteTextures(2, textures);
+        small = small_fbo = large = large_fbo = 0;
+        w = h = times = 0;
+    }
+
+    void destroy(bool context_alive)
+    {
+        if (context_alive) {
+            forget_pictures();
+            glDeleteProgram(copy);
+            glDeleteProgram(curves);
+        }
+        *this = Enlarged();
+    }
+};
+
+// The number of fps.h over the finished picture: at the window's upper edge, in the middle, clear of the instruments and the touch buttons
+struct FpsPlate {
+    int fps = -1;                   // what is to be shown; -1: nothing
+    GLuint program = 0, texture = 0;
+    int drawn = -1;
+    bool fails = false;
+
+    template <class F> void draw(int window_w, int window_h, F corners)
+    {
+        if (fps < 0 || fails)
+            return;
+        if (!program) {
+            const char *const names[] = {"a_corner", nullptr};
+            program = gles_program(Enlarged::VS, Enlarged::COPY_FS, "the frame rate", names);
+            fails = !program;
+            if (fails)
+                return;
+            glGenTextures(1, &texture);
+        }
+        glActiveTexture(GL_TEXTURE0);
+        glBindTexture(GL_TEXTURE_2D, texture);
+        if (fps != drawn) {
+            uint8_t plate[FPS_W * FPS_H * 4];
+            fps_plate(drawn = fps, plate);
+            glPixelStorei(GL_UNPACK_ALIGNMENT, 4);
+            glTexImage2D(GL_TEXTURE_2D, 0, GL_RGBA, FPS_W, FPS_H, 0, GL_RGBA, GL_UNSIGNED_BYTE, plate);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MIN_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_MAG_FILTER, GL_NEAREST);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_CLAMP_TO_EDGE);
+            glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_CLAMP_TO_EDGE);
+        }
+        const int times = std::max(1, window_h / 240), w = FPS_W * times, h = FPS_H * times;
+        const float whole[4] = {0, 1, 1, -1};       // its top row is the first one
+        glViewport((window_w - w) / 2, window_h - h, w, h);
+        glUseProgram(program);
+        Enlarged::run(program, texture, whole, corners);
+    }
+
+    void destroy(bool context_alive)
+    {
+        if (context_alive) {
+            glDeleteProgram(program);
+            glDeleteTextures(1, &texture);
+        }
+        const int was = fps;
+        *this = FpsPlate();
+        fps = was;
+    }
+};
+
 struct GlesBackend : GpuBackend {
     int scale = 1;
     GpuBetter better;               // as it was asked for
@@ -259,6 +453,8 @@ struct GlesBackend : GpuBackend {
     bool stretch = false;
     GpuDisplay last = {};
     Television television;
+    Enlarged enlarged;
+    FpsPlate plate;
     std::vector<uint16_t> saved;    // VRAM while the application is away
     // Opaque and semi-transparent primitives in one draw: the result is the same but for bit 15 of what is drawn. Ends till the next race when somebody
     // asks for that: checks the mask, or looks at what was drawn as a texture.
@@ -325,6 +521,7 @@ GlesBackend *gpu_gles2_new();
 extern int g_highest_scale;             // see gpu_gles_pretend
 extern bool g_snapshot_fits, g_few_bits;
 extern bool g_skip_hidden;             // see gpu_gles_skip_hidden
+extern bool g_true_depth;              // see gpu_gles_true_depth
 
 struct Box {
     int x0, y0, x1, y1;         // x1, y1 are past the end
@@ -387,7 +584,7 @@ template <class F> void line_pixels(const GpuVertex &a, const GpuVertex &b, F f)
 }
 
 // attributes: names for the places 0, 1, ... of GLES 2 shaders, which cannot say them themselves; ends with nullptr
-inline GLuint gles_program(const char *vs, const char *fs, const char *name, const char *const *attributes = nullptr)
+inline GLuint gles_program(const char *vs, const char *fs, const char *name, const char *const *attributes)
 {
     auto compile = [&](GLenum type, const char *source) {
         GLuint shader = glCreateShader(type);

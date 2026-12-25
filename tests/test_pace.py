@@ -72,6 +72,57 @@ def test_hard_work():
         assert sum(n != 2 for n in stays[1200:]) == 0
 
 
-@pytest.mark.parametrize("hertz", [60, 90, 144])
-def test_other_screens_are_left_alone(hertz):
-    assert played(hertz, paced=1) == played(hertz, paced=0)
+def turns(stays):
+    """How many different ways there are for five in a row: two and three refreshes by the same turns, or one now and then."""
+    return len(set(zip(stays, stays[1:], stays[2:], stays[3:], stays[4:])))
+
+
+@pytest.mark.parametrize("hertz,ways", [(75, 4), (90, 2), (144, 5), (165, 4)])
+def test_sixty_where_it_does_not_fit(hertz, ways):
+    """60 pictures a second on such a screen cannot be even, but they always take the same turns."""
+    for part in PARTS[::3]:
+        stays, wait = played(hertz, part, drift=-3000, late=40, work=5)
+        assert turns(stays[1200:]) == ways and wait < 30, part
+    assert turns(played(hertz, drift=-3000, late=40, work=5, paced=0)[0][1200:]) > ways
+
+
+@pytest.mark.parametrize("hertz", [72, 90, 144, 165, 240])
+def test_a_picture_for_each_refresh(hertz):
+    for part in PARTS[::3]:
+        stays, wait = played(hertz, part, drift=-3000, work=5 if hertz < 200 else 3, halves=0, places=4)
+        assert set(stays[1200:]) == {1} and wait < 35, part
+    assert set(played(hertz, drift=-3000, work=5, halves=0, places=4, paced=0)[0][1200:]) != {1}
+
+
+def test_sixty_hertz():
+    """There only the length of the beat is changed: the pictures are to come as soon as before."""
+    for part in PARTS[::3]:
+        (stays, wait), (before, waited) = [played(60, part, drift=-3000, paced=paced) for paced in (1, 0)]
+        assert set(stays[1200:]) == {1} != set(before[1200:]) and wait < waited + 9
+
+
+def kept(hertz, *parts):
+    out = subprocess.run([str(BUILD / "pace_run.exe"), "keep", *map(str, (hertz, *parts))], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30, check=True)
+    return [int(n) for n in out.stdout.split()]
+
+
+def test_a_phone_that_keeps_up_shows_all():
+    assert set(kept(144, 300, 6)) == set(kept(120, 300, 7.5)) == set(kept(90, 300, 10)) == {1}
+
+
+@pytest.mark.parametrize("hertz,ms,every", [(144, 9, 2), (144, 16, 3), (120, 10, 2), (90, 14, 2), (165, 7, 2)])
+def test_a_phone_that_does_not_is_even_at_a_lower_rate(hertz, ms, every):
+    """It tries the faster one now and then, but ever less often."""
+    seconds = kept(hertz, 1200, ms)
+    assert sum(n != every for n in seconds[10:]) < 40
+    assert set(seconds[-200:]) <= {every, every - 1}
+
+
+def test_not_below_forty():
+    assert max(kept(60, 200, 30)) == 1 and max(kept(90, 200, 40)) == 2 and max(kept(144, 200, 60)) == 3
+
+
+def test_it_comes_back():
+    """A hot minute, and then there is time again."""
+    seconds = kept(120, 60, 6, 60, 11, 300, 6)
+    assert set(seconds[:58]) == {1} and seconds[100] == 2 and set(seconds[-120:]) == {1}

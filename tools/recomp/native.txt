@@ -95,3 +95,6 @@
 # between two steps of the race: the cars go on evenly (runtime/native_fine.cpp)
 8009BF24 Step
 800992F8 Picture
+80097F14 CarWhole
+800985D0 CarRound
+800C690C Weather

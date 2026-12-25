@@ -17,8 +17,10 @@
 #include <cstdio>
 #include <cstring>
 #include <string>
+#include <thread>
 
 #include "disc.h"
+#include "fps.h"
 #include "events.h"
 #include "gpu.h"
 #include "gpu_gles.h"
@@ -44,7 +46,7 @@ bool g_suspended = false;               // VRAM is put away, the game's clock st
 bool g_context_lost = false;
 bool g_no_graphics = false;             // the new context cannot draw
 bool g_redraw = false;                  // the window has lost its picture; while the game stands nothing else brings it back
-GpuQueue *g_queue = nullptr;            // draws on a second core (gpu_queue.h), if the player wants it
+GpuQueue *g_queue = nullptr;            // draws on a second core (gpu_queue.h), for more than 30 pictures a second
 bool g_second_core = false;             // and it can be done
 SDL_GLContext g_context = nullptr;      // while that thread has it
 int g_gone = 0;                         // calls of host_pad that still report the first player's pad as unplugged
@@ -74,44 +76,82 @@ public:
         if (surface != surface_)
             begin(display, surface);
     }
-    // half: the picture's port_halves()
-    void ask(unsigned half)
+    // moment: the picture's port_moment()
+    void ask(double moment, bool racing)
     {
-        if (!able_)
+        remind(racing);
+        if (!able_) {
+            if (++count_ % 64 == 0)
+                fit(refresh_now());
             return;
+        }
         const EGLDisplay display = eglGetCurrentDisplay();
         const EGLSurface surface = eglGetCurrentSurface(EGL_DRAW);
         answers(display, surface);
-        const int64_t now = std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count();
-        const int64_t wanted = pacer_.next(now, (int)(half - half_));
-        half_ = half;
+        const int64_t wanted = pacer_.next(ns_now(), moment - moment_);
+        moment_ = moment;
         const u64 length = (u64)std::llround(pacer_.beat());
         if (count_ % 32 == 0 && length && length != length_)
             ev_set_beat(length_ = length);
-        if (wanted)
-            presentation_time(display, surface, wanted);
-        EGLuint64KHR id;
-        if (next_frame_id(display, surface, &id))
-            asked_[count_++ % KEPT] = {id, wanted, true};
+        put(display, surface, wanted, false);
     }
-    void handed(double ns)
+    // For a picture of a race that is drawn anew for each refresh (redraw.h): waits until the screen has room for one, and gives the time in
+    // seconds that it will be seen at. again(): it has been drawn.
+    double turn()
+    {
+        remind(true);
+        if (able_)
+            answers(eglGetCurrentDisplay(), eglGetCurrentSurface(EGL_DRAW));
+        else if (++count_ % 64 == 0)
+            fit(refresh_now());
+        const Rhythm::Turn turn = rhythm_.next(ns_now(), base_ * keeping_.every());
+        const unsigned every = keeping_.every();
+        keeping_.picture(turn.went, hertz_ / base_);
+        if (every != keeping_.every())
+            say("%.0f pictures a second", hertz_ / base_ / keeping_.every());
+        wanted_at_ = turn.wanted;
+        std::this_thread::sleep_until(std::chrono::steady_clock::time_point(std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::nanoseconds(turn.start))));
+        return turn.time / 1e9;
+    }
+    void again()
     {
         if (able_)
+            put(eglGetCurrentDisplay(), eglGetCurrentSurface(EGL_DRAW), wanted_at_, true);
+    }
+    void handed(double ns, bool kept)
+    {
+        if (kept)
+            rhythm_.handed(ns);
+        else if (able_)
             pacer_.handed(ns);
     }
     void restart() { surface_ = EGL_NO_SURFACE; }
 
-    // What the player has chosen: 1, 2 or 4 halves of a beat for a picture
-    unsigned chosen = 2;
+    double hertz() const { return hertz_; }     // of the screen, as far as it is known
+
+    // What the player has chosen: 30, 60, 120 or, for as many as the screen shows, 0; and whether there is anything to draw between two steps
+    int chosen = 60;
+    bool between = false;
+    bool anew = false;                          // a race's pictures are drawn for each refresh, by turn() and again()
 
 private:
     static constexpr unsigned KEPT = 16;
-    struct Asked { EGLuint64KHR id; int64_t wanted; bool open; };
+    struct Asked { EGLuint64KHR id; int64_t wanted; bool open, kept; };
+
+    static int64_t ns_now() { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+    void put(EGLDisplay display, EGLSurface surface, int64_t wanted, bool kept)
+    {
+        if (wanted)
+            presentation_time(display, surface, wanted);
+        EGLuint64KHR id;
+        if (next_frame_id(display, surface, &id))
+            asked_[count_++ % KEPT] = {id, wanted, true, kept};
+    }
 
     void begin(EGLDisplay display, EGLSurface surface)
     {
         surface_ = surface;
-        pacer_.restart();
+        pacer_.restart(), rhythm_.restart(), keeping_.restart();
         for (Asked &a : asked_)
             a.open = false;
         const char *have = eglQueryString(display, EGL_EXTENSIONS);
@@ -127,38 +167,123 @@ private:
         }
         say(able_ ? "pictures are given their refresh" : "pictures come when they are ready");
         eglGetError();
-        // Android may keep the screen at 60 Hz to save the battery: it is told that more is wanted (from Android 11 on)
-        if (chosen == 1) {
-            auto window = (ANativeWindow *)SDL_GetPointerProperty(SDL_GetWindowProperties(g_window), SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr);
-            auto ask = (int32_t (*)(ANativeWindow *, float, int8_t))dlsym(RTLD_DEFAULT, "ANativeWindow_setFrameRate");
-            if (window && ask)
-                ask(window, 120, 0);
+        // Android may keep the screen at 60 Hz to save the battery: it is told that more is wanted (from Android 11 on). The activity asks for
+        // it in another way, see GameActivity.java.
+        wanted_ = from_activity("wantedRefresh");
+        window_ = (ANativeWindow *)SDL_GetPointerProperty(SDL_GetWindowProperties(g_window), SDL_PROP_WINDOW_ANDROID_WINDOW_POINTER, nullptr);
+        if (wanted_ > 0)
+            want(wanted_);
+        wait_ = FIRST_WAIT, reminded_ = std::chrono::steady_clock::now();
+        fit(refresh_now());
+    }
+    void want(float hertz)
+    {
+        static const auto ask = (int32_t (*)(ANativeWindow *, float, int8_t))window_function("ANativeWindow_setFrameRate");
+        static const auto always = (int32_t (*)(ANativeWindow *, float, int8_t, int8_t))window_function("ANativeWindow_setFrameRateWithChangeStrategy");
+        const int said = !window_ ? 0 : always ? always(window_, hertz, 0, 1) : ask ? ask(window_, hertz, 0) : 0;      // 1: even if the screen goes dark for a moment
+        if (hertz > 0)
+            say("asked the screen for %.0f Hz (%s%d)", hertz, !window_ ? "no window " : !always && !ask ? "no function " : "", said);
+    }
+    // Some phones let the screen fall to 60 Hz when nobody touches it, and leave it there: they are asked anew when a race begins and then, as
+    // long as it does not help, less and less often. The same wish again is no news to Android, so it is taken back first.
+    void remind(bool racing)
+    {
+        const auto now = std::chrono::steady_clock::now();
+        const bool begins = racing && !raced_;
+        raced_ = racing;
+        if (wanted_ <= 0 || hertz_ > wanted_ * 0.97) {
+            wait_ = FIRST_WAIT, reminded_ = now;
+            return;
         }
-        const SDL_DisplayMode *mode = SDL_GetCurrentDisplayMode(SDL_GetDisplayForWindow(g_window));
-        if (mode && mode->refresh_rate > 1)
-            fit(1e9 / mode->refresh_rate);
+        if (begins)
+            wait_ = FIRST_WAIT;
+        else if (std::chrono::duration<double>(now - reminded_).count() < wait_)
+            return;
+        else
+            wait_ = std::fmin(wait_ * 2, 60);
+        reminded_ = now;
+        want(0);
+        want(wanted_);
+        from_activity("askAgain");
+    }
+    // The program is not linked with this library, and so would not find its functions by the name alone.
+    static void *window_function(const char *name)
+    {
+        static void *const library = dlopen("libnativewindow.so", RTLD_NOW);
+        return library ? dlsym(library, name) : nullptr;
+    }
+    // A number that a static method of the activity gives; 0 if it cannot. On any thread.
+    static float from_activity(const char *name)
+    {
+        JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
+        static jclass activity;
+        if (env && !activity)
+            if (jobject object = (jobject)SDL_GetAndroidActivity()) {
+                jclass local = env->GetObjectClass(object);
+                activity = (jclass)env->NewGlobalRef(local);
+                env->DeleteLocalRef(local);
+                env->DeleteLocalRef(object);
+            }
+        const jmethodID method = env && activity ? env->GetStaticMethodID(activity, name, "()F") : nullptr;
+        const float number = method ? env->CallStaticFloatMethod(activity, method) : 0;
+        if (env && env->ExceptionCheck())
+            env->ExceptionClear();
+        return number;
+    }
+    // From refresh to refresh in ns, by the rate the screen is named by
+    static double refresh_now()
+    {
+        const float hertz = from_activity("refresh");
+        return hertz > 1 ? 1e9 / hertz : Pacer::BEAT;
     }
     // More pictures than the screen can show would only make the game wait.
     void fit(double refresh)
     {
-        const unsigned halves = chosen == 1 && refresh > 9.5e6 ? 2 : chosen;
-        if (halves != g_picture_halves)
-            say("the screen has %.0f Hz: %u pictures a second", 1e9 / refresh, 120 / halves);
+        const double hertz = 1e9 / refresh, named = Pacer::in_a_beat(refresh);
+        const bool fast = hertz > 105, each = between && (!chosen || (chosen == 120 && !fast && hertz > 62));
+        const unsigned halves = chosen == 30 ? 4 : chosen == 60 || !fast ? 2 : 1;
+        rhythm_.refresh(refresh);
+        if (anew) {                             // always the same number of refreshes, so that it is even: 72 a second at 144 Hz, and 90 at 90
+            base_ = chosen ? std::max(1u, (unsigned)(hertz / chosen + 0.1)) : 1;
+            if (std::fabs(hertz / hertz_ - 1) > 0.03) {
+                hertz_ = hertz;
+                keeping_.restart();
+                say("the screen has %.0f Hz: a race is drawn anew %.0f times a second", hertz, hertz / base_);
+            }
+            if (named <= 0 && length_)
+                ev_set_beat(BEAT_NS), length_ = 0;
+            g_picture_halves = 2, g_refresh_beats = 0;
+            return;
+        }
+        if (std::fabs(hertz / hertz_ - 1) > 0.03) {
+            hertz_ = hertz;
+            say(each ? "the screen has %.0f Hz: a picture for each refresh" : "the screen has %.0f Hz: %u pictures a second", hertz, 120 / halves);
+        }
+        if (named <= 0 && length_)
+            ev_set_beat(BEAT_NS), length_ = 0;
         g_picture_halves = halves;
+        g_refresh_beats = !each ? 0 : named > 0 ? 1 / named : refresh / Pacer::BEAT;
     }
     void answers(EGLDisplay display, EGLSurface surface)
     {
         const EGLint length = EGL_COMPOSITE_INTERVAL_ANDROID, shown = EGL_DISPLAY_PRESENT_TIME_ANDROID;
         EGLnsecsANDROID time = 0;
-        if (count_ % 32 == 0 && compositor(display, surface, 1, &length, &time) && time > 1000000)
-            pacer_.refresh((double)time), fit((double)time);
+        if (count_ % (doubts_ ? 16 : 32) == 0 && compositor(display, surface, 1, &length, &time) && time > 1000000) {
+            // The answer wavers, now and then as far as to another rate. A new one counts if the activity has been told of it too, or if it stays.
+            const double refresh = (double)time;
+            auto near = [&](double other) { return other > 0 && std::fabs(refresh / other - 1) < 0.03; };
+            doubts_ = near(1e9 / hertz_) ? 0 : near(doubt_) ? doubts_ + 1 : 1;
+            doubt_ = refresh;
+            if (!doubts_ || doubts_ > 12 || near(refresh_now()))
+                pacer_.refresh(refresh), fit(refresh), doubts_ = 0;
+        }
         for (unsigned i = 0; i < KEPT; i++) {       // the oldest first
             Asked &a = asked_[(count_ + i) % KEPT];
             if (!a.open || (timestamps(display, surface, a.id, 1, &shown, &time) && time == EGL_TIMESTAMP_PENDING_ANDROID))
                 continue;
             a.open = false;
             if (eglGetError() == EGL_SUCCESS && time > 0)
-                pacer_.shown(time, a.wanted);
+                pacer_.shown(time, a.kept ? 0 : a.wanted), rhythm_.shown(time, a.kept ? a.wanted : 0);
         }
     }
 
@@ -167,9 +292,21 @@ private:
     PFNEGLGETFRAMETIMESTAMPSANDROIDPROC timestamps = nullptr;
     PFNEGLGETCOMPOSITORTIMINGANDROIDPROC compositor = nullptr;
     Pacer pacer_;
+    Rhythm rhythm_;             // for what is drawn anew
+    Keeping keeping_;
+    unsigned base_ = 1;         // so many refreshes for each picture, if the phone keeps up
+    int64_t wanted_at_ = 0;
     EGLSurface surface_ = EGL_NO_SURFACE;
     Asked asked_[KEPT] = {};
-    unsigned count_ = 0, half_ = 0;
+    unsigned count_ = 0;
+    static constexpr double FIRST_WAIT = 2;     // seconds
+    ANativeWindow *window_ = nullptr;
+    float wanted_ = 0;          // the screen's rate that was asked for, 0: any will do
+    std::chrono::steady_clock::time_point reminded_;
+    double wait_ = FIRST_WAIT;
+    bool raced_ = false;
+    double moment_ = 0, hertz_ = 1, doubt_ = 0;
+    unsigned doubts_ = 0;       // so many times in a row the refresh was told to be as long as doubt_, and not as hertz_ says
     u64 length_ = 0;
     bool able_ = false;
 } g_shows;
@@ -178,22 +315,22 @@ private:
 class Seconds {
 public:
     // apart: the thread for the drawing is running, and p tells who waited for whom
-    void picture(double waited_ms, const GpuQueue::Picture &p, bool apart)
+    void picture(double waited_ms, const GpuQueue::Picture &p, bool apart, double hertz)
     {
         const auto now = std::chrono::steady_clock::now();
         const double since = std::chrono::duration<double, std::milli>(now - last_).count();
         last_ = now;
         if (since < 1000)       // else the game was away or paused, or this is the first one
-            longest_ = std::max(longest_, since), all_ += since, waited_ += waited_ms, pictures_++, game_ += p.game_ms, idle_ += p.idle_ms, drawn_ += p.drawn_ms;
+            longest_ = std::max(longest_, since), all_ += since, waited_ += waited_ms, pictures_++, game_ += p.first ? p.game_ms : 0, idle_ += p.idle_ms, drawn_ += p.drawn_ms, firsts_ += p.first, behind_ += p.behind;
         if (all_ < 1000)
             return;
-        say("%s: %d pictures a second, the longest %.1f ms; each %.1f ms, %.1f of them waiting for the screen; %u draws, %u changes to the textures; %d ms of sound wait",
+        say("%s: %d pictures a second, the longest %.1f ms; each %.1f ms, %.1f of them waiting for the screen; %u draws, %u changes to the textures; %d ms of sound wait; screen %.0f Hz",
             p.racing ? "race" : "menu", (int)std::lround(pictures_ * 1000 / all_), longest_, all_ / pictures_, waited_ / pictures_,
-            gpu_gles_work.batches / (unsigned)pictures_, gpu_gles_work.turns / (unsigned)pictures_, sound_ms.load());
+            gpu_gles_work.batches / (unsigned)pictures_, gpu_gles_work.turns / (unsigned)pictures_, sound_ms.load(), hertz);
         if (apart)
-            say("second core: %.1f ms for the drawing of a picture; the game waited %.1f ms for it, and it %.1f ms for the game", drawn_ / pictures_, game_ / pictures_, idle_ / pictures_);
+            say("second core: %.1f ms for the drawing of a picture, %d of them the game's own; the game waited %.1f ms for it, and it %.1f ms for the game or the screen; %.1f steps behind", drawn_ / pictures_, firsts_, game_ / std::max(firsts_, 1), idle_ / pictures_, behind_ / pictures_);
         gpu_gles_work = {};
-        longest_ = all_ = waited_ = game_ = idle_ = drawn_ = 0, pictures_ = 0;
+        longest_ = all_ = waited_ = game_ = idle_ = drawn_ = behind_ = 0, pictures_ = firsts_ = 0;
     }
     void buttons(int port, const HostPad &pad)
     {
@@ -210,9 +347,12 @@ public:
 
 private:
     std::chrono::steady_clock::time_point last_;
-    double longest_ = 0, all_ = 0, waited_ = 0, game_ = 0, idle_ = 0, drawn_ = 0;
-    int pictures_ = 0, held_[2] = {-1, -1};
+    double longest_ = 0, all_ = 0, waited_ = 0, game_ = 0, idle_ = 0, drawn_ = 0, behind_ = 0;
+    int pictures_ = 0, firsts_ = 0, held_[2] = {-1, -1};
 } g_seconds;
+
+bool g_show_fps = false;
+FpsCounter g_fps;                       // the drawing thread's, as g_shows
 
 // SDL's own complaints belong in game.log too.
 void SDLCALL sdl_log(void *, int, SDL_LogPriority, const char *message) { say("SDL: %s", message); }
@@ -238,13 +378,17 @@ void window_size()
 // A picture is drawn: shows it, on the thread that drew it.
 void show(const GpuQueue::Picture &p, bool apart)
 {
-    g_shows.ask(p.half);
+    p.kept ? g_shows.again() : g_shows.ask(p.moment, p.racing);
     const auto from = std::chrono::steady_clock::now();
     SDL_GL_SwapWindow(g_window);
     const double waited = std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - from).count();
-    g_shows.handed(waited);
+    g_shows.handed(waited, p.kept);
+    if (g_show_fps) {
+        g_fps.picture(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
+        gpu_gles_fps(g_fps.shown());
+    }
     if (journal_debug())
-        g_seconds.picture(waited / 1e6, p, apart);
+        g_seconds.picture(waited / 1e6, p, apart, g_shows.hertz());
 }
 
 // The GL context is the drawing thread's from here on, and with it all of gpu_gles.h, g_shows and most of g_seconds. If that cannot be, it all
@@ -268,11 +412,16 @@ void give_drawing()
             SDL_GL_MakeCurrent(g_window, nullptr);
             SDL_CleanupTLS();
         },
+        [] { return g_shows.turn(); },
     });
     if (given)
         return;
+    // Then a race is drawn once for each picture that is shown, as it was before there was redraw.h.
     say("the drawing stays with the game");
-    g_second_core = false;
+    g_second_core = g_shows.anew = false;
+    g_fast = nullptr;
+    gpu_fast(false);
+    g_shows.restart();
     if (!SDL_GL_MakeCurrent(g_window, g_context))
         say("no context: %s", SDL_GetError());
 }
@@ -283,6 +432,7 @@ void take_drawing()
     if (!g_queue || !g_queue->running())
         return;
     g_queue->stop();
+    g_fps.restart();
     if (!SDL_GL_MakeCurrent(g_window, g_context))
         say("no context: %s", SDL_GetError());
 }
@@ -303,6 +453,7 @@ bool SDLCALL lifecycle(void *, SDL_Event *event)
             port_pause();
             gpu_gles_suspend();
             g_shows.restart();
+            g_fps.restart();
         }
         break;
     case SDL_EVENT_RENDER_DEVICE_RESET:
@@ -665,7 +816,7 @@ void host_sound(const int16_t *samples, int count)
 void host_frame()
 {
     GpuQueue::Picture p;
-    p.half = port_halves(), p.racing = port_racing();
+    p.moment = port_moment(), p.racing = port_racing();
     if (g_queue && g_queue->running())
         g_queue->picture(p);
     else
@@ -673,16 +824,16 @@ void host_frame()
     pump();
 }
 
-// --image PATH, --scale N, --exact, --detail, --far 2 or 4, --wide or --stretch, --rate 30, 60 or 120 (pictures a second in a race), --no-movies, --pad1 and --pad2
+// --image PATH, --scale N, --exact, --detail, --far 2 or 4, --wide or --stretch, --rate 30, 60, 120 or 0 (pictures a second in a race; 0: as many as the screen shows), --no-movies, --pad1 and --pad2
 // with a gamepad's descriptor, --gles2, --full-colour, --soft-textures, --soft-edges, --soft-holes, --sharp-gauges, --soft-lights, --haze,
-// --television, --second-core, --draw-hidden (gpu_gles_skip_hidden() off), --debug (journal.h): the launcher's settings (GamePreferences.java). --text TEXT, one after another: those of texts.h in the launcher's language (Texts.java)
+// --television, --draw-hidden (gpu_gles_skip_hidden() off), --debug (journal.h): the launcher's settings (GamePreferences.java). --text TEXT, one after another: those of texts.h in the launcher's language (Texts.java). --note TEXT goes to the log
 int main(int argc, char *argv[])
 {
     int scale = 1, rate = 60, gles = 3, texts = 0;
-    bool exact = false, stretch = false, debug = false, second_core = false;
+    bool exact = false, stretch = false, debug = false;
     GpuBetter better;
     GpuExtras extras;
-    std::string image;
+    std::string image, note;
     g_look.both = true;                 // the player chooses how far, for one and for two
     for (int i = 1; i < argc; i++) {
         const std::string option = argv[i];
@@ -699,7 +850,7 @@ int main(int argc, char *argv[])
         else if (option == "--full-colour")
             better.full_colour = true;
         else if (option == "--soft-textures")
-            better.soft_textures = true;
+            better.soft_textures = extras.soft_flat = true;
         else if (option == "--soft-edges")
             better.soft_edges = true;
         else if (option == "--soft-holes")
@@ -712,8 +863,6 @@ int main(int argc, char *argv[])
             better.haze = extras.haze = true;
         else if (option == "--television")
             better.television = true;
-        else if (option == "--second-core")
-            second_core = true;
         else if (option == "--draw-hidden")
             gpu_gles_skip_hidden(false);
         else if (option == "--no-movies")
@@ -730,10 +879,15 @@ int main(int argc, char *argv[])
             stretch = true;
         else if (option == "--text" && i + 1 < argc && texts < (int)Text::COUNT)
             g_texts[texts++] = argv[++i];
+        else if (option == "--note" && i + 1 < argc)
+            note = argv[++i];
+        else if (option == "--show-fps")
+            g_show_fps = true;
         else if (option == "--debug")
             debug = true;
     }
-    g_picture_halves = g_shows.chosen = rate == 120 ? 1 : rate == 30 ? 4 : 2;
+    g_shows.chosen = rate == 0 || rate == 30 || rate == 120 ? rate : 60, g_shows.between = exact;
+    gpu_gles_true_depth(exact);
     SDL_SetHint(SDL_HINT_ORIENTATIONS, "LandscapeLeft LandscapeRight");
     SDL_SetHint(SDL_HINT_ANDROID_BLOCK_ON_PAUSE, "1");
     SDL_SetHint(SDL_HINT_JOYSTICK_HIDAPI, "0");     // all pads through Android: is_chosen() knows them by its descriptor
@@ -745,8 +899,10 @@ int main(int argc, char *argv[])
     SDL_SetLogOutputFunction(sdl_log, nullptr);
     say("start, folder %s, scale %d%s%s%s%s%s", folder.c_str(), scale, exact ? ", exact points" : "", g_look.detail ? ", full detail" : "",
         g_look.reach == 1 ? "" : g_look.reach == 2 ? ", twice as far" : ", four times as far", g_look.wide ? ", wide" : "", stretch ? ", stretched" : "");
+    if (!note.empty())
+        say("%s", note.c_str());
     say("extras:%s%s%s%s", extras.haze ? " haze" : "", extras.soft_lights ? " soft-lights" : "", extras.sharp ? " sharp-gauges" : "", extras.soft_holes ? " soft-holes" : "");
-    say("%d pictures a second%s", 120 / (int)g_picture_halves, g_movies ? "" : ", no movies");
+    say("pictures a second: %s%s", g_shows.chosen ? std::to_string(g_shows.chosen).c_str() : "as many as the screen shows", g_movies ? "" : ", no movies");
 
     if (!SDL_Init(SDL_INIT_VIDEO | SDL_INIT_GAMEPAD)) {
         message(words(Text::start_failed, {SDL_GetError()}));
@@ -776,14 +932,17 @@ int main(int argc, char *argv[])
     open_sound();
     window_size();
     gpu_gles_stretch(stretch);
-    if (second_core && SDL_GetNumLogicalCPUCores() > 1) {
+    if (rate != 30 && SDL_GetNumLogicalCPUCores() > 1) {
         g_queue = new GpuQueue(*gpu);
-        g_second_core = true;
+        g_second_core = g_shows.anew = true;
         gpu = g_queue;
+        g_fast = g_queue;
     }
-    say("the drawing is %s", g_second_core ? "on a second core" : second_core ? "on the only core" : "on the game's core");
+    say("the drawing is on %s core", g_second_core ? "a second" : rate != 30 ? "the only" : "the game's");
     gpu_init(gpu);
     gpu_exact(exact);
+    gpu_fast(g_second_core);
+    extras.soft_flat = extras.soft_flat && gpu_gles_is.soft_textures;
     gpu_extras(extras);
     SDL_AddEventWatch(lifecycle, nullptr);
     pump();     // the pads that are there already

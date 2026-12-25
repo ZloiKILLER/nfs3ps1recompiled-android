@@ -45,9 +45,16 @@ def american(text):
     return re.sub(r"\bF_(80[01][0-9A-F]{5})\b", lambda m: f"F_{back.get(int(m[1], 16), 0):08X}", text)
 
 
+FAST = os.environ.get("FAST")          # a screen of so many hertz, on which the pictures of a race are shown several times
+
+
 def run(*args, cwd=None, timeout=300):
     """Runs a program and gives back what it did. All three streams are set: under pytest the process has none a child could take over."""
     args = [str(a) for a in args]
+    if FAST and pathlib.Path(args[0]).stem == "headless":
+        script = pathlib.Path(args[2])
+        args[2] = str(script.with_suffix(".fast"))
+        pathlib.Path(args[2]).write_text(f"fast {FAST}\n" + script.read_text())
     game = EDITION != "usa" and pathlib.Path(args[0]).stem == "headless"
     if game:
         args[0] = str(BUILD / f"headless_{EDITION}")

@@ -559,7 +559,6 @@ private fun DisplayScreen(a: LauncherActivity, onBack: () -> Unit) {
     val fastest = remember { a.fastestRefresh() }
     var gles by remember { mutableIntStateOf(GamePreferences.gles(preferences)) }
     var movies by remember { mutableStateOf(preferences.getBoolean(GamePreferences.MOVIES, true)) }
-    var secondCore by remember { mutableStateOf(preferences.getBoolean(GamePreferences.SECOND_CORE, false)) }
     var skipHidden by remember { mutableStateOf(preferences.getBoolean(GamePreferences.SKIP_HIDDEN, true)) }
     ScreenFrame(stringResource(R.string.display_settings), onBack = onBack) {
         Hint(stringResource(R.string.display_note))
@@ -703,15 +702,15 @@ private fun DisplayScreen(a: LauncherActivity, onBack: () -> Unit) {
         }
         Panel {
             Label(stringResource(R.string.rate))
-            SegmentedChoice(GamePreferences.RATES.map { "$it" }, GamePreferences.RATES.indexOf(rate), {
+            SegmentedChoice(GamePreferences.RATES.map { if (it == GamePreferences.RATE_MAX) "Max" else "$it" }, GamePreferences.RATES.indexOf(rate), {
                 rate = GamePreferences.RATES[it]
                 preferences.edit().putInt(GamePreferences.RATE, rate).commit()
             })
             Hint(when {
                 rate == 30 -> stringResource(R.string.rate_30_note)
                 rate == 60 -> stringResource(R.string.rate_60_note)
-                fastest < 105 -> stringResource(R.string.rate_120_screen, fastest)
-                !steady -> stringResource(R.string.rate_120_steady, stringResource(R.string.steady))
+                fastest < 105 && rate == 120 -> stringResource(R.string.rate_120_screen, fastest, fastest)
+                rate == GamePreferences.RATE_MAX -> stringResource(R.string.rate_max_note, fastest)
                 else -> stringResource(R.string.rate_120_note)
             })
         }
@@ -724,15 +723,6 @@ private fun DisplayScreen(a: LauncherActivity, onBack: () -> Unit) {
             Hint(stringResource(if (gles == 3) R.string.renderer_3_note else R.string.renderer_2_note))
         }
         Panel {
-            SwitchRow(
-                stringResource(R.string.second_core),
-                secondCore,
-                {
-                    secondCore = it
-                    preferences.edit().putBoolean(GamePreferences.SECOND_CORE, it).commit()
-                },
-                stringResource(R.string.second_core_note),
-            )
             SwitchRow(
                 stringResource(R.string.skip_hidden),
                 skipHidden,
@@ -861,6 +851,7 @@ private fun marked(text: CharSequence): AnnotatedString = buildAnnotatedString {
 @Composable
 private fun AdvancedScreen(a: LauncherActivity, onBack: () -> Unit) {
     val preferences = remember { GamePreferences.get(a) }
+    var showFps by remember { mutableStateOf(preferences.getBoolean(GamePreferences.SHOW_FPS, false)) }
     var debug by remember { mutableStateOf(preferences.getBoolean(GamePreferences.DEBUG, false)) }
     var checks by remember { mutableStateOf(preferences.getBoolean(GamePreferences.UPDATE_CHECK, true)) }
     LaunchedEffect(Unit) { a.updateNotice = null }
@@ -880,6 +871,17 @@ private fun AdvancedScreen(a: LauncherActivity, onBack: () -> Unit) {
             MenuButton(stringResource(R.string.update_check_now), { a.checkForUpdate(true) }, Modifier.fillMaxWidth())
             a.updateNotice?.let { Hint(it, color = GameColors.Gold) }
             UpdateOffer(a)
+        }
+        Panel {
+            SwitchRow(
+                stringResource(R.string.show_fps),
+                showFps,
+                {
+                    showFps = it
+                    preferences.edit().putBoolean(GamePreferences.SHOW_FPS, it).commit()
+                },
+                stringResource(R.string.show_fps_note),
+            )
         }
         Panel {
             SwitchRow(

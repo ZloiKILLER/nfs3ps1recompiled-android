@@ -65,12 +65,13 @@ template <int WORDS, int VALUES> struct Known {
     }
 };
 Known<5, 9> turns;
-Known<3, 3> moves;
+Known<3, 4> moves;                                          // the fourth: how many of its units 1/64 m has
 
-struct FineVertex { s16 x, y, z; u16 round; float place[3]; };
-FineVertex vertices[4096];
+struct FineVertex { s16 x, y, z; u16 round; float place[3], units; };
+FineVertex vertices[2048][2];                               // two with the same number: the later one first
 u16 vertices_round = 1;
-FineVertex &vertex_slot(s32 x, s32 y, s32 z) { return vertices[((u32)x * 73856093u ^ (u32)y * 19349663u ^ (u32)z * 83492791u) >> 7 & 4095]; }
+FineVertex *vertex_slot(s32 x, s32 y, s32 z) { return vertices[((u32)x * 73856093u ^ (u32)y * 19349663u ^ (u32)z * 83492791u) >> 7 & 2047]; }
+bool is_vertex(const FineVertex &f, s32 x, s32 y, s32 z) { return f.round == vertices_round && f.x == x && f.y == y && f.z == z; }
 
 // What is loaded now, looked up when it is first needed after a change
 const float *loaded_turn, *loaded_move;
@@ -87,10 +88,17 @@ void look_up(const Gte &g)
 }
 
 void gte_fine_turn(const u32 cut[5], const float matrix[9]) { turns.add(cut, matrix), gte_stale = true; }
-void gte_fine_move(const u32 cut[3], const float move[3]) { moves.add(cut, move), gte_stale = true; }
-void gte_fine_vertex(int x, int y, int z, const float place[3])
+void gte_fine_move(const u32 cut[3], const float move[3], float units)
 {
-    vertex_slot((s16)x, (s16)y, (s16)z) = {(s16)x, (s16)y, (s16)z, vertices_round, {place[0], place[1], place[2]}};
+    const float all[4] = {move[0], move[1], move[2], units};
+    moves.add(cut, all), gte_stale = true;
+}
+void gte_fine_vertex(int x, int y, int z, const float place[3], float units)
+{
+    FineVertex *slot = vertex_slot((s16)x, (s16)y, (s16)z);
+    if (!is_vertex(slot[0], (s16)x, (s16)y, (s16)z))
+        slot[1] = slot[0];
+    slot[0] = {(s16)x, (s16)y, (s16)z, vertices_round, {place[0], place[1], place[2]}, units};
 }
 void gte_fine_forget() { vertices_round = (u16)(vertices_round % 0xFFFF + 1); }
 bool gte_fine_now(const Gte &g, float matrix[9])
@@ -273,47 +281,53 @@ template <int shift, bool lm> struct Unit {
             g.d[IR0] = (u32)std::clamp<s64>((q * lo16(g.c[DQA]) + control(DQB)) >> 12, 0, 0x1000);
     }
 
-    // Before the camera, from the uncut matrix and place if they are known. False: they are not.
-    static bool fine_place(const Gte &g, const Vector &v, float *to)
+    // Before the camera, from the uncut matrix and place if they are known, and how many units 1/64 m has there. 0: they are not known.
+    static float fine_place(const Gte &g, const Vector &v, float *to)
     {
         if (gte_stale)
             look_up(g);
         if (loaded_flip != 0) {
-            const FineVertex &known = vertex_slot(v.v[0], v.v[1], v.v[2]);
-            if (known.round != vertices_round || known.x != v.v[0] || known.y != v.v[1] || known.z != v.v[2])
-                return false;
+            const FineVertex *slot = vertex_slot(v.v[0], v.v[1], v.v[2]);
+            const bool first = is_vertex(slot[0], v.v[0], v.v[1], v.v[2]);
+            if (!first && !is_vertex(slot[1], v.v[0], v.v[1], v.v[2]))
+                return 0;
+            const FineVertex &known = slot[!first];
             to[0] = known.place[0], to[1] = known.place[1] * loaded_flip, to[2] = known.place[2];
-            return true;
+            return known.units;
         }
         if (!loaded_turn)
-            return false;
+            return 0;
         const float x = (float)v.v[0] + gte_rest[0], y = (float)v.v[1] + gte_rest[1], z = (float)v.v[2] + gte_rest[2];
         for (int i = 0; i < 3; i++)
             to[i] = loaded_turn[3 * i] * x + loaded_turn[3 * i + 1] * y + loaded_turn[3 * i + 2] * z +
                     (loaded_move ? loaded_move[i] : (float)(s32)g.c[TR + i]);
-        return true;
+        return loaded_move ? loaded_move[3] : 1;
     }
 
     // The same without the unit's rounding and limits. Behind the camera z is negative: no point to draw, but one to work out others from.
+    // Near the camera the game takes places in 1/256 m instead of 1/64: that looks the same, but the depth of all that is drawn has to be in one unit.
     static void push_exact(Gte &g, const Vector &v, const s64 *sums)
     {
         g.exact[0] = g.exact[1], g.exact[1] = g.exact[2];
+        g.guessed[0] = g.guessed[1], g.guessed[1] = g.guessed[2];
         float at[3];
-        if (!gte_fine || !fine_place(g, v, at))
+        const float units = gte_fine ? fine_place(g, v, at) : 0;
+        g.guessed[2] = units == 0;
+        if (units == 0)
             for (int i = 0; i < 3; i++)
                 at[i] = (float)sums[i] / 4096.0f;
         else if (loaded_flip == 0 && at[2] > 0 && at[2] < 0x1FFF) {
             // the game takes a near place four times as large and projects it once more: 800B3C18
             const float larger[3] = {at[0] * 4, at[1] * 4, at[2] * 4};
             const s32 *mac = (const s32 *)(g.d + MAC0);
-            gte_fine_vertex(mac[1] * 4, mac[2] * 4, mac[3] * 4, larger);
+            gte_fine_vertex(mac[1] * 4, mac[2] * 4, mac[3] * 4, larger, units * 4);
         }
         if (at[2] == 0) {
             g.exact[2] = {0, 0, 0};
             return;
         }
         const float q = (float)(g.c[H] & 0xFFFF) / at[2];
-        g.exact[2] = {at[0] * q * ((float)gte_width / 4096.0f) + (float)(s32)g.c[OFX] / 65536.0f, at[1] * q + (float)(s32)g.c[OFY] / 65536.0f, at[2]};
+        g.exact[2] = {at[0] * q * ((float)gte_width / 4096.0f) + (float)(s32)g.c[OFX] / 65536.0f, at[1] * q + (float)(s32)g.c[OFY] / 65536.0f, units == 0 ? at[2] : at[2] / units, 0, 0, gte_owner};
     }
 
     ALWAYS void mvmva(u32 op)
@@ -330,8 +344,9 @@ template <int shift, bool lm> struct Unit {
         if (cv != 2) {
             transform(m, v, cv == 0 ? TR : cv == 1 ? BK : 0);
             float place[3];                         // the cars' points are turned first and projected later
-            if (gte_fine && mx == 0 && cv == 0 && shift && fine_place(g, v, place))
-                gte_fine_vertex(mac(1), mac(2), mac(3), place);
+            const float units = gte_fine && mx == 0 && cv == 0 && shift ? fine_place(g, v, place) : 0;
+            if (units != 0)
+                gte_fine_vertex(mac(1), mac(2), mac(3), place, units);
             return;
         }
         // With the far colour the unit loses the first part of the sum; it only shows in FLAG.

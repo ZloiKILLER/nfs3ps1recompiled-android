@@ -6,6 +6,7 @@
 #include "addresses.h"
 #include "events.h"
 #include "gpu.h"
+#include "gpu_queue.h"
 #include "port.h"
 
 namespace {
@@ -31,6 +32,7 @@ GpuDisplay display()
     d.rgb24 = g_screen.mode & 0x10;
     d.enabled = !g_screen.off && d.w > 0 && d.h > 0;
     d.wide = gpu_picture_width(d);
+    d.photo = gpu_is_photo(d);
     return d;
 }
 
@@ -54,6 +56,20 @@ void gpu_show()
     g_new_picture = false;
     gpu_backend()->present(display());          // every time: the window has several pictures by turns, an old one would come up
     host_frame();
+}
+
+// A picture of a race that is to be shown several times. The game has turned to the one before it at the beginning of the drawing; this one is
+// at x, y, and nobody has to wait till the next one is done.
+void gpu_keep_picture(const Scene &s, int x, int y)
+{
+    g_new_picture = false;
+    const u32 was = g_screen.start;
+    g_screen.start = (u32)(x & 0x3FF) | (u32)(y & 0x1FF) << 10;
+    gpu_backend()->present(display());
+    g_screen.start = was;
+    GpuQueue::Picture p;
+    p.racing = true;
+    g_fast->keep(p, s);
 }
 
 void gpu_draw_done(Ctx &c)
@@ -193,15 +209,15 @@ void T_SplitNear(Ctx &c);
 void T_MiddlePoint(Ctx &c);
 
 // (texture, sides, work area): the drawing of a quadrangle in pieces. The places are taken four times as large as in the projection of the
-// whole, whose points are at 31Ch: that looks the same but for the depth.
+// whole, whose points are at 31Ch: that looks the same but for the depth, which stays that of the whole here. See SXY_PIECE too.
 void N_SplitNear(Ctx &c)
 {
     static const u32 CORNERS[4][2] = {{0x31C, 0xB4}, {0x320, 0xC8}, {0x328, 0xDC}, {0x324, 0xF0}};
     for (const u32 *corner : CORNERS) {
-        ScreenPoint *whole = psx_point(c.r[6] + corner[0]), *record = psx_point(c.r[6] + corner[1]);
+        const ScreenPoint *whole = psx_point(c.r[6] + corner[0]);
+        ScreenPoint *record = psx_point(c.r[6] + corner[1]);
         if (!whole || !record)
             continue;
-        whole->exact.z *= 4;
         record->exact = whole->word == LW(c.r[6] + corner[0]) ? whole->exact : Exact{};
     }
     T_SplitNear(c);
@@ -223,7 +239,7 @@ void N_MiddlePoint(Ctx &c)
         if (a && b && a->exact.z != 0 && b->exact.z != 0 && a->word == LW(c.r[5] + 8) && b->word == LW(c.r[6] + 8)) {
             const float z = a->exact.z + b->exact.z;
             if (z != 0)
-                to->exact = {(a->exact.x * a->exact.z + b->exact.x * b->exact.z) / z, (a->exact.y * a->exact.z + b->exact.y * b->exact.z) / z, z / 2};
+                to->exact = {(a->exact.x * a->exact.z + b->exact.x * b->exact.z) / z, (a->exact.y * a->exact.z + b->exact.y * b->exact.z) / z, z / 2, 0, 0, a->exact.owner};
         }
     }
     const u32 to = c.r[4], one = c.r[5], other = c.r[6];

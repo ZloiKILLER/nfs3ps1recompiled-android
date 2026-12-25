@@ -98,6 +98,8 @@ varying vec2 v_second;      // the same place among the texels that have bit 15
 #ifdef EDGES
 varying vec4 v_box;
 #endif
+invariant gl_Position;
+BACK_HERE
 void main()
 {
 #ifdef READY
@@ -117,7 +119,7 @@ void main()
     v_style = a_style;
     v_dither = vec3(a_pos.xy * u_dither_step * a_pos.z, a_pos.z);      // it goes with the screen, not with the depth
     vec2 at = vec2(a_pos.x * u_squeeze.x + u_squeeze.y, a_pos.y);
-    gl_Position = vec4((at / u_size * 2.0 - 1.0) * a_pos.z, a_pos.w * a_pos.z, a_pos.z);
+    gl_Position = vec4((at / u_size * 2.0 - 1.0) * a_pos.z, deep() * a_pos.z, a_pos.z);
 }
 )";
 
@@ -129,7 +131,8 @@ const char *const DRAW_FS = R"(
 uniform mediump sampler2D u_texture;
 uniform mediump sampler2D u_cluts;
 uniform mediump sampler2D u_dither;
-uniform vec4 u_pass;        // whether to draw what is not semi-transparent, what is; the least alpha; whether alpha is bit 15
+uniform vec4 u_pass;        // whether to draw what is not semi-transparent, what is; the least alpha; whether alpha is bit 15, 2: only the depth
+                            // is wanted, of what is drawn wholly
 uniform float u_unit;       // a step of 31, in the picture
 #ifdef HAZE
 uniform vec3 u_haze;
@@ -272,9 +275,9 @@ void main()
     float steep = 2.0;
 #endif
     drawn = mix(step(0.5, sum.a), clamp((sum.a - 0.5) * steep + 0.5, 0.0, 1.0), step(0.5, v_clut.y));
-    if (u_pass.w > 0.5)         // without blending all of it or nothing
-        drawn = step(0.5, drawn);
     drawn = mix(1.0, drawn, v_style.x);
+    if (u_pass.w > 0.5)         // without blending all of it or nothing. After the line above: v_style.x may be a trifle less than 1
+        drawn = step(u_pass.w * 0.48 + 0.02, drawn);
     if (drawn <= 0.0)
         discard;
     vec4 texel = vec4(sum.rgb / max(sum.a, 0.001), 1.0);
@@ -295,7 +298,7 @@ void main()
     vec2 rest;
     vec4 texel = texel_here(rest);
     if (u_pass.w > 0.5) {       // without blending all of it or nothing
-        texel.a *= step(0.5, rest.x);
+        texel.a *= step(u_pass.w * 0.48 + 0.02, rest.x);
         rest = vec2(1.0, step(0.5, rest.y));
     }
     drawn = rest.x;
@@ -498,12 +501,15 @@ struct Gl2Backend : FastGles {
 
     struct Program {
         GLuint id = 0;
-        GLint squeeze = -1, pass = -1, haze = -1, texels = -1;
+        GLint squeeze = -1, pass = -1, haze = -1, texels = -1, back = -1;
     } programs[4][2][2], solid_programs[4][2];         // by Source, with dithering, and for a State that is hard; READY always is
     GLuint copy_program = 0, present_program = 0;
     GLint copy_view = -1, out_gain = -1, out_source = -1, out_size = -1, out_sharp = -1, out_share = -1, out_shift = -1;
 
     Pile<Vertex, Batch> rest, solids;   // all in the game's order, and before them the solid ones, see Depth
+    Pile<Vertex, Batch> fronts;         // numbers of vertices of `rest`: those of its primitives that hide others, see Layer
+    bool front_open = false, front_flat = false;        // the last primitive is one, from there on; it has no texture
+    size_t front_from = 0;
     Pile<Vertex, Batch> *pile = &rest;  // for the primitive that is being made
     bool texels = false;                // the open one has its uv in texels: Vertex::uv
     std::vector<Box> boxes;             // of the primitives in an open SUB_TEXTURED batch: they must not overlap
@@ -653,14 +659,14 @@ struct Gl2Backend : FastGles {
         const auto draw_program = [&](Program &p, int source, bool dithered, bool hard, bool solid) {
             const std::string kind = source == INDEXED ? "#define INDEXED\n" : source == DIRECT ? "#define DIRECT\n" : source == READY ? smooth_fbo ? "#define READY\n#define EDGES\n" : "#define READY\n" : "";
             const std::string look = better_head + (solid ? "#define SOLID\n" : "") + (source == READY ? "" : hard ? "#define FINE\n" : smooth_fbo ? "#define FINE\n#define PLAIN\n" : "");
-            p.id = gles_program((look + (source == READY ? kind : "") + DRAW_VS).c_str(),
+            p.id = gles_program((look + (source == READY ? kind : "") + with_back(DRAW_VS)).c_str(),
                                 ((hard && !solid ? derivatives : "") + (!full || (source != READY && (hard || smooth_fbo)) ? head : few) + look + kind +
                                                           (dithered && !full ? "#define DITHER\n" : "") + draw_fs).c_str(), solid ? "solid" : "draw", DRAW_ATTRIBUTES);
             if (!p.id)
                 return false;
             glUseProgram(p.id);
             p.squeeze = glGetUniformLocation(p.id, "u_squeeze");
-            p.pass = glGetUniformLocation(p.id, "u_pass");
+            p.pass = glGetUniformLocation(p.id, "u_pass"), p.back = glGetUniformLocation(p.id, "u_back");
             p.haze = glGetUniformLocation(p.id, "u_haze");
             glUniform1f(glGetUniformLocation(p.id, "u_scale"), float(scale));
             glUniform2f(glGetUniformLocation(p.id, "u_size"), float(VRAM_W * scale), float(VRAM_H * scale));
@@ -719,7 +725,8 @@ struct Gl2Backend : FastGles {
         for (Cells &c : old)
             memset(c.line, 0xFF, sizeof c.line);
         forget_cluts();
-        rest.clear(), solids.clear();
+        rest.clear(), solids.clear(), fronts.clear();
+        front_open = false;
         return gl_ok("making the backend");
     }
 
@@ -743,6 +750,8 @@ struct Gl2Backend : FastGles {
             glDeleteProgram(present_program);
         }
         television.destroy(context_alive);
+        enlarged.destroy(context_alive);
+        plate.destroy(context_alive);
         drop_all(context_alive);
         picture = small = held = indices = direct = cluts = dither = movie = smooth_fbo = picture_fbo = small_fbo = 0;
         memset(buffers, 0, sizeof buffers);
@@ -925,7 +934,6 @@ struct Gl2Backend : FastGles {
     }
 
     // Brings the view of a depth up to date in an area of VRAM.
-    std::vector<uint8_t> bytes;
     void view(int depth, const Box &b)
     {
         if (!old[depth].any(b))
@@ -1043,8 +1051,9 @@ struct Gl2Backend : FastGles {
     // Draws all that waits, in one go: one buffer, and the target changes no more than it has to.
     void submit() override
     {
+        take_front();
         close();
-        solids.close();
+        solids.close(), fronts.close();
         if (rest.batches.empty() && solids.batches.empty())
             return;
         glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
@@ -1066,19 +1075,19 @@ struct Gl2Backend : FastGles {
             if (after)
                 glBufferSubData(GL_ARRAY_BUFFER, GLintptr(before), GLsizeiptr(after), rest.vertices.at);
         }
-        order_of(solids, rest, order);
+        order_of(solids, turned(solids), rest, fronts, order);
         glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, orders[turn]);
         glBufferData(GL_ELEMENT_ARRAY_BUFFER, GLsizeiptr(order.size() * 2), order.data(), GL_STREAM_DRAW);
         glVertexAttribPointer(DRAW_COUNT - 1, 2, GL_UNSIGNED_SHORT, GL_FALSE, sizeof(Vertex), reinterpret_cast<const void *>(offsetof(Vertex, origin)));
         attributes(fine ? DRAW_COUNT : DRAW_COUNT - 2, sizeof(Vertex), {{4, offsetof(Vertex, pos)}, {2, offsetof(Vertex, uv)}},
                    {{false, offsetof(Vertex, colour)}, {true, offsetof(Vertex, style)}, {false, offsetof(Vertex, clut)}, {false, offsetof(Vertex, bounds)}});
         int on = -2;
-        const auto target = [&](int stage) {
-            if (stage == on)
+        const auto target = [&](const State &s) {
+            if (s.stage == on)
                 return;
             if (on >= 0)
                 leave_stage(stages[on]);
-            on = stage;
+            on = s.stage;
             if (on >= 0) {
                 to_stage(stages[on]);
             } else {
@@ -1087,19 +1096,25 @@ struct Gl2Backend : FastGles {
             }
             glEnable(GL_SCISSOR_TEST);
         };
-        // The state of a batch; nullptr if nothing of it can be seen.
-        const auto ready_for = [&](const State &s) -> const Program * {
-            target(s.stage);
+        // The target and the clip; false if nothing of the batch can be seen.
+        const auto clip_to = [&](const State &s, GLuint program, GLint squeeze) {
+            target(s);
             const float left = s.still * float(scale) * (1 - s.width);
             const Box all = on >= 0 ? stages[on].area : Box{0, 0, VRAM_W, VRAM_H};
             const Box clip = Box{int(lroundf(float(s.clip.x0 * scale) * s.width + left)), s.clip.y0 * scale, int(lroundf(float(s.clip.x1 * scale) * s.width + left)),
                                  s.clip.y1 * scale}.cut({all.x0 * scale, all.y0 * scale, all.x1 * scale, all.y1 * scale});
             if (clip.empty())
-                return nullptr;
+                return false;
             glScissor(clip.x0 - all.x0 * scale, clip.y0 - all.y0 * scale, clip.x1 - clip.x0, clip.y1 - clip.y0);
+            glUseProgram(program);
+            glUniform2f(squeeze, s.width, left);
+            return true;
+        };
+        const auto cover = [&](const State &s) { return clip_to(s, cover_program, cover_squeeze); };
+        const auto ready_for = [&](const State &s) -> const Program * {
             const Program &p = s.solid ? solid_programs[s.source][s.dither] : programs[s.source][s.dither][s.hard];
-            glUseProgram(p.id);
-            glUniform2f(p.squeeze, s.width, left);
+            if (!clip_to(s, p.id, p.squeeze))
+                return nullptr;
             if (s.source == READY)
                 glUniform2f(p.texels, float(ready_size), float(ready_size));
             if (p.haze >= 0)
@@ -1112,57 +1127,84 @@ struct Gl2Backend : FastGles {
             gpu_gles_work.batches++;
             glDrawElements(GL_TRIANGLES, GLsizei(count), GL_UNSIGNED_SHORT, reinterpret_cast<const void *>(first * 2));
         };
-        const size_t numbers = solids.order.size();
-        for (size_t i = solids.batches.size(); i-- > 0;) {
-            const Batch &b = solids.batches[i];
-            if (ready_for(b.state))
-                draw(numbers - b.first - b.count, b.count);
-        }
-        bool tested = false;
-        for (const Batch &b : rest.batches) {
-            const State &s = b.state;
-            const Program *p = ready_for(s);
-            if (on >= 0 && stages[on].depth && !tested)
-                Depth::others();
-            tested = true;                  // all that waits is for one target then: open()
-            if (p)
-                draw_kind(s.kind, s.set_mask && s.kind != OPAQUE, [&](int pass, bool blended) {
-                    glUniform4f(p->pass, pass != 2, pass != 1, pass == 3 || (s.set_mask && !blended), !blended);
-                    draw(numbers + b.first, b.count);
-                });
-        }
+        draw_layers(solids, rest, fronts, target, ready_for, cover, draw,
+            [&](const Batch &b, size_t first) {
+                const State &s = b.state;
+                if (const Program *p = ready_for(s))
+                    draw_kind(s.kind, s.set_mask && s.kind != OPAQUE, [&](int pass, bool blended) {
+                        glUniform4f(p->pass, pass != 2, pass != 1, pass == 3 || (s.set_mask && !blended), !blended);
+                        draw(first, b.count);
+                    });
+            },
+            [&](const Batch &b, size_t first) {
+                if (b.state.source == FLAT) {
+                    if (cover(b.state))
+                        draw(first, b.count);
+                } else if (const Program *p = ready_for(b.state)) {
+                    glUniform4f(p->pass, 1, 1, 0, 2);
+                    glUniform1f(p->back, hidden.front());
+                    draw(first, b.count);
+                    glUniform1f(p->back, 0);
+                }
+            });
         if (on >= 0)
             leave_stage(stages[on]);
         glDisable(GL_SCISSOR_TEST);
         glDepthMask(GL_TRUE);
-        rest.clear(), solids.clear();
+        rest.clear(), solids.clear(), fronts.clear();
         number = 0;
         submitted++;
     }
 
-    float depth_now = 0;                // Vertex::pos[3] of the primitive that is being made
-
-    // Makes ready for a primitive in this state that writes in `area`, which is not empty.
-    void open(State want, const Box &area)
+    // The numbers of the last primitive go to `fronts` as well, if it hides what is behind it.
+    void take_front()
     {
+        if (!front_open)
+            return;
+        front_open = false;
+        const size_t n = rest.order.size() - front_from;
+        if (!n)
+            return;
+        State s = rest.batches.back().state;    // it may have joined one that takes another program
+        if (front_flat)
+            s.source = FLAT, s.hard = false;
+        const bool fits = fronts.is_open && fronts.batches.back().state.source == s.source && fronts.batches.back().state.hard == s.hard &&
+                          fronts.batches.back().state.dither == s.dither;
+        if (!fronts.is_open || !fits) {
+            fronts.close();
+            fronts.batches.push_back({s, fronts.order.size(), 0});
+            fronts.is_open = true;
+        }
+        memcpy(fronts.order.more(n), rest.order.at + front_from, n * sizeof(uint16_t));
+    }
+
+    // Makes ready for a primitive in this state that writes in `area`, which is not empty. exact: it has exact points
+    void open(State want, const Box &area, const GpuStyle &style, bool exact)
+    {
+        take_front();
         want.stage = stage_of(area);
         if (want.stage < 0) {
             want_picture(area);
             draws_in(area);
         }
         const bool deep = want.stage >= 0 && stages[want.stage].depth;
-        want.solid = want.solid && deep && merge && !want.set_mask;     // bit 15 is lost, as with all that is merged
+        const bool could = want.solid;
+        want.solid = want.solid && deep && merge && !want.set_mask && (g_skip_hidden || g_true_depth);     // bit 15 is lost, as with all that is merged
 
         // The depths last as long as the target does not change.
         const auto elsewhere = [&](const Pile<Vertex, Batch> &p) {
             return !p.batches.empty() && p.batches.back().state.stage != want.stage && (deep || (p.batches.back().state.stage >= 0 && stages[p.batches.back().state.stage].depth));
         };
-        if (rest.vertices.size() + solids.vertices.size() >= MOST_VERTICES || number >= Depth::MOST || elsewhere(rest) || elsewhere(solids))
+        if (rest.vertices.size() + solids.vertices.size() >= (exact ? MOST_EXACT : MOST_VERTICES) || number >= Depth::MOST || elsewhere(rest) || elsewhere(solids))
             submit();
+        real = false;
+        if (deep)
+            want.solid = into_layer(style, exact, want.solid, want.clip, want.width, want.still, solids, rest, fronts, [&] { close(), solids.close(), fronts.close(); });
         pile = want.solid ? &solids : &rest;
-        if (want.solid)
+        if (want.solid && !in_view())
             number++;
-        depth_now = deep ? Depth::at(number, want.solid) : 0;
+        depth_now = deep ? depth_without(style.sky, want.solid) : 0;
+        front_open = real && !style.semi && !want.solid, front_flat = !style.textured || could, front_from = rest.order.size();
         if (want.solid) {
             texels = smooth_fbo;
             if (solids.is_open) {
@@ -1201,7 +1243,7 @@ struct Gl2Backend : FastGles {
     }
 
     // The same for one of the game's; false if it can write nothing.
-    bool begin(const GpuStyle &s, Box area, uint8_t how, uint32_t haze = 0, bool ready = false, bool solid = false)
+    bool begin(const GpuStyle &s, Box area, uint8_t how, uint32_t haze = 0, bool ready = false, bool solid = false, bool exact = false)
     {
         State want;
         want.solid = solid;
@@ -1230,7 +1272,7 @@ struct Gl2Backend : FastGles {
         want.source = !s.textured ? FLAT : ready ? READY : s.depth == 2 ? DIRECT : INDEXED;
         want.dither = s.dither && !s.raw_texture;
         want.set_mask = s.set_mask;
-        open(want, area);
+        open(want, area, s, exact);
         return true;
     }
 
@@ -1277,7 +1319,8 @@ struct Gl2Backend : FastGles {
         GpuStyle style = s;
         style.semi = s.semi && (r.all15 || r.some15);       // only texels with bit 15 are semi-transparent
         const bool soft_edge = holes && s.holes;
-        if (!begin(style, box, uint8_t(SMOOTH | (soft_edge ? HOLES : 0)), better.haze ? haze_of(s, v, count) : 0, true, hidden.on && !style.semi && all_drawn(s, shown)))
+        depths_of(v, count);
+        if (!begin(style, box, uint8_t(SMOOTH | (soft_edge ? HOLES : 0)), better.haze ? haze_of(s, v, count) : 0, true, hidden.on && !style.semi && all_drawn(s, shown), true))
             return;
         Vertex m = {};
         m.style[0] = 255, m.style[1] = style.semi ? 255 : 0, m.style[2] = s.blend == 0 ? 255 : s.blend == 3 ? 128 : 0;
@@ -1286,10 +1329,9 @@ struct Gl2Backend : FastGles {
         m.origin[0] = uint16_t(r.x + shown.u0 - r.u0), m.origin[1] = uint16_t(r.y + shown.v0 - r.v0);
         const float ONE = 1.0f / float(ready_size);
         const float to_u = float(r.x - r.u0) + 0.5f, to_v = float(r.y - r.v0) + 0.5f, large = float(scale);
-        m.pos[3] = depth_now;
         Vertex *to = pile->polygon(count);
         for (int i = 0; i < count; i++) {
-            m.pos[0] = v[i].exact.x * large, m.pos[1] = v[i].exact.y * large, m.pos[2] = v[i].exact.z / 65536.0f;
+            m.pos[0] = v[i].exact.x * large, m.pos[1] = v[i].exact.y * large, m.pos[2] = v[i].exact.z / 65536.0f, m.pos[3] = depth_of(v[i].exact.z);
             m.uv[0] = (v[i].fine_u() + to_u) * ONE, m.uv[1] = (v[i].fine_v() + to_v) * ONE;
             m.colour[0] = s.raw_texture ? 128 : v[i].r, m.colour[1] = s.raw_texture ? 128 : v[i].g, m.colour[2] = s.raw_texture ? 128 : v[i].b;
             m.style[3] = v[i].haze;
@@ -1300,14 +1342,14 @@ struct Gl2Backend : FastGles {
     // Of exact points, without a texture
     void flat_polygon(const GpuStyle &s, const GpuVertex *v, int count, const Box &box)
     {
-        if (!begin(s, box, 0, better.haze ? haze_of(s, v, count) : 0))
+        depths_of(v, count);
+        if (!begin(s, box, 0, better.haze ? haze_of(s, v, count) : 0, false, false, true))
             return;
         Vertex m = model(s, Texture());
         m.uv[0] = m.uv[1] = 0.5f;
-        m.pos[3] = depth_now;
         Vertex *to = pile->polygon(count);
         for (int i = 0; i < count; i++) {
-            m.pos[0] = v[i].exact.x * float(scale), m.pos[1] = v[i].exact.y * float(scale), m.pos[2] = v[i].exact.z / 65536.0f;
+            m.pos[0] = v[i].exact.x * float(scale), m.pos[1] = v[i].exact.y * float(scale), m.pos[2] = v[i].exact.z / 65536.0f, m.pos[3] = depth_of(v[i].exact.z);
             m.colour[0] = v[i].r, m.colour[1] = v[i].g, m.colour[2] = v[i].b;
             m.style[3] = v[i].haze;
             to[i] = m;
@@ -1380,7 +1422,7 @@ struct Gl2Backend : FastGles {
             m.uv[0] = (t.x + c.u + du) / t.w, m.uv[1] = (t.y + c.v + dv) / t.h;
         paint(m, s, c.r, c.g, c.b);
         m.style[3] = uint8_t(c.haze + 0.5f);
-        m.pos[3] = depth_now;
+        m.pos[3] = depth_of(c.w * 65536.0f);
         *pile->order.more(1) = uint16_t(pile->vertices.size());
         *pile->vertices.more(1) = m;
     }
@@ -1509,7 +1551,7 @@ struct Gl2Backend : FastGles {
                 return;
             if (!s.textured)
                 return flat_polygon(s, v, 4, box);
-            const GpuTexels shown(v), other(v + 1);
+            const GpuTexels shown(v, s.flat), other(v + 1, s.flat);
             if (shown.u0 == other.u0 && shown.v0 == other.v0 && shown.u1 == other.u1 && shown.v1 == other.v1)
                 if (const Ready *r = make_ready(s, shown))
                     return ready_polygon(s, v, 4, box, shown, *r);
@@ -1538,7 +1580,7 @@ struct Gl2Backend : FastGles {
         if (!box.meets(clip_of(s)))
             return;
         Texture t;
-        const GpuTexels shown(v);
+        const GpuTexels shown(v, s.flat);
         if (exact && s.textured && readies)
             if (const Ready *r = make_ready(s, shown))
                 return ready_polygon(s, v, 3, box, shown, *r);
@@ -1555,7 +1597,8 @@ struct Gl2Backend : FastGles {
         t.how = uint8_t(exact ? (soft ? SMOOTH : 0) | (holes && s.holes ? HOLES : 0) : sharp && s.sharp ? SHARP : 0);
         // of those that are not ready the ones without smooth texels: the shader for solid ones takes a texel as it is
         const bool solid = hidden.on && s.textured && !s.semi && !(t.how & (SMOOTH | SHARP)) && all_drawn(s, shown);
-        if (!begin(s, box, t.how, better.haze ? haze_of(s, v) : 0, false, solid))
+        depths_of(v, 3);
+        if (!begin(s, box, t.how, better.haze ? haze_of(s, v) : 0, false, solid, exact))
             return;
         Corner c[3];
         for (int i = 0; i < 3; i++) {
@@ -1695,7 +1738,7 @@ struct Gl2Backend : FastGles {
                 const Box part = cells.cut(b);
                 State want;
                 want.set_mask = colour >> 15;
-                open(want, part);
+                open(want, part, GpuStyle(), false);
                 Vertex v = {};
                 v.colour[0] = uint8_t((colour & 31) << 3), v.colour[1] = uint8_t((colour >> 5 & 31) << 3), v.colour[2] = uint8_t((colour >> 10 & 31) << 3);
                 rectangle(v, part.x0, part.y0, part.x1, part.y1);
@@ -1811,6 +1854,24 @@ struct Gl2Backend : FastGles {
         if (window_w <= 0 || window_h <= 0)
             return;
         common();
+        const bool curves = shown && soft && (d.rgb24 || d.photo) && enlarged.fits(d.w, d.h, window_h);
+        const auto corners = [&] {
+            for (int corner : {0, 1, 2, 2, 1, 3})
+                quads.insert(quads.end(), {float(corner & 1), float(corner >> 1), 0, 0});
+            draw_quads();
+        };
+        if (curves) {
+            if (d.rgb24) {
+                bind(0, enlarged.small);
+                movie_picture(d);
+            } else {
+                const Box all = on >= 0 ? stages[on].area : Box{0, 0, VRAM_W, VRAM_H};
+                const float across = float(all.x1 - all.x0), down = float(all.y1 - all.y0);
+                const float part[4] = {float(d.x - all.x0) / across, float(d.y - all.y0) / down, float(d.w) / across, float(d.h) / down};
+                enlarged.take(on >= 0 ? stages[on].texture : picture, part, corners);
+            }
+            enlarged.enlarge(1, corners);
+        }
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         glViewport(0, 0, window_w, window_h);
         glClearColor(0, 0, 0, 1);
@@ -1821,7 +1882,10 @@ struct Gl2Backend : FastGles {
             float source[4] = {float(d.x * scale), float(d.y * scale), float(d.w * scale), float(d.h * scale)};
             float size[2] = {float(VRAM_W * scale), float(VRAM_H * scale)};
             glUseProgram(present_program);
-            if (d.rgb24) {
+            if (curves) {
+                bind(0, enlarged.large);
+                source[0] = source[1] = 0, source[2] = size[0] = float(d.w * enlarged.times), source[3] = size[1] = float(d.h * enlarged.times);
+            } else if (d.rgb24) {
                 bind(0, movie);
                 movie_picture(d);
                 source[0] = source[1] = 0, source[2] = float(d.w), source[3] = float(d.h);
@@ -1861,24 +1925,9 @@ struct Gl2Backend : FastGles {
             glViewport((window_w - w) / 2, (window_h - h) / 2, w, h);
             draw_quads();
         }
+        plate.draw(window_w, window_h, corners);
         // once a picture is often enough: asking costs time
         gl_ok("in a picture");
-    }
-
-    // A picture of a movie, 3 bytes a pixel, into the bound texture
-    void movie_picture(const GpuDisplay &d)
-    {
-        const int w = std::min(d.w, VRAM_W), h = std::min(d.h, VRAM_H);
-        bytes.resize(size_t(w) * h * 4);
-        uint8_t *to = bytes.data();
-        for (int y = 0; y < h; y++) {
-            const uint16_t *line = &vram[size_t((d.y + y) & (VRAM_H - 1)) * VRAM_W];
-            auto byte = [&](int n) { return uint8_t(line[(d.x + n / 2) & (VRAM_W - 1)] >> (n % 2 * 8)); };
-            for (int x = 0; x < w; x++, to += 4)
-                to[0] = byte(x * 3), to[1] = byte(x * 3 + 1), to[2] = byte(x * 3 + 2), to[3] = 255;
-        }
-        glPixelStorei(GL_UNPACK_ALIGNMENT, 1);
-        glTexSubImage2D(GL_TEXTURE_2D, 0, 0, 0, w, h, GL_RGBA, GL_UNSIGNED_BYTE, bytes.data());
     }
 };
 

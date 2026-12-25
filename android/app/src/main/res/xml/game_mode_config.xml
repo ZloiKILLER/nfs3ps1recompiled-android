@@ -1,0 +1,7 @@
+<?xml version="1.0" encoding="utf-8"?>
+<!-- A phone's maker may lower a game's pictures a second and its resolution, from Android 12 on; not here: the player chooses both in the launcher. -->
+<game-mode-config xmlns:android="http://schemas.android.com/apk/res/android"
+    xmlns:tools="http://schemas.android.com/tools"
+    android:allowGameDownscaling="false"
+    android:allowGameFpsOverride="false"
+    tools:targetApi="33" />

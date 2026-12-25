@@ -28,6 +28,7 @@
 int g_highest_scale = MAX_SCALE;
 bool g_snapshot_fits = true, g_few_bits = false;
 bool g_skip_hidden = true;
+bool g_true_depth = false;
 static bool g_merge = true;
 
 namespace {
@@ -126,6 +127,8 @@ flat out uvec4 v_uv2page;
 flat out uvec4 v_window;
 ACROSS out vec3 v_colour;   // of exact triangles
 ACROSS out vec2 v_uv;
+invariant gl_Position;
+BACK_HERE
 void main()
 {
     v_p01 = a_p01;
@@ -143,7 +146,7 @@ void main()
     v_colour = vec3(a_c0.rgb);
     v_uv = vec2(a_uv01.xy) + ((a_c0.a & 64u) != 0u ? vec2(a_p01.xy) / 256.0 : vec2(0.0));
     vec2 at = vec2(a_pos.x * u_squeeze.x + u_squeeze.y, a_pos.y);
-    gl_Position = vec4((at / u_size * 2.0 - 1.0) * a_pos.z, a_pos.w * a_pos.z, a_pos.z);
+    gl_Position = vec4((at / u_size * 2.0 - 1.0) * a_pos.z, deep() * a_pos.z, a_pos.z);
 }
 )";
 
@@ -165,7 +168,7 @@ uniform sampler2D u_snapshot;
 uniform int u_scale;
 uniform int u_pass;         // 0 everything, 1 only what is not semi-transparent, 2 only what is, 3 only bit 15
 uniform int u_check;
-uniform int u_blend;        // blending is on
+uniform int u_blend;        // 1: blending is on; 2: only the depth is wanted, of what is drawn wholly
 uniform vec2 u_squeeze;
 uniform vec2 u_origin;      // of the target, in pixels of the picture
 flat in ivec4 v_p01;
@@ -429,8 +432,8 @@ void main()
 #ifdef HOLES
             if ((more & 8) != 0) {
                 drawn = clamp((sum.a - 0.5) * max(1.0 / max(max(step_uv.x, step_uv.y), 0.001), 1.0) + 0.5, 0.0, 1.0);
-                if (u_blend == 0)
-                    drawn = step(0.5, drawn);
+                if (u_blend != 1)
+                    drawn = step(u_blend == 0 ? 0.5 : 0.98, drawn);
             } else
 #endif
                 drawn = step(0.5, sum.a);
@@ -561,6 +564,8 @@ flat out vec4 v_box;
 flat out float v_second;
 ACROSS out vec3 v_colour;
 ACROSS out vec2 v_uv;
+invariant gl_Position;
+BACK_HERE
 void main()
 {
     v_how = ivec4(int(a_c0.a), int(a_c1.a & 8u), int(a_c2.a), a_p2clut.w);
@@ -573,7 +578,7 @@ void main()
     v_haze = float(a_haze.x);
 #endif
     vec2 at = vec2(a_pos.x * u_squeeze.x + u_squeeze.y, a_pos.y);
-    gl_Position = vec4((at / u_size * 2.0 - 1.0) * a_pos.z, a_pos.w * a_pos.z, a_pos.z);
+    gl_Position = vec4((at / u_size * 2.0 - 1.0) * a_pos.z, deep() * a_pos.z, a_pos.z);
 }
 )";
 
@@ -654,8 +659,8 @@ void main()
 #ifdef HOLES
         if (more != 0) {
             drawn = clamp((sum.a - 0.5) * max(1.0 / max(max(step_uv.x, step_uv.y), 0.001), 1.0) + 0.5, 0.0, 1.0);
-            if (u_blend == 0)
-                drawn = step(0.5, drawn);
+            if (u_blend != 1)
+                drawn = step(u_blend == 0 ? 0.5 : 0.98, drawn);
         } else
 #endif
             drawn = step(0.5, sum.a);
@@ -834,7 +839,7 @@ struct GlBackend : FastGles {
     GLuint picture_fbo = 0, snapshot_fbo = 0, raw_fbo = 0;
     struct Program {
         GLuint id = 0;
-        GLint blend = -1, pass = -1, check = -1, squeeze = -1, haze = -1, origin = -1, ready_size = -1;
+        GLint blend = -1, pass = -1, check = -1, squeeze = -1, haze = -1, origin = -1, ready_size = -1, back = -1;
     } programs[LOOKS], solid_programs[LOOKS];       // by Look; ANY has none
     GLuint to_raw_program = 0, to_picture_program = 0, present_program = 0;
     GLuint vaos[3] = {}, streams[3] = {}, orders[3] = {}, quad_vao = 0, quad_buffer = 0;     // the first ones are taken in turn
@@ -844,8 +849,11 @@ struct GlBackend : FastGles {
     GLint out_source = -1, out_output = -1, out_scale = -1, out_rgb24 = -1, out_share = -1, out_shift = -1, out_target = -1;
 
     Pile<Vertex, Batch> rest, solids;       // all in the game's order, and before them the solid ones, see Depth
+    Pile<Vertex, Batch> fronts;             // numbers of vertices of `rest`: those of its primitives that hide others, see Layer
+    bool front_open = false;                // the last primitive is one, from there on, with that look
+    Look front_look = ANY;
+    size_t front_from = 0;
     Pile<Vertex, Batch> *pile = &rest;      // for the primitive that is being made
-    float depth_now = 0;            // and its Vertex::pos[3]
     std::vector<uint16_t> order;
     std::vector<Box> boxes;         // of the primitives in an open SUB_TEXTURED batch: they must not overlap
     uint16_t dirty[BLOCKS_Y] = {};  // a bit for each block of a row: the picture side is newer there
@@ -911,14 +919,14 @@ struct GlBackend : FastGles {
         draw_fs.replace(draw_fs.find("SHARP_HERE"), strlen("SHARP_HERE"), SHARP_GLSL);
         const auto draw_program = [&](Program &p, int look, bool solid) {
             const std::string h = head + (solid ? "#define SOLID\n" : "");
-            p.id = look == READY ? gles_program((h + READY_VS).c_str(), (h + READY_FS + DRAW_END_FS).c_str(), solid ? "solid, ready" : "draw what is ready")
-                                 : gles_program((h + DRAW_VS).c_str(), (h + (look == SHARPENED ? "#define SHARP\n" : "") + draw_fs).c_str(), solid ? "solid" : "draw");
+            p.id = look == READY ? gles_program((h + with_back(READY_VS)).c_str(), (h + READY_FS + DRAW_END_FS).c_str(), solid ? "solid, ready" : "draw what is ready")
+                                 : gles_program((h + with_back(DRAW_VS)).c_str(), (h + (look == SHARPENED ? "#define SHARP\n" : "") + draw_fs).c_str(), solid ? "solid" : "draw");
             if (!p.id)
                 return false;
             const auto uniform = [&](const char *name) { return glGetUniformLocation(p.id, name); };
             glUseProgram(p.id);
             p.squeeze = uniform("u_squeeze"), p.origin = uniform("u_origin"), p.haze = uniform("u_haze"), p.ready_size = uniform("u_ready_size");
-            p.pass = uniform("u_pass"), p.check = uniform("u_check"), p.blend = uniform("u_blend");
+            p.pass = uniform("u_pass"), p.check = uniform("u_check"), p.blend = uniform("u_blend"), p.back = uniform("u_back");
             glUniform1i(uniform("u_raw"), 0);
             glUniform1i(uniform("u_snapshot"), 1);
             glUniform1i(uniform("u_ready"), 2);
@@ -1009,7 +1017,7 @@ struct GlBackend : FastGles {
         start_anew();
         missing = raw_old = Cells();
         no_stages = clears_fail;            // they begin with one
-        rest.clear(), solids.clear();
+        rest.clear(), solids.clear(), fronts.clear();
         boxes.clear();
         return gl_ok("making the backend");
     }
@@ -1053,6 +1061,8 @@ struct GlBackend : FastGles {
             glDeleteProgram(present_program);
         }
         television.destroy(context_alive);
+        enlarged.destroy(context_alive);
+        plate.destroy(context_alive);
         drop_all(context_alive);
         no_snapshot = false;
         picture = snapshot = raw = smooth_fbo = picture_fbo = snapshot_fbo = raw_fbo = 0;
@@ -1129,8 +1139,9 @@ struct GlBackend : FastGles {
     // Draws all that waits, in one go: the vertices are handed over once, and the picture stays the target.
     void submit() override
     {
+        take_front();
         close();
-        solids.close();
+        solids.close(), fronts.close();
         if (rest.batches.empty() && solids.batches.empty())
             return;
         common();
@@ -1148,35 +1159,45 @@ struct GlBackend : FastGles {
             glBufferSubData(GL_ARRAY_BUFFER, 0, GLsizeiptr(before), solids.vertices.at);
         if (before && after)
             glBufferSubData(GL_ARRAY_BUFFER, GLintptr(before), GLsizeiptr(after), rest.vertices.at);
-        order_of(solids, rest, order);
+        order_of(solids, turned(solids), rest, fronts, order);
         glBufferData(GL_ELEMENT_ARRAY_BUFFER, GLsizeiptr(order.size() * 2), order.data(), GL_STREAM_DRAW);
         int on = -2;
-        // The state of a batch; nullptr if nothing of it can be seen.
-        const auto ready_for = [&](const State &s) -> const Program * {
-            if (s.stage != on) {
-                if (on >= 0)
-                    leave_stage(stages[on]);
-                on = s.stage;
-                if (on >= 0) {
-                    to_stage(stages[on]);
-                } else {
-                    to_picture();
-                    glViewport(0, 0, VRAM_W * scale, VRAM_H * scale);
-                }
-                glEnable(GL_SCISSOR_TEST);
+        const auto target = [&](const State &s) {
+            if (s.stage == on)
+                return;
+            if (on >= 0)
+                leave_stage(stages[on]);
+            on = s.stage;
+            if (on >= 0) {
+                to_stage(stages[on]);
+            } else {
+                to_picture();
+                glViewport(0, 0, VRAM_W * scale, VRAM_H * scale);
             }
+            glEnable(GL_SCISSOR_TEST);
+        };
+        // The target and the clip; false if nothing of the batch can be seen.
+        const auto clip_to = [&](const State &s, GLuint program, GLint squeeze) {
+            target(s);
             const Box &c = s.clip;
             const Box all = on >= 0 ? stages[on].area : Box{0, 0, VRAM_W, VRAM_H};
             const float left = s.still * float(scale) * (1 - s.width);
             const Box clip = Box{int(lroundf(float(c.x0 * scale) * s.width + left)), c.y0 * scale, int(lroundf(float(c.x1 * scale) * s.width + left)),
                                  c.y1 * scale}.cut({all.x0 * scale, all.y0 * scale, all.x1 * scale, all.y1 * scale});
             if (clip.empty())
-                return nullptr;
+                return false;
             glScissor(clip.x0 - all.x0 * scale, clip.y0 - all.y0 * scale, clip.x1 - clip.x0, clip.y1 - clip.y0);
+            glUseProgram(program);
+            glUniform2f(squeeze, s.width, left);
+            return true;
+        };
+        const auto cover = [&](const State &s) { return clip_to(s, cover_program, cover_squeeze); };
+        const auto ready_for = [&](const State &s) -> const Program * {
             const Program &p = s.solid ? solid_programs[s.look] : programs[s.look != ANY ? s.look : readies ? READY : PLAIN];
-            glUseProgram(p.id);
+            if (!clip_to(s, p.id, p.squeeze))
+                return nullptr;
+            const Box all = on >= 0 ? stages[on].area : Box{0, 0, VRAM_W, VRAM_H};
             glUniform2f(p.origin, float(all.x0 * scale), float(all.y0 * scale));
-            glUniform2f(p.squeeze, s.width, left);
             glUniform1i(p.check, s.check);
             if (p.ready_size >= 0)
                 glUniform1f(p.ready_size, float(ready_size));
@@ -1188,31 +1209,33 @@ struct GlBackend : FastGles {
             gpu_gles_work.batches++;
             glDrawElements(GL_TRIANGLES, GLsizei(count), GL_UNSIGNED_SHORT, reinterpret_cast<const void *>(first * 2));
         };
-        const size_t numbers = solids.order.size();
-        for (size_t i = solids.batches.size(); i-- > 0;) {
-            const Batch &b = solids.batches[i];
-            if (ready_for(b.state))
-                draw(numbers - b.first - b.count, b.count);
-        }
-        bool tested = false;
-        for (const Batch &b : rest.batches) {
-            const State &s = b.state;
-            const Program *p = ready_for(s);
-            if (on >= 0 && stages[on].depth && !tested)
-                Depth::others();
-            tested = true;                  // all that waits is for one target then: begin()
-            if (p)
-                draw_kind(s.kind, s.mask_pass, [&](int pass, bool blended) {
-                    glUniform1i(p->pass, pass);
-                    glUniform1i(p->blend, blended);
-                    draw(numbers + b.first, b.count);
-                });
-        }
+        draw_layers(solids, rest, fronts, target, ready_for, cover, draw,
+            [&](const Batch &b, size_t first) {
+                const State &s = b.state;
+                if (const Program *p = ready_for(s))
+                    draw_kind(s.kind, s.mask_pass, [&](int pass, bool blended) {
+                        glUniform1i(p->pass, pass);
+                        glUniform1i(p->blend, blended);
+                        draw(first, b.count);
+                    });
+            },
+            [&](const Batch &b, size_t first) {
+                if (b.state.look == ANY) {
+                    if (cover(b.state))
+                        draw(first, b.count);
+                } else if (const Program *p = ready_for(b.state)) {
+                    glUniform1i(p->pass, 0);
+                    glUniform1i(p->blend, 2);
+                    glUniform1f(p->back, hidden.front());
+                    draw(first, b.count);
+                    glUniform1f(p->back, 0);
+                }
+            });
         if (on >= 0)
             leave_stage(stages[on]);
         glDisable(GL_SCISSOR_TEST);
         glDepthMask(GL_TRUE);
-        rest.clear(), solids.clear();
+        rest.clear(), solids.clear(), fronts.clear();
         number = 0;
     }
 
@@ -1298,7 +1321,16 @@ struct GlBackend : FastGles {
         }
     }
 
-    void take_back() override { clean(0, 0, VRAM_W, VRAM_H); }
+    // Both sides are the same after that, and vram has it too: textures can be made ready from anywhere, till the race draws over them.
+    void take_back() override
+    {
+        const Box all = {0, 0, VRAM_W, VRAM_H};
+        if (!drawn.any(all))
+            return;
+        read(0, 0, VRAM_W, VRAM_H, vram.data());
+        drawn.take(all, [](const Box &) {});
+        written(all);
+    }
 
     // Brings the texture side up to date in an area. What waits in the batch is drawn first: it is part of what has to be there.
     void clean(int x, int y, int w, int h)
@@ -1349,9 +1381,30 @@ struct GlBackend : FastGles {
     }
 
     // ---- primitives ------------------------------------------------------------------
-    // Makes the batch ready for a primitive that may write the pixels of `area`; false if it can write none.
-    bool begin(const GpuStyle &s, Box area, Look look, uint32_t haze = 0, bool solid = false)
+    // The numbers of the last primitive go to `fronts` as well, if it hides what is behind it.
+    void take_front()
     {
+        if (!front_open)
+            return;
+        front_open = false;
+        const size_t n = rest.order.size() - front_from;
+        if (!n)
+            return;
+        State s = rest.batches.back().state;
+        s.look = front_look;
+        const bool fits = fronts.is_open && fronts.batches.back().state.look == s.look;
+        if (!fronts.is_open || !fits) {
+            fronts.close();
+            fronts.batches.push_back({s, fronts.order.size(), 0});
+            fronts.is_open = true;
+        }
+        memcpy(fronts.order.more(n), rest.order.at + front_from, n * sizeof(uint16_t));
+    }
+
+    // Makes the batch ready for a primitive that may write the pixels of `area`; false if it can write none. exact: it has exact points
+    bool begin(const GpuStyle &s, Box area, Look look, uint32_t haze = 0, bool solid = false, bool exact = false)
+    {
+        take_front();
         Box clip = clip_of(s);
         area = area.cut(clip);
         if (area.empty())
@@ -1384,19 +1437,23 @@ struct GlBackend : FastGles {
             for (const Box &b : boxes)
                 overlaps = overlaps || b.meets(area);
         const bool deep = want.stage >= 0 && stages[want.stage].depth;
-        want.solid = solid && deep && merge;            // bit 15 is lost, as with all that is merged
+        want.solid = solid && deep && merge && (g_skip_hidden || g_true_depth);            // bit 15 is lost, as with all that is merged
         // The depths last as long as the target does not change.
         const auto elsewhere = [&](const Pile<Vertex, Batch> &p) {
             return !p.batches.empty() && p.batches.back().state.stage != want.stage && (deep || (p.batches.back().state.stage >= 0 && stages[p.batches.back().state.stage].depth));
         };
-        if (s.check_mask || rest.vertices.size() + solids.vertices.size() >= MOST_VERTICES || number >= Depth::MOST || elsewhere(rest) || elsewhere(solids))
+        if (s.check_mask || rest.vertices.size() + solids.vertices.size() >= (exact ? MOST_EXACT : MOST_VERTICES) || number >= Depth::MOST || elsewhere(rest) || elsewhere(solids))
             submit();
         if (want.check)
             take_snapshot(area);
+        real = false;
+        if (deep)
+            want.solid = into_layer(s, exact, want.solid, want.clip, want.width, want.still, solids, rest, fronts, [&] { close(), solids.close(), fronts.close(); });
         pile = want.solid ? &solids : &rest;
-        if (want.solid)
+        if (want.solid && !in_view())
             number++;
-        depth_now = deep ? Depth::at(number, want.solid) : 0;
+        depth_now = deep ? depth_without(s.sky, want.solid) : 0;
+        front_open = real && !s.semi && !want.solid, front_look = solid ? ANY : look, front_from = rest.order.size();
         pending = want.stage < 0 ? area : Box{0, 0, 0, 0};      // a stage is marked as a whole
         if (want.solid) {
             if (!solids.is_open || !want.like(solids.batches.back().state) || solids.batches.back().state.look != want.look || !join_haze(solids.batches.back().state.haze, want.haze)) {
@@ -1492,13 +1549,14 @@ struct GlBackend : FastGles {
         const float large = float(scale);
         if (!box.meets(clip_of(s)) || (!smooth_fbo && width == 1 && between_pixels(x0 * large, y0 * large, x1 * large, y1 * large)))
             return;
-        const GpuTexels shown(v);
+        const GpuTexels shown(v, s.flat);
         const Ready *ready = s.textured && readies && !s.check_mask ? make_ready(s, shown) : nullptr;
         if (s.textured && !ready)
             clean_texture(s, shown.u0, shown.v0, shown.u1, shown.v1);
         const bool semi = s.semi && !(ready && !ready->all15 && !ready->some15);        // only texels with bit 15 are semi-transparent
         const bool solid = hidden.on && s.textured && !semi && !s.set_mask && !s.check_mask && !s.sharp && bool(ready) == bool(readies) && all_drawn(s, shown);
-        if (!begin(s, box, ready ? READY : s.textured || s.check_mask ? look_of(s) : ANY, better.haze ? haze_of(s, v, count) : 0, solid))
+        depths_of(v, count);
+        if (!begin(s, box, ready ? READY : s.textured || s.check_mask ? look_of(s) : ANY, better.haze ? haze_of(s, v, count) : 0, solid, true))
             return;
         Vertex m = common_vertex(s);
         if (ready) {
@@ -1508,7 +1566,6 @@ struct GlBackend : FastGles {
         m.c0[3] |= F_EXACT;
         m.uv01[2] = uint8_t(shown.u0), m.uv01[3] = uint8_t(shown.v0);
         m.uv2page[0] = uint8_t(shown.u1), m.uv2page[1] = uint8_t(shown.v1);
-        m.pos[3] = depth_now;
         Vertex *to = pile->polygon(count);
         for (int i = 0; i < count; i++) {
             m.c0[0] = v[i].r, m.c0[1] = v[i].g, m.c0[2] = v[i].b;
@@ -1517,7 +1574,7 @@ struct GlBackend : FastGles {
             m.p01[0] = v[i].exact.u, m.p01[1] = v[i].exact.v;
             m.pos[0] = v[i].exact.x * large, m.pos[1] = v[i].exact.y * large;
             // The same for every triangle that has this vertex: else GL may round its place differently in two of them and leave a hole.
-            m.pos[2] = v[i].exact.z / 65536.0f;
+            m.pos[2] = v[i].exact.z / 65536.0f, m.pos[3] = depth_of(v[i].exact.z);
             to[i] = m;
         }
         end(s);
@@ -1525,7 +1582,7 @@ struct GlBackend : FastGles {
 
     void quad(const GpuStyle &s, const GpuVertex v[4]) override
     {
-        const GpuTexels shown(v), other(v + 1);
+        const GpuTexels shown(v, s.flat), other(v + 1, s.flat);
         if (v[0].exact.z > 0 && !s.check_mask && shown.u0 == other.u0 && shown.v0 == other.v0 && shown.u1 == other.u1 && shown.v1 == other.v1)
             return exact_polygon(s, v, 4);
         triangle(s, v);
@@ -1850,9 +1907,29 @@ struct GlBackend : FastGles {
         if (window_w <= 0 || window_h <= 0)
             return;
         bool shown = d.enabled && d.w > 0 && d.h > 0;
-        if (shown && d.rgb24)
+        const bool curves = shown && better.soft_textures && (d.rgb24 || (d.photo && inside)) && enlarged.fits(d.w, d.h, window_h);
+        if (curves && d.rgb24) {
+            if (drawn.any(Box{d.x, d.y, d.x + (d.w * 3 + 1) / 2, d.y + d.h}.cut({0, 0, VRAM_W, VRAM_H})))
+                take_back();            // the black it began with
+        } else if (shown && d.rgb24)
             clean(d.x, d.y, (d.w * 3 + 1) / 2, d.h);
         common();
+        const auto corners = [&] {
+            glBindVertexArray(quad_vao);
+            glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        };
+        if (curves) {
+            if (d.rgb24) {
+                bind(0, enlarged.small);
+                movie_picture(d);
+            } else {
+                const Box all = on >= 0 ? stages[on].area : Box{0, 0, VRAM_W, VRAM_H};
+                const float across = float(all.x1 - all.x0), down = float(all.y1 - all.y0);
+                const float part[4] = {float(d.x - all.x0) / across, float(d.y - all.y0) / down, float(d.w) / across, float(d.h) / down};
+                enlarged.take(on >= 0 ? stages[on].texture : picture, part, corners);
+            }
+            enlarged.enlarge(d.rgb24 ? 248.0f / 255 : 1, corners);     // the shader for the window takes 31 * 8 for white
+        }
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
         glViewport(0, 0, window_w, window_h);
         glClearColor(0, 0, 0, 1);
@@ -1862,9 +1939,10 @@ struct GlBackend : FastGles {
             place(d, w, h);
             glViewport((window_w - w) / 2, (window_h - h) / 2, w, h);
             glUseProgram(present_program);
-            glUniform4i(out_source, d.x, d.y, d.w, d.h);
+            glUniform4i(out_source, curves ? 0 : d.x, curves ? 0 : d.y, d.w, d.h);
             glUniform2f(out_output, float(w), float(h));
-            glUniform1i(out_rgb24, d.rgb24);
+            glUniform1i(out_scale, curves ? enlarged.times : scale);
+            glUniform1i(out_rgb24, d.rgb24 && !curves);
             if (better.television) {
                 float share[2];
                 television.use(2, w, h, share, true);
@@ -1872,12 +1950,13 @@ struct GlBackend : FastGles {
                 glUniform1f(out_shift, Television::SHIFT * float(h) / float(w));
             }
             bind(1, raw);
-            const Box all = on >= 0 ? stages[on].area : Box{0, 0, VRAM_W, VRAM_H};
+            const Box all = curves ? Box{0, 0, d.w, d.h} : on >= 0 ? stages[on].area : Box{0, 0, VRAM_W, VRAM_H};
             glUniform4f(out_target, float(all.x0), float(all.y0), float(all.x1 - all.x0), float(all.y1 - all.y0));
-            bind(0, on >= 0 ? stages[on].texture : picture);
+            bind(0, curves ? enlarged.large : on >= 0 ? stages[on].texture : picture);
             glBindVertexArray(quad_vao);
             glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
         }
+        plate.draw(window_w, window_h, corners);
         // once a picture is often enough: asking costs time
         gl_ok("in a picture");
     }
@@ -1917,6 +1996,12 @@ void gpu_gles_stretch(bool whole_window)
         g_gl->stretch = whole_window;
 }
 
+void gpu_gles_fps(int fps)
+{
+    if (g_gl)
+        g_gl->plate.fps = fps;
+}
+
 void gpu_gles_suspend()
 {
     if (!g_gl || !g_gl->alive())
@@ -1936,6 +2021,7 @@ void gpu_gles_again()
 void gpu_gles_merge(bool on) { g_merge = on; }
 
 void gpu_gles_skip_hidden(bool on) { g_skip_hidden = on; }
+void gpu_gles_true_depth(bool on) { g_true_depth = on; }
 
 void gpu_gles_pretend(int highest_scale, bool snapshot, bool few_bits)
 {

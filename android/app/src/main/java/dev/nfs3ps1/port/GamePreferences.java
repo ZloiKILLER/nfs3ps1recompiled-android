@@ -27,25 +27,27 @@ final class GamePreferences
     static final String DISTANCE = "distance";
     static final int[] DISTANCES = {1, 2, 4};
 
-    /** Pictures a second in a race: one of the three. */
+    /** Pictures a second in a race: one of these. RATE_MAX is as many as the screen shows. */
     static final String RATE = "picture_rate";
-    static final int[] RATES = {30, 60, 120};
+    static final int RATE_MAX = 0;
+    static final int[] RATES = {30, 60, 120, RATE_MAX};
     /** Which OpenGL ES the picture is drawn with, 3 or 2: runtime/gpu_gles.cpp or gpu_gles2.cpp. */
     static final String GLES = "gles";
     /** The movies are shown, unless switched off. The switch says it the other way round. */
     static final String MOVIES = "movies";
     static final String FULL_COLOUR = "full_colour";
-    static final String SOFT_TEXTURES = "soft_textures";     // only with STEADY
+    static final String SOFT_TEXTURES = "soft_textures";     // in a race only with STEADY
     static final String SOFT_EDGES = "soft_edges";
     /** GpuExtras in runtime/gpu.h; all on unless switched off. Its soft_holes comes with STEADY. */
     static final String SHARP = "sharp_gauges", SOFT_LIGHTS = "soft_lights", HAZE = "haze";
     /** The picture as an old television shows it; off unless switched on. */
     static final String TELEVISION = "television";
 
-    /** The picture is drawn on a processor core of its own (runtime/gpu_queue.h); off unless switched on. */
-    static final String SECOND_CORE = "second_core";
     /** What is covered up is not drawn (Depth in runtime/gles_fast.h), the picture is the same; on unless switched off. */
     static final String SKIP_HIDDEN = "skip_hidden";
+
+    /** The number of pictures a second over the game (runtime/fps.h); off unless switched on. */
+    static final String SHOW_FPS = "show_fps";
 
     /** The game writes all it does to game.log, not only what went wrong (runtime/journal.h). */
     static final String DEBUG = "debug_mode";
@@ -97,7 +99,7 @@ final class GamePreferences
     {
         // version 0.01 had a switch between the first two
         int rate = preferences.getInt(RATE, preferences.getBoolean("half_rate", false) ? 30 : 60);
-        return rate == 30 || rate == 120 ? rate : 60;
+        return rate == 30 || rate == 120 || rate == RATE_MAX ? rate : 60;
     }
 
     static int gles(SharedPreferences preferences)
@@ -168,10 +170,10 @@ final class GamePreferences
         int format = format(preferences);
         if (format != FORMAT_4_3)
             list.add(format == FORMAT_WIDE ? "--wide" : "--stretch");
-        if (preferences.getBoolean(SECOND_CORE, false))
-            list.add("--second-core");
         if (!preferences.getBoolean(SKIP_HIDDEN, true))
             list.add("--draw-hidden");
+        if (preferences.getBoolean(SHOW_FPS, false))
+            list.add("--show-fps");
         if (preferences.getBoolean(DEBUG, false))
             list.add("--debug");
         return list.toArray(new String[0]);

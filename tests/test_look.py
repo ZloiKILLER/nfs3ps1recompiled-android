@@ -49,6 +49,7 @@ JOBS = {
     "thirty": ["exact on", "rate 30"] + START + ["wait 400"] + ["wait 1", f"peek {VIEW} 3"] * 100,
     "fast": ["exact on", "rate 120"] + START + ["wait 800"] + ["wait 1", f"peek {VIEW} 3"] * 200,
     "fast_same": ["exact on", "rate 120"] + START + twice(DRIVE) + [f"peek {CAR}98 3"],
+    **{f"screen_{h}": ["exact on", f"screen {h}"] + START + [f"wait {h * 5}"] + ["wait 1", f"peek {STEPS}", f"peek {CAR}98 3", f"peek {VIEW} 3"] * (h * 5) for h in (60, 90, 144, 165)},
     "fast_cut": ["rate 120"] + START + ["wait 600", "where"],
     "sky": ["exact on"] + START + ["wait 300", "draw on", "wait 4", "record sky", "wait 2", "stop"],
     # the ground near the camera, whole and in the parts the game splits it into
@@ -241,6 +242,21 @@ def test_the_race_is_the_same_at_120(runs):
     """After as much time each car is where it is at 60."""
     plain, fast = words(runs, "plain"), words(runs, "fast_same")
     assert plain[-3:] == fast[-3:]
+
+
+# The clock of these runs goes by the program's steps, and the mirror of the Japanese race takes many: at 165 Hz not all pictures are ready in time.
+@pytest.mark.parametrize("hertz", [90, 144] if EDITION == "japan" else [90, 144, 165])
+def test_a_picture_for_each_refresh(runs, hertz):
+    """Each shows a new place, evenly, and after each step of the race the car is where it is at 60."""
+    def told(h):
+        w = words(runs, f"screen_{h}")[-3 * 5 * h:]
+        return {tuple(step): car for step, car in zip(w[::3], w[1::3])}, [[(x ^ 0x80000000) - 0x80000000 for x in place] for place in w[2::3]]
+
+    (cars, places), (sixty, _) = told(hertz), told(60)
+    ways = [math.dist(a, b) / 65536 for a, b in zip(places, places[1:])]
+    assert min(ways) > 0 and max(abs(a - b) / a for a, b in zip(ways, ways[1:])) < 0.1
+    both = cars.keys() & sixty.keys()
+    assert len(both) > 250 and all(cars[step] == sixty[step] for step in both)
 
 
 def test_the_buttons_layout_follows_the_race(runs):

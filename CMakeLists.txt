@@ -36,7 +36,7 @@ endforeach()
 # the port around it, without a screen
 set(PORT_CODE runtime/boot.cpp runtime/bios.cpp runtime/memcard.cpp runtime/events.cpp runtime/native_system.cpp runtime/native_gpu.cpp runtime/native_disc.cpp runtime/native_movie.cpp runtime/movie.cpp
     runtime/native_world.cpp runtime/native_road.cpp runtime/native_fine.cpp
-    runtime/gpu.cpp runtime/gpu_queue.cpp runtime/disc.cpp runtime/edition.cpp runtime/spu.cpp)
+    runtime/gpu.cpp runtime/gpu_queue.cpp runtime/redraw.cpp runtime/disc.cpp runtime/edition.cpp runtime/spu.cpp)
 
 if(ANDROID)
     # The port itself is only built within the application (android/app/jni), which brings SDL.
@@ -52,7 +52,7 @@ if(ANDROID)
         target_link_libraries(image PRIVATE chdr-static -Wl,--no-undefined)
     endif()
     # The phone's drawing against the program's own, tests/gpu_compare.cpp
-    add_executable(gpu_compare EXCLUDE_FROM_ALL tests/gpu_compare.cpp runtime/gpu.cpp runtime/gpu_queue.cpp runtime/gpu_gles.cpp runtime/gpu_gles2.cpp runtime/gte.cpp tools/headless/gpu_soft.cpp)
+    add_executable(gpu_compare EXCLUDE_FROM_ALL tests/gpu_compare.cpp runtime/gpu.cpp runtime/gpu_queue.cpp runtime/redraw.cpp runtime/gpu_gles.cpp runtime/gpu_gles2.cpp runtime/gte.cpp tools/headless/gpu_soft.cpp)
     target_include_directories(gpu_compare PRIVATE tools/headless)
     target_link_options(gpu_compare PRIVATE -static-libstdc++)
     target_link_libraries(gpu_compare PRIVATE EGL GLESv3 log)

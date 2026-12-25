@@ -2,14 +2,19 @@ package dev.nfs3ps1.port;
 
 import android.app.AlertDialog;
 import android.content.Context;
+import android.hardware.display.DisplayManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
 import android.os.Looper;
+import android.provider.Settings;
+import android.util.Log;
+import android.view.Display;
 import android.view.InputDevice;
 import android.view.KeyEvent;
 import android.view.MotionEvent;
 import android.view.View;
+import android.view.WindowManager;
 import android.widget.RelativeLayout;
 
 import org.libsdl.app.SDLActivity;
@@ -67,12 +72,153 @@ public final class GameActivity extends SDLActivity
             list.add("--text");
             list.add(text);
         }
+        list.add("--note");
+        list.add(screenNote());
         return list.toArray(new String[0]);
+    }
+
+    /** The screen's refresh rate now, and the one that the chosen rate of pictures wants, 0 for any; in Hz. The native side asks, on any thread. */
+    static float refresh() { return refresh; }
+    static float wantedRefresh() { return wantedRefresh; }
+    private static volatile float refresh, wantedRefresh;
+
+    /** The screen has fallen below the rate that was asked for: the window asks once more. Also from the native side, on any thread. */
+    static float askAgain()
+    {
+        if (SDLActivity.getContext() instanceof GameActivity)
+        {
+            GameActivity game = (GameActivity) SDLActivity.getContext();
+            game.runOnUiThread(() ->
+            {
+                game.askXiaomi();
+                game.wantMode(0);           // the same wish again would be no news to Android
+                game.handler.postDelayed(() -> game.wantMode(game.wantedMode), 100);
+            });
+        }
+        return wantedRefresh;
+    }
+    private int wantedMode;
+
+    private void wantMode(int id)
+    {
+        WindowManager.LayoutParams attributes = getWindow().getAttributes();
+        attributes.preferredDisplayModeId = id;
+        getWindow().setAttributes(attributes);
+    }
+
+    private final DisplayManager.DisplayListener screens = new DisplayManager.DisplayListener()
+    {
+        @Override public void onDisplayAdded(int id) {}
+        @Override public void onDisplayRemoved(int id) {}
+        @Override public void onDisplayChanged(int id) { readRefresh(); }
+    };
+
+    @SuppressWarnings("deprecation")    // the newer way asks for Android 11
+    private Display screen() { return getWindowManager().getDefaultDisplay(); }
+
+    private void readRefresh() { refresh = screen().getRefreshRate(); }
+
+    /** Many phones keep a game at 60 Hz unless it names the mode of the screen that it wants. */
+    private void askForRefresh()
+    {
+        int rate = GamePreferences.rate(GamePreferences.get(this));
+        Display.Mode now = screen().getMode(), best = null;
+        for (Display.Mode mode : screen().getSupportedModes())
+        {
+            if (mode.getPhysicalWidth() != now.getPhysicalWidth() || mode.getPhysicalHeight() != now.getPhysicalHeight())
+                continue;
+            if (ScreenRate.better(rate, mode.getRefreshRate(), best == null ? 0 : best.getRefreshRate()))
+                best = mode;
+        }
+        readRefresh();
+        if (best == null || !ScreenRate.asked(rate, now.getRefreshRate()))
+            return;
+        wantedRefresh = best.getRefreshRate();
+        wantedMode = best.getModeId();
+        wantMode(wantedMode);
+    }
+
+    private int xiaomiRate() { return XiaomiScreen.rate(XiaomiScreen.made(Build.MANUFACTURER, Build.BRAND), wantedRefresh); }
+    private String xiaomiRefused;
+
+    private void askXiaomi()
+    {
+        int rate = xiaomiRate();
+        if (rate == 0)
+            return;
+        String refused = XiaomiScreen.ask(this, rate);
+        if (refused != null && xiaomiRefused == null)
+            Log.w("nfs3ps1", "PowerKeeper was not asked: " + refused);
+        xiaomiRefused = refused;
+    }
+
+    private final Runnable keepAsking = new Runnable()
+    {
+        @Override public void run()
+        {
+            askXiaomi();
+            handler.removeCallbacks(this);
+            if (xiaomiRate() > 0)
+                handler.postDelayed(this, XiaomiScreen.AGAIN);
+        }
+    };
+
+    /** For game.log: what the screen can do, what it was asked for and what the phone's own settings say, as far as they can be read. */
+    private String screenNote()
+    {
+        StringBuilder note = new StringBuilder("the phone: ").append(Build.MANUFACTURER).append(' ').append(Build.MODEL).append(", Android ")
+            .append(Build.VERSION.RELEASE).append("; the screen's rates:");
+        for (Display.Mode mode : screen().getSupportedModes())
+            note.append(' ').append(Math.round(mode.getRefreshRate()));
+        note.append(", now ").append(Math.round(refresh)).append(", wanted ").append(wantedRefresh > 0 ? "" + Math.round(wantedRefresh) : "any");
+        if (xiaomiRate() > 0)
+            note.append("; PowerKeeper ").append(xiaomiRefused == null ? "asked for " + xiaomiRate() : "not asked: " + xiaomiRefused);
+        for (String name : new String[] {"user_refresh_rate", "miui_refresh_rate", "peak_refresh_rate", "min_refresh_rate"})
+        {
+            String set = null;
+            try
+            {
+                set = Settings.System.getString(getContentResolver(), name);
+                if (set == null)
+                    set = Settings.Secure.getString(getContentResolver(), name);
+            }
+            catch (RuntimeException refused)
+            {
+                // Android does not show it to applications
+            }
+            if (set != null)
+                note.append("; ").append(name).append(' ').append(set);
+        }
+        return note.toString();
+    }
+
+    @Override
+    protected void onResume()
+    {
+        super.onResume();
+        keepAsking.run();
+    }
+
+    @Override
+    protected void onStart()
+    {
+        super.onStart();
+        getSystemService(DisplayManager.class).registerDisplayListener(screens, handler);
+        readRefresh();
+    }
+
+    @Override
+    protected void onStop()
+    {
+        getSystemService(DisplayManager.class).unregisterDisplayListener(screens);
+        super.onStop();
     }
 
     @Override
     protected void onCreate(Bundle savedInstanceState)
     {
+        askForRefresh();
+        askXiaomi();
         super.onCreate(savedInstanceState);
         // mLayout is not there if SDL could not load its libraries; it has said so itself.
         if (mLayout == null || mBrokenLibraries)
@@ -272,6 +418,7 @@ public final class GameActivity extends SDLActivity
     {
         if (touchPad != null)
             releaseAll();
+        handler.removeCallbacks(keepAsking);
         super.onPause();
     }
 

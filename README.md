@@ -12,7 +12,7 @@ written by hand: those that talk to the hardware, and those that draw the world,
 widescreen and a longer draw distance.
 
 On top of that there is a launcher, touch controls, split screen with two gamepads,
-races at up to 120 pictures a second and an improved picture. Every improvement has
+races at the full refresh rate of the screen and an improved picture. Every improvement has
 its own switch, and one button brings back the look of the PS1.
 
 The PC version of the game is a separate project:
@@ -30,11 +30,12 @@ The PC version of the game is a separate project:
 ## What it adds
 
 - **Picture:** 240p to 1440p, true color, texture filtering, anti-aliasing, steady
-  polygons without warped textures, smooth fences, trees and gauges, soft shadows
+  polygons without warped textures, a real depth test for cars and scenery, smooth fences, trees and gauges, soft shadows
   and lights, distance haze, a CRT filter.
 - **View:** real widescreen without stretching, cars and scenery always in full
   detail, draw distance two or four times the original, for two players as well.
-- **Speed:** 30, 60 or 120 pictures a second. The race itself stays the same.
+- **Speed:** 30, 60, 120 or as many pictures a second as the screen can show. The
+  race itself stays the same.
 - **Controls:** on-screen buttons you can move and resize, also during a race; two
   gamepads; Android TV remotes.
 - **Launcher:** 19 languages, several disc images side by side, import and export of
