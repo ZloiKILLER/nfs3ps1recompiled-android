@@ -135,6 +135,10 @@ bool gpu_is_photo(const GpuDisplay &d);         // for GpuDisplay::photo
 // A list as the game links it: a word at each address has the number of words that follow (bits 24-31) and the next address (bits 0-23),
 // FFFFFFh ends it. The addresses are the game's, in RAM or scratchpad. Stops with psx_fatal() on a list that never ends.
 void gpu_list(uint32_t address);
+// For the checks. g_gpu_by_words: each list is copied out and goes through gpu_gp0() as a packet written there would. gpu_lists_check: from now on both
+// ways for each list, and a stop where a backend is told something else. Gives how many lists were compared before.
+inline bool g_gpu_by_words = false;
+int gpu_lists_check(bool on);
 // For a recording: gets all that goes to gpu_gp0(), from lists as well. nullptr: nobody.
 extern void (*gpu_listener)(const uint32_t *words, int count, const Exact *exact);
 void gpu_save_state(void *to96bytes);           // for a record of a run: the state above, in 96 bytes

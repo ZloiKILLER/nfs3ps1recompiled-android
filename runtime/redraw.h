@@ -47,8 +47,9 @@ class Between {
 public:
     void add(const Scene &s);
     void restart();
-    // The moment to show at this time, in steps. To be asked for in the order of the times.
-    double moment(double time);
+    // The moment, in steps, to show in a picture that is seen at `time` and is drawn at `now`, some refreshes before. What the game has not told of by
+    // then cannot be in it. To be asked for in the order of the times.
+    double moment(double time, double now);
     bool stands(double time) const;             // the game makes no new ones just now, and the last one has been reached
     // Whether the moment has come from which this picture is the one to show
     // in place of the one of `before`
@@ -77,7 +78,7 @@ private:
     double late_[HEARD];                        // when each came, in steps, less its own step
     int heard_ = 0;
     int first_after(int64_t step) const;        // the first node after that step
-    double now_ = -1, time_ = 0, behind_ = 0;
+    double now_ = -1, time_ = 0, ahead_ = 0, behind_ = 0;     // ahead_: from the drawing to the screen, in seconds
     bool fresh_ = true, waits_ = false;         // waits_: the moment stays till it is as far behind as it has to be
 };
 

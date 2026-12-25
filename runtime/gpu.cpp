@@ -34,6 +34,7 @@ std::vector<Picture> pictures;
 GpuExtras extras;
 // VRAM as it was loaded, without what the GPU has drawn: the backends may have theirs in the graphics chip only.
 uint16_t memory[512][1024];
+uint32_t memory_round = 1;              // another number whenever something has been loaded
 
 int sext11(uint32_t v) { return (int)((v & 0x7FF) ^ 0x400) - 0x400; }
 
@@ -286,6 +287,16 @@ bool has_holes(const GpuStyle &s)
             return true;
     return false;
 }
+bool has_holes_known(const GpuStyle &s)     // the same, looked for once
+{
+    if (s.depth == 2)
+        return false;
+    static struct { uint32_t round; bool has; } known[2][512][64];
+    auto &k = known[s.depth][s.clut_y][s.clut_x / 16];
+    if (k.round != memory_round)
+        k = {memory_round, has_holes(s)};
+    return k.has;
+}
 // Instruments are of 16 colours; pictures of more are not.
 bool is_sharp(const GpuStyle &s) { return extras.sharp && racing && s.textured && s.depth == 0; }
 
@@ -331,6 +342,24 @@ void mark_loaded(int x, int y, int w, int h, bool now)
     for (int j = (y + (part ? 0 : 15)) / 16; j < 32 && (part ? j * 16 < y + h : j * 16 + 16 <= y + h); j++)
         for (int i = (x + (part ? 0 : 31)) / 32; i < 32 && (part ? i * 32 < x + w : i * 32 + 32 <= x + w); i++)
             loaded[j] = now ? loaded[j] | 1u << i : loaded[j] & ~(1u << i);
+}
+
+void draw(const GpuStyle &s, const GpuVertex *v, int count, bool moves)
+{
+    if (moves) {                        // how large it will be is not known yet
+        bool before = true;
+        for (int i = 0; i < count; i++)
+            before = before && v[i].exact.z > 0;
+        return count == 4 && before && !folded(v) ? backend->quad(s, v) : count == 4 ? (backend->triangle(s, v), backend->triangle(s, v + 1)) : backend->triangle(s, v);
+    }
+    if (count == 4 && !too_large(v[0], v[1]) && !too_large(v[1], v[2]) && !too_large(v[0], v[2]) && !too_large(v[2], v[3]) && !too_large(v[1], v[3]) &&
+        !folded(v))
+        return backend->quad(s, v);
+    for (int first = 0; first + 3 <= count; first++) {
+        const GpuVertex *t = v + first;
+        if (!too_large(t[0], t[1]) && !too_large(t[1], t[2]) && !too_large(t[0], t[2]))
+            backend->triangle(s, t);
+    }
 }
 
 void polygon(const uint32_t *w, const Exact *exact)
@@ -399,20 +428,7 @@ void polygon(const uint32_t *w, const Exact *exact)
               std::abs(v[2].v - v[0].v) == std::abs(v[2].y - v[0].y) && is_sharp(s);
     if (extras.soft_flat && !racing && !(world && use_exact))
         make_flat(s, v, count);
-    if (moves) {                        // how large it will be is not known yet
-        bool before = true;
-        for (int i = 0; i < count; i++)
-            before = before && v[i].exact.z > 0;
-        return count == 4 && before && !folded(v) ? backend->quad(s, v) : count == 4 ? (backend->triangle(s, v), backend->triangle(s, v + 1)) : backend->triangle(s, v);
-    }
-    if (count == 4 && !too_large(v[0], v[1]) && !too_large(v[1], v[2]) && !too_large(v[0], v[2]) && !too_large(v[2], v[3]) && !too_large(v[1], v[3]) &&
-        !folded(v))
-        return backend->quad(s, v);
-    for (int first = 0; first + 3 <= count; first++) {
-        const GpuVertex *t = v + first;
-        if (!too_large(t[0], t[1]) && !too_large(t[1], t[2]) && !too_large(t[0], t[2]))
-            backend->triangle(s, t);
-    }
+    draw(s, v, count, moves);
 }
 
 bool is_line_end(uint32_t word) { return (word & 0xF000F000) == 0x50005000; }
@@ -551,6 +567,7 @@ void remember(int x, int y, int w, int h, const uint16_t *pixels)
     for (int row = 0; row < h; row++)
         for (int i = 0; i < w; i++)
             memory[(y + row) & 511][(x + i) & 1023] = pixels[(size_t)row * w + i];
+    memory_round++;
 }
 
 void upload(const uint32_t *words)
@@ -725,7 +742,7 @@ void gpu_extras(const GpuExtras &e)
     points_wanted();
 }
 void gpu_haze_depth(float depth) { haze.depth = depth; }
-void gpu_load_memory(const uint16_t *vram) { memcpy(memory, vram, sizeof memory); }
+void gpu_load_memory(const uint16_t *vram) { memcpy(memory, vram, sizeof memory), memory_round++; }
 void (*gpu_listener)(const uint32_t *words, int count, const Exact *exact);
 
 void gpu_gp0(const uint32_t *words, int count, const Exact *exact)
@@ -980,6 +997,54 @@ bool gpu_wide_put(int x, int y, int w, int h, const uint16_t *pixels)
     return true;
 }
 
+// Where in VRAM a wide world is drawn. The same list goes on with the mirror's world, in a place of its own within the picture. The mirror is an
+// instrument like the others: drawn as on the PS1, and squeezed with its frame.
+namespace {
+struct WidePlace {
+    const float width;
+    Picture whole = {};
+    bool begun = false;
+    uint32_t last[2] = {~0u, ~0u};
+
+    explicit WidePlace(float w) : width(w) {}
+    void packet(const void *words, int count)       // before each
+    {
+        uint32_t place[2] = {env[E3], env[E4]};
+        for (int i = 0; i < count; i++) {
+            uint32_t word;
+            memcpy(&word, (const uint8_t *)words + 4 * i, 4);
+            if (word >> 24 < 0xE1 || word >> 24 > 0xE6)
+                break;
+            if (word >> 24 == 0xE3 || word >> 24 == 0xE4)
+                place[(word >> 24) - 0xE3] = word & 0xFFFFF;
+        }
+        if (place[0] == last[0] && place[1] == last[1])
+            return;
+        last[0] = place[0], last[1] = place[1];
+        const int x0 = place[0] & 0x3FF, y0 = place[0] >> 10 & 0x1FF, x1 = place[1] & 0x3FF, y1 = place[1] >> 10 & 0x1FF;
+        if (begun && x0 >= whole.x0 && x1 <= whole.x1 && y0 >= whole.y0 && y1 <= whole.y1 && (x1 - x0) * 2 < whole.x1 - whole.x0 && (y1 - y0) * 2 < whole.y1 - whole.y0) {
+            backend->squeeze(width, still_at(whole, x0, x1));
+            whole.mirror_x0 = x0, whole.mirror_y0 = y0, whole.mirror_x1 = x1, whole.mirror_y1 = y1;
+        } else {
+            backend->squeeze(1, 0);
+            if (!begun || x0 != whole.x0 || y0 != whole.y0 || x1 != whole.x1 || y1 != whole.y1)
+                whole = {x0, y0, x1, y1, width};
+            begun = true;
+        }
+    }
+    void done()
+    {
+        backend->squeeze(1, 0);
+        pictures.erase(std::remove_if(pictures.begin(), pictures.end(), [&](const Picture &p) {
+            return p.x0 <= whole.x1 && whole.x0 <= p.x1 && p.y0 <= whole.y1 && whole.y0 <= p.y1;
+        }), pictures.end());
+        pictures.push_back(whole);
+    }
+};
+}
+
+// ---- lists word by word ------------------------------------------------------------
+// All words of a list are copied out with their points and go through gpu_gp0(). Only the checks do it so, see gpu_lists_check().
 // A list while the picture is wide: a world makes its picture a wide one, and what is flat goes over it as flat_list() says.
 static void wide_list(uint32_t address)
 {
@@ -1019,35 +1084,15 @@ static void wide_list(uint32_t address)
             gpu_gp0(&words[p.at], p.count, &exact[p.at]);
         return;
     }
-    // The same list goes on with the mirror's world, in a place of its own within the picture. The mirror is an instrument like the others:
-    // drawn as on the PS1, and squeezed with its frame.
-    Picture whole;
-    bool begun = false;
+    WidePlace where(width);
     for (const Packet &p : packets) {
-        uint32_t place[2] = {env[E3], env[E4]};
-        for (int i = 0; i < p.count && words[p.at + i] >> 24 >= 0xE1 && words[p.at + i] >> 24 <= 0xE6; i++)
-            if (const uint32_t k = words[p.at + i] >> 24; k == 0xE3 || k == 0xE4)
-                place[k - 0xE3] = words[p.at + i];
-        const int x0 = place[0] & 0x3FF, y0 = place[0] >> 10 & 0x1FF, x1 = place[1] & 0x3FF, y1 = place[1] >> 10 & 0x1FF;
-        if (begun && x0 >= whole.x0 && x1 <= whole.x1 && y0 >= whole.y0 && y1 <= whole.y1 && (x1 - x0) * 2 < whole.x1 - whole.x0 && (y1 - y0) * 2 < whole.y1 - whole.y0) {
-            backend->squeeze(width, still_at(whole, x0, x1));
-            whole.mirror_x0 = x0, whole.mirror_y0 = y0, whole.mirror_x1 = x1, whole.mirror_y1 = y1;
-        } else {
-            backend->squeeze(1, 0);
-            if (!begun || x0 != whole.x0 || y0 != whole.y0 || x1 != whole.x1 || y1 != whole.y1)
-                whole = {x0, y0, x1, y1, width};
-            begun = true;
-        }
+        where.packet(&words[p.at], p.count);
         gpu_gp0(&words[p.at], p.count, &exact[p.at]);
     }
-    backend->squeeze(1, 0);
-    pictures.erase(std::remove_if(pictures.begin(), pictures.end(), [&](const Picture &p) {
-        return p.x0 <= whole.x1 && whole.x0 <= p.x1 && p.y0 <= whole.y1 && whole.y0 <= p.y1;
-    }), pictures.end());
-    pictures.push_back(whole);
+    where.done();
 }
 
-void gpu_list(uint32_t address)
+static void list_by_words(uint32_t address)
 {
     if (racing && wide < 1)
         return wide_list(address);
@@ -1081,6 +1126,302 @@ void gpu_list(uint32_t address)
             return not_wide(s.clip_x0, s.clip_y0, s.clip_x1, s.clip_y1);
         }
     }
+}
+
+// ---- lists straight from the memory ------------------------------------------------
+// What a race draws are thousands of links with nothing in them and one or two thousand polygons of the world, one like the other. These go from where
+// the game has put them to the backend without a copy; all else goes through gpu_gp0().
+namespace {
+struct Node { const uint8_t *words; int count; };
+std::vector<Node> nodes;
+
+// Finds the links that have a packet.
+void walk(uint32_t address)
+{
+    typedef uint32_t Four __attribute__((vector_size(16)));
+    nodes.clear();
+    for (uint32_t links = 0; address != 0xFFFFFF; links++) {
+        const uint8_t *host = links < 0x100000 ? list_host(address) : nullptr;
+        if (!host)
+            psx_fatal(nullptr, "GPU: a list at %08X, which is not in memory or never ends", address);
+        uint32_t header;
+        memcpy(&header, host, 4);
+        if (header == address - 4) {
+            // A depth at which there is nothing leads to the next one, right before it, and there are mostly more of them. No memory begins but at
+            // a multiple of 64 KB.
+            const uint32_t from = address;
+            for (address = header; (address & 0xFFFF) >= 64; address -= 16) {
+                Four four;
+                memcpy(&four, list_host(address - 12), 16);
+                const Four other = four ^ Four{address - 16, address - 12, address - 8, address - 4};
+                uint64_t two[2];
+                memcpy(two, &other, 16);
+                if (two[0] | two[1])
+                    break;
+            }
+            links += (from - address) / 4 - 1;
+            continue;
+        }
+        if (const int count = (int)(header >> 24)) {
+            if (!list_host(address + 4 * (uint32_t)count))
+                psx_fatal(nullptr, "GPU: a packet at %08X runs out of memory", address);
+            nodes.push_back({host + 4, count});
+        }
+        address = header & 0xFFFFFF;
+    }
+}
+
+const ScreenPoint *points_of(const Node &n) { return &g_points[psx_word_index(n.words)]; }
+
+// The haze of a depth as set_haze() has it, from a table
+struct Thickness {
+    static constexpr int PARTS = 2048;
+    static constexpr uint8_t CHANGES = 255;         // within this part; no haze is so thick
+    float depth = -1, scale = 0;
+    uint8_t part[PARTS];
+    static uint8_t exactly(float z, float depth)
+    {
+        const float t = z / depth;
+        return (uint8_t)(220 * (1 - std::exp(-2.0f * t * t)));
+    }
+    void prepare(float d)
+    {
+        if (d == depth)
+            return;
+        depth = d, scale = (float)PARTS / (d * 2.5f);
+        for (int i = 0; i < PARTS; i++) {
+            const uint8_t a = exactly(std::max(((float)i - 0.01f) / scale, 0.0f), d), b = exactly(((float)i + 1.01f) / scale, d);
+            part[i] = a == b ? a : CHANGES;
+        }
+    }
+    uint8_t of(float z) const
+    {
+        const float at = z * scale;
+        const uint8_t known = at < (float)PARTS ? part[(int)at] : CHANGES;
+        return known != CHANGES ? known : exactly(z, depth);
+    }
+};
+
+// A textured polygon of the world as polygon() draws it, w and p being its words and their points. False: it is something else, and nothing has
+// been done.
+template <bool GOURAUD, int COUNT> bool world_polygon(const uint8_t *words, const ScreenPoint *p)
+{
+    constexpr int STEP = GOURAUD ? 3 : 2;           // from one corner to the next: colour, place, texture, or without the colour
+    uint32_t w[STEP * COUNT + (GOURAUD ? 0 : 1)];
+    memcpy(w, words, sizeof w);
+    const Exact *exact[COUNT];
+    bool before = true;                             // the camera
+    for (int i = 0; i < COUNT; i++) {
+        const ScreenPoint &q = p[1 + STEP * i];
+        if (q.word != w[1 + STEP * i])
+            return false;
+        exact[i] = &q.exact;
+        before &= q.exact.z > 0;
+    }
+    bool moves = keeping && exact[0]->owner;
+    for (int i = 1; moves && i < COUNT; i++)
+        moves = exact[i]->owner == exact[0]->owner;
+    for (int i = 0; !before && i < COUNT; i++)
+        if (!moves || !(exact[i]->z != 0))
+            return false;
+    if (exact[0]->z >= SKY_FAR || (!use_exact && !moves))
+        return false;
+
+    env[E1] = (env[E1] & ~0x9FFu) | (w[2 + STEP] >> 16 & 0x9FF);
+    // the style of the one before, if nothing has changed that it comes from
+    static struct { uint32_t env[6], command, clut; bool known; GpuStyle s; } like;
+    const uint32_t command = w[0] >> 24, clut = w[2] >> 16;
+    if (!like.known || like.command != command || like.clut != clut || memcmp(like.env, env, sizeof env)) {
+        memcpy(like.env, env, sizeof env), like.command = command, like.clut = clut, like.known = true;
+        like.s = style_now();
+        like.s.textured = true;
+        like.s.raw_texture = command & 1;
+        like.s.dither = (env[E1] >> 9 & 1) && !like.s.raw_texture;
+        like.s.to_x = (int16_t)sext11(env[E5]), like.s.to_y = (int16_t)sext11(env[E5] >> 11);
+        set_clut(like.s, w[2]);
+    }
+    GpuStyle s = like.s;
+    Exact place[COUNT];
+    for (int i = 0; i < COUNT; i++)
+        place[i] = {exact[i]->x + (float)s.to_x, exact[i]->y + (float)s.to_y, exact[i]->z, exact[i]->u, exact[i]->v, exact[i]->owner};
+    if (racing && extras.haze && (haze.hills.count || haze.dome.count))
+        mix_haze();
+    if (before && beside(s, place, COUNT, moves))
+        return true;
+    GpuVertex v[COUNT];
+    for (int i = 0; i < COUNT; i++) {
+        const uint32_t at = w[1 + STEP * i], uv = w[2 + STEP * i];
+        v[i] = {(int16_t)(sext11(at) + s.to_x), (int16_t)(sext11(at >> 16) + s.to_y), 0, 0, 0, (uint8_t)uv, (uint8_t)(uv >> 8), place[i], 0};
+        set_colour(v[i], w[GOURAUD ? STEP * i : 0]);
+    }
+    if (racing && extras.haze && haze.known) {
+        static Thickness thickness;
+        thickness.prepare(std::clamp(haze.depth, THIN_AT, THICK_AT));
+        for (int k = 0; k < 3; k++)
+            s.haze[k] = (uint8_t)haze.colour[k];
+        for (int i = 0; i < COUNT; i++)
+            v[i].haze = thickness.of(std::max(place[i].z, 0.0f));
+    }
+    s.whole = moves && !use_exact;
+    s.holes = extras.soft_holes && use_exact && has_holes_known(s);
+    draw(s, v, COUNT, moves);
+    return true;
+}
+
+void packet(const Node &n)
+{
+    const ScreenPoint *p = points_of(n);
+    const bool deep = wants_depth();
+    if (deep && !gpu_listener && pending.empty() && (racing || !extras.soft_flat)) {
+        const uint32_t op = n.words[3] & 0xFE;          // the lowest bit: the texture as it is. Semi-transparent ones are not among these
+        if (op == 0x3C ? n.count == 12 && world_polygon<true, 4>(n.words, p) : op == 0x2C ? n.count == 9 && world_polygon<false, 4>(n.words, p) :
+            op == 0x34 ? n.count == 9 && world_polygon<true, 3>(n.words, p) : op == 0x24 ? n.count == 7 && world_polygon<false, 3>(n.words, p) : false)
+            return;
+    }
+    static uint32_t words[255];
+    static Exact exact[255];
+    memcpy(words, n.words, 4 * (size_t)n.count);
+    for (int i = 0; deep && i < n.count; i++)
+        exact[i] = p[i].word == words[i] ? p[i].exact : Exact{};
+    gpu_gp0(words, n.count, deep ? exact : nullptr);
+}
+
+// The packets of a list lie all over the memory: one that comes soon is asked for now.
+void ask_for(size_t k)
+{
+    if (k >= nodes.size())
+        return;
+    const ScreenPoint *p = points_of(nodes[k]);
+    __builtin_prefetch(nodes[k].words), __builtin_prefetch(nodes[k].words + 47);
+    for (int i : {1, 4, 7, 10})
+        __builtin_prefetch(p + i);
+}
+
+void list_straight(uint32_t address)
+{
+    constexpr size_t SOON = 6;
+    walk(address);
+    if (!racing || wide >= 1) {
+        for (size_t k = 0; k < nodes.size(); k++)
+            ask_for(k + SOON), packet(nodes[k]);
+        const GpuStyle s = style_now();
+        return not_wide(s.clip_x0, s.clip_y0, s.clip_x1, s.clip_y1);
+    }
+    bool world = false;
+    for (size_t k = 0; k < nodes.size() && !world; k++)
+        for (int i = 0; i < nodes[k].count && !world; i++) {
+            const ScreenPoint &p = points_of(nodes[k])[i];
+            world = p.exact.z > 0 && !memcmp(&p.word, nodes[k].words + 4 * i, 4);
+        }
+    const Picture *over = world ? nullptr : picture_at((int)(env[E3] & 0x3FF), (int)(env[E3] >> 10 & 0x1FF));
+    if (over) {
+        static std::vector<uint32_t> words;
+        static std::vector<Packet> packets;
+        words.clear(), packets.clear();
+        for (const Node &n : nodes) {
+            packets.push_back({words.size(), n.count, {}, -1});
+            words.resize(words.size() + (size_t)n.count);
+            memcpy(&words[packets.back().at], n.words, 4 * (size_t)n.count);
+        }
+        return flat_list(words, packets, *over);
+    }
+    WidePlace where(wide);
+    for (size_t k = 0; k < nodes.size(); k++) {
+        ask_for(k + SOON);
+        if (world)
+            where.packet(nodes[k].words, nodes[k].count);
+        packet(nodes[k]);
+    }
+    if (world)
+        where.done();
+}
+
+// ---- both, held against each other -------------------------------------------------
+int compared = -1;                                  // lists, -1: not asked for
+
+// All that a backend is told, field by field. The same squeeze() once more says nothing.
+struct Told : GpuBackend {
+    std::vector<uint8_t> all;
+    float width = 1, still = 0;
+    void bytes(const void *p, size_t size) { all.insert(all.end(), (const uint8_t *)p, (const uint8_t *)p + size); }
+    void numbers(std::initializer_list<int> n) { bytes(n.begin(), n.size() * sizeof(int)); }
+    void add(const GpuStyle &s)
+    {
+        numbers({s.textured, s.raw_texture, s.semi, s.dither, s.blend, s.depth, s.page_x, s.page_y, s.clut_x, s.clut_y, s.window_mask_x, s.window_mask_y, s.window_x, s.window_y,
+                 s.clip_x0, s.clip_y0, s.clip_x1, s.clip_y1, s.set_mask, s.check_mask, s.sharp, s.holes, s.haze[0], s.haze[1], s.haze[2], s.sky, s.whole, s.to_x, s.to_y, s.flat});
+        bytes(&width, 4), bytes(&still, 4);
+    }
+    void add(const GpuVertex &v) { numbers({v.x, v.y, v.r, v.g, v.b, v.u, v.v, v.haze}), bytes(&v.exact, sizeof v.exact); }
+    void triangle(const GpuStyle &s, const GpuVertex v[3]) override { numbers({1}), add(s), add(v[0]), add(v[1]), add(v[2]); }
+    void quad(const GpuStyle &s, const GpuVertex v[4]) override { numbers({2}), add(s), add(v[0]), add(v[1]), add(v[2]), add(v[3]); }
+    void rect(const GpuStyle &s, const GpuVertex &c, int w, int h) override { numbers({3, w, h}), add(s), add(c); }
+    void line(const GpuStyle &s, const GpuVertex &a, const GpuVertex &b) override { numbers({4}), add(s), add(a), add(b); }
+    void fill(int x, int y, int w, int h, uint16_t c) override { numbers({5, x, y, w, h, c}); }
+    void upload(int x, int y, int w, int h, const uint16_t *p) override { numbers({6, x, y, w, h}), bytes(p, (size_t)w * h * 2); }
+    void copy(int fx, int fy, int x, int y, int w, int h) override { numbers({7, fx, fy, x, y, w, h}); }
+    void read(int x, int y, int w, int h, uint16_t *p) override { numbers({8, x, y, w, h}), std::fill(p, p + w * h, uint16_t(0)); }
+    void squeeze(float w, float at) override { width = w, still = at; }
+    void present(const GpuDisplay &) override {}
+};
+// All that a list may change here
+struct Before {
+    uint32_t e[6], l[32], round;
+    Haze h;
+    std::vector<uint32_t> waiting;
+    std::vector<Picture> wides;
+    std::vector<uint8_t> vram;
+    void take()
+    {
+        memcpy(e, env, sizeof e), memcpy(l, loaded, sizeof l), h = haze, waiting = pending, wides = pictures, round = memory_round;
+        vram.assign((const uint8_t *)memory, (const uint8_t *)memory + sizeof memory);
+    }
+    void put_back() const
+    {
+        memcpy(env, e, sizeof e), memcpy(loaded, l, sizeof l), haze = h, pending = waiting, pictures = wides;
+        memcpy(memory, vram.data(), sizeof memory), memory_round = round;       // from here on the same is loaded in the same order
+    }
+    bool operator==(const Before &o) const
+    {
+        return !memcmp(e, o.e, sizeof e) && !memcmp(l, o.l, sizeof l) && !memcmp(&h, &o.h, sizeof h) && waiting == o.waiting && vram == o.vram &&
+               wides.size() == o.wides.size() && (wides.empty() || !memcmp(wides.data(), o.wides.data(), wides.size() * sizeof(Picture)));
+    }
+};
+
+void compare_list(uint32_t address)
+{
+    static Before start, after[2];
+    static Told told[2];
+    GpuBackend *const real = backend;
+    const auto listener = gpu_listener;
+    gpu_listener = nullptr;
+    start.take();
+    for (int way = 0; way < 2; way++) {
+        told[way].all.clear(), told[way].squeeze(1, 0);
+        backend = &told[way];
+        way ? list_straight(address) : list_by_words(address);
+        after[way].take(), start.put_back();
+    }
+    backend = real, gpu_listener = listener;
+    if (told[0].all != told[1].all)
+        psx_fatal(nullptr, "GPU: list %d after %d polygons is drawn in another way than word by word (%zu bytes, not %zu)", compared, (int)nodes.size(), told[1].all.size(), told[0].all.size());
+    if (!(after[0] == after[1]))
+        psx_fatal(nullptr, "GPU: list %d leaves another state than word by word", compared);
+    compared++;
+}
+}
+
+int gpu_lists_check(bool on)
+{
+    const int count = std::max(compared, 0);
+    compared = on ? 0 : -1;
+    return count;
+}
+
+void gpu_list(uint32_t address)
+{
+    if (compared >= 0)
+        compare_list(address);
+    g_gpu_by_words ? list_by_words(address) : list_straight(address);
 }
 
 void gpu_save_state(void *to96bytes)

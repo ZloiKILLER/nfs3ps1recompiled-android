@@ -9,6 +9,9 @@
 //   in the background), clock (milliseconds of the day and of the processor's work, and how many pictures were never shown)
 //   card SLOT FILE (a memory card in slot 1 or 2, a file in <folder>; without it there is none)
 //   movies on|off (off at the start), rate 30|60|120 (pictures of a race a second), screen HERTZ (a picture at each refresh of such a screen; 0: by the rate), racing (says whether a race is driven)
+//   phone HERTZ (from here on as on a phone with such a screen: the time of day, a thread that draws by the turns of pace.h, and a screen with room
+//   for three pictures; the script's times are beats of 1/60 s, whether a picture comes or not), stalls N SEED (after it: the game stands still for
+//   up to half a second at about every Nth beat)
 //   queue on|off [N [taken]] (the drawing in a thread of its own, gpu_queue.h; with N both threads stop now and then, N being the seed; taken: the
 //   thread is ended and begun again now and then, whatever the game is at), calls (how many of each kind the
 //   backend had so far: triangles, rectangles, lines, fills, uploads, copies, reads, squeezes, races, pictures; and a hash of
@@ -41,12 +44,14 @@
 #include "gpu_queue.h"
 #include "gpu_soft.h"
 #include "memcard.h"
+#include "pace.h"
 #include "port.h"
 #include "psx.h"
 
 #define WIN32_LEAN_AND_MEAN
 #include <windows.h>
 #include <dbghelp.h>
+#include <timeapi.h>
 
 int gpu_unseen();
 
@@ -227,8 +232,74 @@ void queue(bool on)
 {
     g_queue.stop();
     if (on && !g_queue.start({[] { return true; }, [](const GpuQueue::Picture &) { show_slowly(), stop_somewhere(), g_drawn_again++; }, [] {},
-                             [] { std::this_thread::sleep_for(std::chrono::microseconds(500)), stop_somewhere(); return g_seconds.load(); }}))
+                             [] { std::this_thread::sleep_for(std::chrono::microseconds(500)), stop_somewhere(); return GpuQueue::When{g_seconds, g_seconds}; }}))
         host_stop("no thread for the drawing");
+}
+
+// The phone as android_main.cpp has it: the race goes by the time of day, a thread draws by the turns of pace.h, and nothing but the screen's beat
+// tells the script that time goes on. The screen has a refresh every g_refresh_ns and three places for what waits for it.
+bool g_phone;
+unsigned g_stalls;                              // `stalls`
+double g_refresh_ns;
+Rhythm g_rhythm;
+Keeping g_keeping_up;
+int64_t g_wanted, g_shown_at, g_begun;
+std::atomic<long> g_turns_taken;
+std::vector<std::pair<int64_t, int64_t>> g_told;    // shown at, asked for: heard of two refreshes later
+int64_t ns_now() { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
+void sleep_till(int64_t at)
+{
+    while (ns_now() < at - 2000000)
+        std::this_thread::sleep_for(std::chrono::microseconds(500));
+    while (ns_now() < at)
+        std::this_thread::yield();
+}
+GpuQueue::When phone_turn()
+{
+    g_turns_taken++;
+    const int64_t now = ns_now();
+    while (!g_told.empty() && g_told[0].first + 2 * g_refresh_ns < (double)now)
+        g_rhythm.shown(g_told[0].first, g_told[0].second), g_told.erase(g_told.begin());
+    const Rhythm::Turn turn = g_rhythm.next(now, g_keeping_up.every());
+    const unsigned every = g_keeping_up.every();
+    g_keeping_up.picture(turn.went, 1e9 / g_refresh_ns);
+    if (every != g_keeping_up.every())
+        printf("[%d] a picture at every %u. refresh\n", (int)g_frame, g_keeping_up.every());
+    g_wanted = turn.wanted;
+    sleep_till(turn.start);
+    g_begun = ns_now();
+    return {turn.time / 1e9, g_begun / 1e9};
+}
+void phone_show(const GpuQueue::Picture &p)
+{
+    show_slowly();
+    g_drawn_again++;
+    const int64_t from = ns_now(), R = (int64_t)g_refresh_ns;
+    int64_t at = ((std::max)(from, p.kept ? g_wanted : 0) / R + 1) * R;
+    at = (std::max)(at, g_shown_at + R);
+    sleep_till(at - 3 * R);
+    g_shown_at = at;
+    if (!p.kept)
+        return;
+    g_rhythm.handed((double)(ns_now() - from));
+    g_told.push_back({at, g_wanted});
+    if (g_trace) {
+        const Between::Shown &s = g_queue.shown();
+        fprintf(g_trace, "%.6f %.4f %.3f", at / 1e9, g_queue.between().now(), g_queue.between().behind());
+        for (int v = 0; v < 2; v++)
+            for (const ScenePlace *q : {&s.view[v].at, &s.car[v][0], &s.car[v][1]})
+                for (double d : {q->place[0], q->place[1], q->place[2], q->turn[6], q->turn[7], q->turn[8]})
+                    fprintf(g_trace, " %.5f", d);
+        fprintf(g_trace, " %.2f %.2f %.2f %.2f %d %d %.3f\n", p.drawn_ms, p.idle_ms, p.game_ms, (from - g_begun) / 1e6, p.first, s.short_of, (at - g_wanted) / g_refresh_ns);
+    }
+}
+void phone(double hertz)
+{
+    g_phone = true, g_refresh_ns = 1e9 / hertz, g_rhythm.refresh(g_refresh_ns);
+    timeBeginPeriod(1);                         // or a sleep of 1 ms takes up to 15
+    port_real_clock();
+    g_queue.start({[] { return true; }, phone_show, [] {}, phone_turn});
+    g_fast = &g_queue, gpu_fast(true);
 }
 
 // A recording for tests/gpu_compare.cpp: the GPU's state and memory, then all it is told
@@ -362,10 +433,26 @@ void host_stop(const char *why)
 {
     printf("[%d] %s\n", (int)g_frame, why);
     where();
+    write_ram("stopped");
     quit(1);
 }
+void go_on();
 void host_pad(int port, HostPad &pad)
 {
+    if (g_phone && port == 0) {
+        if (g_stalls && perhaps(g_stalls))
+            std::this_thread::sleep_for(std::chrono::milliseconds(60 + 60 * (rand() % 8)));
+        static long pictures;
+        static int none;
+        none = pictures == g_drawn_again ? none + 1 : 0, pictures = g_drawn_again;
+        if (none > 600) {                       // the beats go on, but nothing is shown: ten seconds
+            printf("[%d] shows nothing\n", (int)g_frame);
+            where();
+            if (none == 604)
+                write_ram("stopped"), quit(4);
+        }
+        go_on();
+    }
     g_seconds = port_seconds();
     if (g_taken && perhaps(6))
         queue(true);
@@ -384,6 +471,11 @@ void host_frame()
         g_queue.picture({}), stop_somewhere();
     else
         show_slowly();
+    if (!g_phone)
+        go_on();
+}
+void go_on()
+{
     g_frame++;
     for (auto &k : g_keep)
         SW(k.first, k.second);
@@ -402,7 +494,8 @@ void host_frame()
         g_wait = 8;
         return;
     }
-    g_queue.finish();                           // the script may ask for what is drawn
+    if (!g_phone)
+        g_queue.finish();                       // the script may ask for what is drawn
     while (g_line < g_script.size()) {
         std::istringstream in(g_script[g_line++]);
         std::string what, name;
@@ -495,6 +588,8 @@ void host_frame()
             sound_file(name == "off" ? "" : g_folder + "/" + name + ".wav");
         else if (what == "detail")
             g_look.detail = name == "on";
+        else if (what == "lists")               // read straight from the memory, word by word, or both, compared
+            printf("[%d] lists %d\n", (int)g_frame, gpu_lists_check(name == "both")), g_gpu_by_words = name == "words";
         else if (what == "road")                // ours, the game's or both, compared
             printf("[%d] road %d\n", (int)g_frame, near_road_check(name == "both")), g_near_road = name != "game";
         else if (what == "split")
@@ -530,14 +625,22 @@ void host_frame()
             g_refresh_beats = hertz > 0 ? 60 / hertz : 0;
             g_refresh_alone = alone ? refresh_alone : refresh_apart;
             g_queue.alone(hertz > 0 && alone), g_fast = hertz > 0 ? &g_queue : nullptr, gpu_fast(hertz > 0);
+        } else if (what == "phone") {           // HERTZ: from here on all is as on a phone with such a screen; a script's times are beats of the screen of 60 Hz
+            phone(std::stod(name));
+        } else if (what == "stalls") {          // N SEED: after `phone`, the game stands still for up to half a second at about every Nth beat; 0: no more
+            in >> g_stops, g_stalls = (unsigned)std::stoi(name), srand((unsigned)g_stops);
         } else if (what == "pairs")             // NAME N [CLEAR]: of the next N pictures of `fast` the one before moved to the same moment, and the picture itself; CLEAR: GpuQueue::compare()
             g_pairs_name = name, in >> g_pairs, in >> std::hex >> g_pairs_clear || (g_pairs_clear = -1);
         else if (what == "trace") {             // NAME: at each refresh the time, the moment and how far behind it is, then for each view the camera and two cars: place and direction. off: ends it
+            if (g_phone)
+                g_queue.finish();
             if (g_trace)
                 fclose(g_trace);
             g_trace = name == "off" ? nullptr : fopen((g_folder + "/" + name + ".txt").c_str(), "w");
-        } else if (what == "moves")               // of the refreshes since the last call: all, those between two pictures of the game, those not moved all the way; pictures drawn by the thread
-            printf("[%d] moves %ld %ld %ld %ld\n", (int)g_frame, g_moves[0], g_moves[1], g_moves[2], g_drawn_again.exchange(0)), g_moves[0] = g_moves[1] = g_moves[2] = 0;
+            if (g_phone)
+                g_queue.go_on();
+        } else if (what == "moves")               // of the refreshes since the last call: all, those between two pictures of the game, those not moved all the way; with `phone` the turns the thread took for a race; pictures drawn by the thread
+            printf("[%d] moves %ld %ld %ld %ld %ld\n", (int)g_frame, g_moves[0], g_moves[1], g_moves[2], g_turns_taken.exchange(0), g_drawn_again.exchange(0)), g_moves[0] = g_moves[1] = g_moves[2] = 0;
         else if (what == "racing")
             printf("[%d] racing %d\n", (int)g_frame, port_racing());
         else if (what == "movies")

@@ -1,5 +1,6 @@
 """Drawing in a thread of its own (runtime/gpu_queue.h): the backend is told the same, in the same order, and the picture and the game are the same."""
 import re
+import subprocess
 from concurrent.futures import ThreadPoolExecutor
 
 import pytest
@@ -44,6 +45,14 @@ def runs(tmp_path_factory):
     every = [(job, way) for job in JOBS for way in WAYS]
     with ThreadPoolExecutor(8) as pool:
         yield dict(zip(every, pool.map(go, every)))
+
+
+@pytest.mark.parametrize("ms", [(8, 1), (0, 8)], ids=["waits", "never waits"])
+def test_a_menu_is_not_taken_for_a_race(ms):
+    """The thread still turns for the race's last picture when the menu's first one comes. (ms: of its turns, and of showing a picture.)"""
+    out = subprocess.run([str(BUILD / "queue_run.exe"), *map(str, ms)], stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=30, check=True).stdout
+    shown, of, race, taken, longest = map(int, re.findall(r"\d+", out))
+    assert shown == of and race > 40 and taken == 0 and longest < 250, out
 
 
 @pytest.mark.parametrize("way", [w for w in WAYS if w != "plain"])

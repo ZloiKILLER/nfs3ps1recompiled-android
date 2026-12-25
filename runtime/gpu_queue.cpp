@@ -127,10 +127,10 @@ void GpuQueue::alone(bool on)
 // Until nothing waits and nothing is being drawn. The lock is held after it.
 void GpuQueue::settle(std::unique_lock<std::mutex> &lock)
 {
-    wanted_++;
+    wanted_++, settling_++;
     turn_.notify_all();
     turn_.wait(lock, [this] { return !waiting_ && !busy_; });
-    wanted_--;
+    wanted_--, settling_--;
 }
 
 void GpuQueue::finish()
@@ -158,11 +158,11 @@ void GpuQueue::hand(const Picture *p)
     std::unique_lock<std::mutex> lock(lock_);
     if (alone_) {
         if (waiting_)
-            kept_ = waiting_, waiting_ = nullptr, repeat(*kept_);
+            take(), repeat(*kept_);
     } else if (p && p->kept) {
         wanted_++;
         turn_.notify_all();
-        turn_.wait(lock, [this] { return !waiting_ && !other_; });
+        turn_.wait(lock, [this] { return !second_ && !other_; });
         wanted_--;
     } else {
         settle(lock);
@@ -173,9 +173,9 @@ void GpuQueue::hand(const Picture *p)
     mine_->shows = p;
     mine_->picture = p ? *p : Picture();
     mine_->picture.game_ms = ms_since(from);
-    waiting_ = mine_;
+    (waiting_ ? second_ : waiting_) = mine_;
     for (Tape &t : tapes_)
-        if (&t != waiting_ && &t != kept_)
+        if (&t != waiting_ && &t != second_ && &t != kept_)
             mine_ = &t;
     if (alone_ && !(p && p->kept)) {
         repeat(*waiting_);
@@ -219,14 +219,17 @@ void GpuQueue::keep(const Picture &p, const Scene &s)
     hand(&kept);
 }
 
+// What waited is the kept one now.
+void GpuQueue::take() { kept_ = waiting_, waiting_ = second_, second_ = nullptr; }
+
 // Takes the next picture if its time has come, or somebody waits for that. False: there is nothing new to draw.
-bool GpuQueue::next_picture(double time, std::unique_lock<std::mutex> &lock)
+bool GpuQueue::next_picture(When time, std::unique_lock<std::mutex> &lock)
 {
-    const double moment = between_.moment(time);
+    const double moment = between_.moment(time.seen, time.now);
     const bool first = waiting_ && (!kept_ || wanted_ || between_.due(waiting_->scene, kept_->scene.step));
     if (first)
-        kept_ = waiting_, waiting_ = nullptr;
-    if (!kept_ || (!first && (rests_ || between_.stands(time))))
+        take();
+    if (!kept_ || (!first && (rests_ || settling_ || between_.stands(time.now))))
         return false;
     between_.at(kept_->scene, moment, shown_);
     Picture p = kept_->picture;
@@ -252,7 +255,7 @@ bool GpuQueue::next_picture(double time, std::unique_lock<std::mutex> &lock)
 bool GpuQueue::refresh(double time)
 {
     std::unique_lock<std::mutex> lock(lock_);
-    next_picture(time, lock);
+    next_picture({time, time}, lock);
     return kept_;
 }
 
@@ -279,12 +282,12 @@ void GpuQueue::work()
     std::unique_lock<std::mutex> lock(lock_);
     for (;;) {
         auto from = std::chrono::steady_clock::now();
-        turn_.wait(lock, [this] { return waiting_ || leave_ || (kept_ && !rests_); });
+        turn_.wait(lock, [this] { return waiting_ || leave_ || (kept_ && !rests_ && !settling_); });
         if (!waiting_ && leave_)
             break;
         if (waiting_ && !waiting_->picture.kept) {
             Tape *tape = waiting_;
-            waiting_ = nullptr;
+            waiting_ = second_, second_ = nullptr;
             busy_ = other_ = true;
             lock.unlock();
             idle_ += ms_since(from);
@@ -303,10 +306,11 @@ void GpuQueue::work()
             continue;
         }
         lock.unlock();
-        const double time = calls_.next();
+        const When time = calls_.next();
         idle_ += ms_since(from);
         lock.lock();
-        next_picture(time, lock);
+        if (!waiting_ || waiting_->picture.kept)    // the race may have ended in the meantime, and a menu is not to be kept
+            next_picture(time, lock);
     }
     lock.unlock();
     calls_.end();

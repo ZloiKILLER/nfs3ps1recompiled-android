@@ -8,6 +8,7 @@ namespace {
 constexpr double UNITS = 64;                    // Exact::z: so many to a metre
 constexpr double MARGIN = 0.2;                  // steps of a race at its own speed: how much earlier than needed a picture is there
 constexpr double CATCHES_UP = 1.2;              // a second: how fast the moment comes to where it should be
+constexpr double LETS_GO = 0.002;               // seconds in a second: how fast a longer way to the screen is forgotten
 constexpr double MOST_LATE = 6;                 // steps
 
 // Whether it has not moved from one to the other but has been put elsewhere: more than 128 m a second, or half a turn or so in one
@@ -69,12 +70,13 @@ void sideways(const double *m, double *to)
             to[3 * i + k] = m[3 * k + i];
 }
 
-// How far from its own the camera of a picture may be moved: 1 all the way to `to`, less if at the edges places would come into the view that were
-// not in it. That is when the car falls over or hits something; else what is drawn to the sides is enough (SceneView::shown_width), and what is
-// ahead is always there. Tried for places far away and at 12 m.
+// How far from its own the camera of a picture may be moved: 1 all the way to `to`, less if at the edges too much would come into the view that was
+// not in it. What is drawn to the sides is mostly enough (SceneView::shown_width), but not when a camera rolls, as some of a replay's do: then a
+// corner stays empty for a refresh. That is seen far less than a camera that stops for each second refresh while the cars go on, so a good deal
+// is allowed. Tried for places far away and at 12 m.
 double reach_of(const SceneView &from, const ScenePlace &to)
 {
-    constexpr double SPARE = 8;                 // pixels: what is drawn goes on for a little outside the picture anyway
+    constexpr double SPARE = 160;               // pixels of 320 x 240
     const auto inside = [&](double way) {
         const ScenePlace at = mix(from.at, to, way);
         double back[9], turn[9], away[3];
@@ -175,7 +177,7 @@ bool Between::due(const Scene &s, int64_t before) const
     return s.step < 0 || s.anew || !count_ || s.step <= before || now_ >= (double)s.step - early(s, before) - 1e-6;
 }
 
-double Between::moment(double time)
+double Between::moment(double time, double now)
 {
     if (!count_)
         return now_ = -1;
@@ -183,6 +185,8 @@ double Between::moment(double time)
     const double latest = (double)last.step, a_step = last.steps_a_second;
     const double went = fresh_ ? 0 : std::clamp(time - time_, 0.0, 0.25);
     time_ = time;
+    const double ahead = std::clamp(time - now, 0.0, 0.1);
+    ahead_ = fresh_ ? ahead : std::max(ahead, ahead_ - went * LETS_GO);
     if (fresh_)
         fresh_ = false, waits_ = true, now_ = latest;
     // Late ones count, but not each that is: the moment is where nine of ten are in time.
@@ -192,7 +196,7 @@ double Between::moment(double time)
     std::nth_element(late, late + most, late + heard);
     const double soonest = *std::min_element(late, late + heard), usual = std::min(late[most], soonest + MOST_LATE);
     const double gap = count_ > 1 ? std::clamp((double)(last.step - node(count_ - 2).scene.step), 1.0, 4.0) : 2;
-    const double target = time * a_step - usual - gap - MARGIN * a_step / 64;
+    const double target = (time - ahead_) * a_step - usual - gap - MARGIN * a_step / 64;
     if (waits_) {
         waits_ = target < now_;
         now_ = std::max(now_, target);
@@ -389,5 +393,7 @@ float redraw_wider(const SceneView &before, const SceneView &now)
         return 1.02f;
     const double side = b[6] * a[0] + b[7] * a[1] + b[8] * a[2], ahead = b[6] * a[6] + b[7] * a[7] + b[8] * a[8];
     const double turned = std::min(std::fabs(std::atan2(side, ahead)) * 1.3 + LEAST, MOST), half = now.x / (now.lens * now.shown_width);
-    return (float)std::min(std::tan(std::atan(half) + turned) / half, 1.35);
+    // rolled: a corner comes in from the side by so much of the picture's height
+    const double rolled = std::fabs(b[3] * a[0] + b[4] * a[1] + b[5] * a[2]) * 1.3 * now.y / now.lens;
+    return (float)std::min((std::tan(std::atan(half) + turned) + rolled) / half, 1.35);
 }

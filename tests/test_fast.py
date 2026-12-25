@@ -28,6 +28,10 @@ JOBS = {
     **{f"one_{way}": ["exact on", *say, *menu(), *STEPS, *AFTER] for way, say in WAYS.items()},
     **{f"two_{way}": ["exact on", *say, *menu_of_two(), STEPS[0], *START, *BOTH, STEPS[-1], *AFTER] for way, say in WAYS.items()},
     **{f"replay{n}": [*DRIVEN, *WATCH, f"keep {SPEED} {n}", f"wait {(2400, 1200, 700, 400)[n]}", "fast 120", "wait 100", f"peek {REPLAY}", "trace NAME_t", "wait 600", "trace off"] for n in SPEEDS},
+    **{f"phone{hz}": ["exact on", f"phone {hz}", *menu(1, track(3)), *START, "hold cross", "wait 500", "trace NAME_t", "wait 400", "trace off", *QUIT, "wait 200", "moves",
+                      "wait 200", "moves"] for hz in (60, 120)},
+    # a replay whose camera goes round over the car, as a phone shows it: there the picture is older than with an even clock, and is moved further
+    "whirl": ["exact on", "detail on", "far 4", "wide 0.6", "phone 120", *menu(1, track(3)), *START, "hold cross", "wait 900", "release", *WATCH, "wait 900", "trace NAME_t", "wait 330", "trace off"],
     **{f"look_{name}": ["exact on", "fast 60", "blind", *menu(mode, track(n)), *START, "hold cross", *more, "draw on", "pairs NAME_ 8", "wait 48"]
        for name, (mode, n, more) in LOOKS.items()},
 }
@@ -83,6 +87,34 @@ def test_a_replay_moves_evenly(runs, speed):
     change, way = off(car)
     assert np.median(way) > 0.01
     assert np.percentile(change, 85) < max(0.1 * np.median(way), 0.005)
+
+
+def test_a_camera_that_turns_quickly_does_not_stop(runs):
+    moments, camera, _car = shown(runs, "whirl")
+    seen = np.loadtxt(runs["folder"] / "whirl_t.txt")
+    ahead = seen[:, 6:9] / np.linalg.norm(seen[:, 6:9], axis=1, keepdims=True)
+    turned = np.degrees(np.arccos(np.clip((ahead[1:] * ahead[:-1]).sum(axis=1), -1, 1)))
+    assert turned.max() > 1.5 and len(seen) > 150                       # it is that place
+    assert not seen[:, -2].any()                                        # it is held back nowhere
+    if len(seen) < 600:
+        pytest.skip("the computer is too busy to show 120 pictures a second")
+    went = np.diff(moments)
+    goes = np.flatnonzero(went > 0.05)
+    fast = np.linalg.norm(np.diff(camera, axis=0), axis=1)[goes] / went[goes]
+    usual = np.array([np.median(fast[max(0, i - 6):i + 7]) for i in range(len(fast))])
+    stood = goes[(usual > 0.03) & (fast < usual / 2)]
+    assert [(i, moments[i - 2:i + 4].tolist(), camera[i - 2:i + 4].tolist(), seen[i - 2:i + 4, -7:].tolist()) for i in stood] == []
+
+
+@pytest.mark.parametrize("hertz", (60, 120))
+def test_a_phone_shows_it_evenly(runs, hertz):
+    """By the time of day, each picture asked for some refreshes before it is seen."""
+    seen = np.loadtxt(runs["folder"] / f"phone{hertz}_t.txt")
+    off_by = np.abs(np.diff(seen[:, 1]) - np.diff(seen[:, 0]) * 64)     # steps
+    assert len(seen) > 200 and np.percentile(off_by, 75) < 0.03
+    assert np.mean(seen[:, 1] % 1 == 0) < 0.05                          # there it would be held up by what the game has not told of yet
+    # Out of the race the thread leaves the menus' pictures alone: it is the game that says when one of those is shown.
+    assert re.findall(r" moves .* (\d+) \d+\n", runs[f"phone{hertz}"])[1] == "0"
 
 
 def test_the_screen_does_not_change_the_race(runs):

@@ -26,12 +26,14 @@ public:
         double behind = 0;          // steps from the game to what is shown
     };
     // Called on the thread: at its beginning (false: it cannot draw, and ends), when a picture is drawn, and at its end; and before each time
-    // that a kept one is drawn: waits until the screen has room for another, and gives the time that it will be for (Scene::time).
+    // that a kept one is drawn: waits until the screen has room for another, and gives the time that it will be seen at, and the time now, both as
+    // Scene::time has them.
+    struct When { double seen, now; };
     struct Calls {
         std::function<bool()> begin;
         std::function<void(const Picture &)> show;
         std::function<void()> end;
-        std::function<double()> next;
+        std::function<When()> next;
     };
 
     explicit GpuQueue(GpuBackend &real) : real_(real) {}
@@ -90,14 +92,15 @@ private:
     void settle(std::unique_lock<std::mutex> &lock);
     bool taped() const { return running_ || alone_; }
     void work();
-    bool next_picture(double time, std::unique_lock<std::mutex> &lock);
+    bool next_picture(When time, std::unique_lock<std::mutex> &lock);
+    void take();
     void repeat(const Tape &tape, bool first = true, const Between::Shown *shown = nullptr);
 
     GpuBackend &real_;
     Calls calls_;
     std::thread thread_;
     bool running_ = false, alone_ = false;
-    Tape tapes_[3];
+    Tape tapes_[4];
     Tape *mine_ = &tapes_[0];
     GpuStyle last_;                         // the style that my tape ends with
     bool styled_ = false;                   // it has one
@@ -106,10 +109,12 @@ private:
     std::mutex lock_;                       // for what follows
     std::condition_variable turn_;
     Tape *waiting_ = nullptr;               // handed over, and not taken yet
+    Tape *second_ = nullptr;                // and the one after it: only of those that are kept, so that the game can go on
     Tape *kept_ = nullptr;                  // the picture that is shown again and again
     bool busy_ = false;                     // the thread is drawing
     bool other_ = false;                    // and it is not one that is kept
     int wanted_ = 0;                        // so many wait for it to take what is waiting_
+    int settling_ = 0;                      // and so many for it to have nothing to do: nothing is drawn again till then
     bool rests_ = false;                    // see finish()
     bool leave_ = false;
     Between between_;

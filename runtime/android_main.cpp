@@ -96,8 +96,8 @@ public:
         put(display, surface, wanted, false);
     }
     // For a picture of a race that is drawn anew for each refresh (redraw.h): waits until the screen has room for one, and gives the time in
-    // seconds that it will be seen at. again(): it has been drawn.
-    double turn()
+    // seconds that it will be seen at, and that it is now. again(): it has been drawn.
+    GpuQueue::When turn()
     {
         remind(true);
         if (able_)
@@ -111,7 +111,7 @@ public:
             say("%.0f pictures a second", hertz_ / base_ / keeping_.every());
         wanted_at_ = turn.wanted;
         std::this_thread::sleep_until(std::chrono::steady_clock::time_point(std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::nanoseconds(turn.start))));
-        return turn.time / 1e9;
+        return {turn.time / 1e9, (double)ns_now() / 1e9};
     }
     void again()
     {
@@ -197,9 +197,9 @@ private:
         }
         if (begins)
             wait_ = FIRST_WAIT;
-        else if (std::chrono::duration<double>(now - reminded_).count() < wait_)
-            return;
-        else
+        if (std::chrono::duration<double>(now - reminded_).count() < wait_)
+            return;                                         // never more often: each time the screen may change its rate, and stand still for that
+        if (!begins)
             wait_ = std::fmin(wait_ * 2, 60);
         reminded_ = now;
         want(0);
