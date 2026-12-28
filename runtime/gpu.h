@@ -61,7 +61,10 @@ struct GpuStyle {
     bool whole;                 // its exact points are only there to be moved (redraw.h): in the end it is drawn as the PS1 does, from whole pixels
     int16_t to_x, to_y;         // the drawing offset, which is in all of its points
     bool flat;                  // a picture of the menus, for GpuExtras::soft_flat: its points are the PS1's own whole ones, and have no depth
+    bool glow;                  // of the glow of a light, for GpuBackend::glows(): the first corner is its middle, and fine_u() fine_v() are how far
+                                // from there a place is, GLOW_RIM being where it ends. The colour is that of the middle
 };
+constexpr float GLOW_RIM = 32;
 
 struct GpuDisplay {
     int x, y, w, h;             // the part of VRAM that is shown; w in pixels of the picture
@@ -71,9 +74,45 @@ struct GpuDisplay {
     bool photo = false;         // most of it has been loaded and not drawn (gpu_is_photo): it has no more than the PS1's pixels at any scale
 };
 
+// What a backend has found out about a polygon and what does not depend on where it is: how its texture is looked at and whether it is solid. A picture
+// that is shown several times (gpu_queue.h) has the same polygons each time, only moved. It is the backend's own, and it says itself for how long it holds.
+struct GpuMemo {
+    bool there = false, semi = false, solid = false;
+    uint32_t news = 0, moves = 0;
+    alignas(4) uint8_t model[60];       // the vertex that its corners are made from
+    // Where its corners are among those that the chip has kept, of it or of its two pieces; round: of which lot, 0: nowhere
+    uint32_t round[2] = {};
+    uint32_t first[2] = {};
+    uint8_t count[2] = {};
+};
+// How a polygon was drawn, for GpuBackend::again(): the corners and the state of it or of its two triangles. The backend's own, too.
+struct GpuPlan {
+    uint32_t era = 0;                   // the backend says which one holds; 0: none
+    uint32_t first[2] = {};
+    uint16_t state[2] = {};
+    uint8_t count[2] = {}, parts = 0;
+    bool whole() const { return parts && count[0] && (parts == 1 || count[1]); }
+};
+// The corners of a polygon as Exact has them. Of a triangle the third is there twice.
+struct alignas(16) GpuCorners { float x[4], y[4], z[4]; };
+enum GpuHow : uint8_t { HOW_HIDDEN, HOW_SHOWN, HOW_BY_HAND };     // by hand: by triangle() or quad(), as at the first time
+struct GpuMemory {
+    GpuMemo *place = nullptr;           // of the polygon that comes next; nullptr: nothing is to be remembered of it
+    GpuPlan *plan = nullptr;            // the same for how it is drawn
+    const GpuCorners *expect = nullptr; // where its corners should be, to be compared
+    int asked = 0, drew = 0;            // how often exact polygons were given to the backend, and how often some of one was to be seen
+    int quick = 0, by_hand = 0, hidden = 0;     // polygons of a picture shown again: those of again(), and the others
+    int cut = 0, through = 0;           // of by_hand: near the camera or not to be moved; seen through
+    bool check = false;                 // what is remembered is not used but compared with what is found out anew
+    uint32_t show = 0;                  // the picture that is drawn, which may be shown again: the same number each time; 0: it will not be
+    bool first = false;                 // this is its first time
+    int known = 0, checked = 0, wrong = 0;      // polygons
+};
+
 // All coordinates in VRAM pixels, 1024x512, 16 bits: bit 15 mask, then 5 bits each of blue, green, red (red lowest).
 // Areas of fill, upload, copy and read wrap round at the edges and take no notice of the clip.
 struct GpuBackend {
+    GpuMemory memory;
     virtual ~GpuBackend() {}
     // With exact points (z is not 0, in all three or in none) the triangle is not the PS1's: pixel n covers n..n+1, one is drawn if its middle
     // is inside, and texture and colour go with the depth.
@@ -86,10 +125,17 @@ struct GpuBackend {
     virtual void upload(int x, int y, int w, int h, const uint16_t *pixels) = 0;
     virtual void copy(int from_x, int from_y, int x, int y, int w, int h) = 0;
     virtual void read(int x, int y, int w, int h, uint16_t *pixels) = 0;
+    // Whether it can do GpuStyle::glow: light falls off with (1 - t * t) * (1 - t * t), t being 1 at the rim
+    virtual bool glows() const { return false; }
     // What follows is drawn width times as wide, with the column `still` (in VRAM) where it was. (1, 0) ends it.
     virtual void squeeze(float width, float still) { (void)width, (void)still; }
     // A race begins: nothing of what the menu has drawn is looked at any more.
     virtual void race() {}
+    // For a picture that is shown again: polygons that have been drawn before (GpuMemory::plan) are drawn once more with other places, all at once.
+    // Begins with number `from` and gives the number of the first one that it cannot draw so: that one goes by hand. quick(): it can do that at all.
+    virtual bool quick() const { return false; }
+    virtual int again(const GpuHow *how, const GpuCorners *at, const GpuPlan *plans, int from, int to) { (void)how, (void)at, (void)plans, (void)to; return from; }
+    virtual void mistaken(const char *what) { (void)what, memory.wrong++; }     // GpuMemory::check has found something
     virtual void present(const GpuDisplay &d) = 0;                                      // the picture is ready: show it
 };
 
@@ -114,7 +160,7 @@ void gpu_extras(const GpuExtras &extras);
 // drawn by them. gpu_keep: what comes now is one of them, and what has an owner is told with its exact points (GpuStyle::whole). wider: so many
 // times as much is drawn to the sides as is shown, as the cameras are moved afterwards.
 void gpu_fast(bool on);
-void gpu_keep(bool on, float wider = 1);
+void gpu_keep(bool on, float wider = 1, float nearby = 0);
 void gpu_haze_depth(float depth);               // how far the world is drawn, as Exact::z has it
 // The sky and the hills around the track have depths of their own, unlike the world's. They are told by this: theirs are so many times as large.
 constexpr float SKY_FAR = 1048576;

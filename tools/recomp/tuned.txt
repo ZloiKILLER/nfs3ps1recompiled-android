@@ -14,3 +14,17 @@
 80098A14 car_range
 # and for two of them
 80098A74 car_range_two
+# a piece of the near ground is left out if all its corners lie to the left of this on the screen, and above it
+800B08FC split_least
+800B090C split_least
+800B0924 split_least
+800B093C split_least
+800B09B0 split_least
+800B09C0 split_least
+800B09D8 split_least
+800B09F0 split_least
+# and if they are all farther behind the camera than this
+800B0A00 split_behind
+800B0A10 split_behind
+800B0A28 split_behind
+800B0A40 split_behind

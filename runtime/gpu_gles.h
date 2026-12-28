@@ -1,5 +1,8 @@
 // The GPU backends that draw with OpenGL ES, 3.0 (gpu_gles.cpp) or 2.0 (gpu_gles2.cpp); one of them for the whole run. All of it on the thread the context is current on.
 #pragma once
+#include <chrono>
+#include <ctime>
+
 #include "gpu.h"
 
 // Work for the graphics chip so far, for the measurements of tests/gpu_compare.cpp
@@ -7,6 +10,45 @@ struct GpuWork {
     unsigned batches = 0, turns = 0;    // draws, and changes from the picture side to the texture side
 };
 inline GpuWork gpu_gles_work;
+
+// For the log: what the time for a picture goes to, in ms, and what is sent to the chip for it. Whoever reads it clears it.
+struct GpuTimes {
+    double order = 0, send = 0, draw = 0;       // of all that waited: putting the numbers in order, handing the buffers over, the draws
+    double last = 0;                            // the picture into the window
+    double waited = 0;                          // how much of that the thread was not at work, of the last picture alone: Mali waits there for
+                                                // room in the screen's queue, and not when the picture is handed over
+    unsigned places = 0, corners = 0, numbers = 0;      // bytes
+    unsigned again = 0, made = 0;               // corners that the chip still had, and others
+    unsigned runs = 0;                          // draws that were parted for that
+    unsigned alone = 0, went_on = 0;            // polygons given one by one, and those of them that went the way of an earlier one
+    unsigned looked = 0, found = 0;             // how often a texture was asked for, and how often it had been found out before
+};
+inline GpuTimes gpu_gles_times;
+// Called before the chip gets any draws of a picture: whoever has put off handing over the one before has to do it then. Later some drivers would
+// take that one for done only with these draws. nullptr: nobody puts it off
+inline void (*gpu_gles_before_draws)() = nullptr;
+inline double gpu_gles_thread_ms()              // how long this thread has been on a core
+{
+#ifdef CLOCK_THREAD_CPUTIME_ID
+    timespec t = {};
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+    return (double)t.tv_sec * 1000 + (double)t.tv_nsec / 1e6;
+#else
+    return 0;
+#endif
+}
+class Lap {
+public:
+    double lap()            // ms since the last one
+    {
+        const auto was = last_;
+        last_ = std::chrono::steady_clock::now();
+        return std::chrono::duration<double, std::milli>(last_ - was).count();
+    }
+
+private:
+    std::chrono::steady_clock::time_point last_ = std::chrono::steady_clock::now();
+};
 
 // What a picture may have that the PS1's has not.
 struct GpuBetter {

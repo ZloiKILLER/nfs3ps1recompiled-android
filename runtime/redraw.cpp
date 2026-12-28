@@ -3,6 +3,9 @@
 #include <algorithm>
 #include <cmath>
 #include <cstring>
+#ifdef __aarch64__
+#include <arm_neon.h>
+#endif
 
 namespace {
 constexpr double UNITS = 64;                    // Exact::z: so many to a metre
@@ -70,15 +73,23 @@ void sideways(const double *m, double *to)
             to[3 * i + k] = m[3 * k + i];
 }
 
-// How far from its own the camera of a picture may be moved: 1 all the way to `to`, less if at the edges too much would come into the view that was
-// not in it. What is drawn to the sides is mostly enough (SceneView::shown_width), but not when a camera rolls, as some of a replay's do: then a
-// corner stays empty for a refresh. That is seen far less than a camera that stops for each second refresh while the cars go on, so a good deal
-// is allowed. Tried for places far away and at 12 m.
-double reach_of(const SceneView &from, const ScenePlace &to)
+SceneView mix(const SceneView &a, const SceneView &b, double way)
 {
-    constexpr double SPARE = 160;               // pixels of 320 x 240
+    SceneView to = a;
+    to.at = mix(a.at, b.at, way);
+    to.lens = std::max((float)(a.lens + (b.lens - a.lens) * way), a.lens / 2);
+    return to;
+}
+
+// How far from its own the camera of a picture may be moved: 1 all the way to `to`, less if at the edges too much would come into the view that was
+// not in it. What is drawn to the sides is mostly enough (redraw_wider). Above and below the game leaves nothing out but pieces of the ground
+// close by, see near_road(), and gpu.cpp keeps a good deal of it. Tried for places far away and at 12 m.
+double reach_of(const SceneView &from, const SceneView &to)
+{
+    constexpr double SPARE_X = 32, SPARE_Y = 72;        // pixels of 320 x 240
     const auto inside = [&](double way) {
-        const ScenePlace at = mix(from.at, to, way);
+        const SceneView shown = mix(from, to, way);
+        const ScenePlace &at = shown.at;
         double back[9], turn[9], away[3];
         if (!inverse(at.turn, back))
             return true;
@@ -89,11 +100,11 @@ double reach_of(const SceneView &from, const ScenePlace &to)
         for (int i = 0; i < 6; i++) {
             const double x = i % 2 ? 1 : -1, y = i / 2 - 1;     // the corners, and the middles of the sides
             for (double depth : {12.0, 100000.0}) {
-                double p[3] = {x * from.x / (from.lens * from.shown_width) * depth, y * from.y / from.lens * depth, depth}, was[3];
+                double p[3] = {x * from.x / (shown.lens * from.shown_width) * depth, y * from.y / shown.lens * depth, depth}, was[3];
                 times_vector(turn, p, was);
                 for (int k = 0; k < 3; k++)
                     was[k] += away[k];
-                if (was[2] <= 0 || std::fabs(was[0]) * from.lens * from.width > (from.x + SPARE) * was[2] || std::fabs(was[1]) * from.lens > (from.y + SPARE) * was[2])
+                if (was[2] <= 0 || std::fabs(was[0]) * from.lens * from.width > (from.x + SPARE_X) * was[2] || std::fabs(was[1]) * from.lens > (from.y + SPARE_Y) * was[2])
                     return false;
             }
         }
@@ -133,7 +144,7 @@ void Between::add(const Scene &s)
         bool cut = false;
         for (int i = 0; i < 2; i++) {
             const SceneView &a = before.scene.view[i], &b = s.view[i];
-            cut |= n.cut[i] = a.there != b.there || a.kind != b.kind || put_there(a.at, b.at, steps) || (s.stands && !same(a.at, b.at));
+            cut |= n.cut[i] = a.there != b.there || a.kind != b.kind || put_there(a.at, b.at, steps) || a.lens > 2 * b.lens || b.lens > 2 * a.lens || (s.stands && !same(a.at, b.at));
         }
         if (!cut && !s.stands && (!s.turned || steps == 0))
             return;                             // its turns are those of the one before; or a slow replay draws the same step again
@@ -251,13 +262,17 @@ void Between::at(const Scene &s, double moment, Shown &to) const
         int a, b;
         double way = find([&](int i) { return node(i).cut[v]; }, a, b);
         to.between |= way > 0 && way < 1;
-        ScenePlace &camera = to.view[v].at;
-        camera = mix(node(a).scene.view[v].at, node(b).scene.view[v].at, way);
-        if (const double reach = reach_of(s.view[v], camera); reach < 1)
-            camera = mix(s.view[v].at, camera, reach), to.short_of++;
+        // A replay's camera beside the road draws the car near as it goes away: its H is another one at every step.
+        const SceneView moved = mix(node(a).scene.view[v], node(b).scene.view[v], way);
+        const double reach = reach_of(s.view[v], moved);
+        const SceneView camera = mix(s.view[v], moved, reach);
+        to.view[v].at = camera.at, to.view[v].lens = camera.lens;
+        to.short_of += reach < 1;
         for (int i = 0; i < s.cars && i < node(own).scene.cars; i++) {
             way = find([&](int k) { return node(k).car_cut[i] || i >= node(k).scene.cars; }, a, b);
             to.car[v][i] = mix(node(a).scene.car[i], node(b).scene.car[i], way);
+            if (reach < 1)                      // all of the view stays behind together, or the cars would jump in it
+                to.car[v][i] = mix(s.car[i], to.car[v][i], reach);
         }
     }
 }
@@ -271,7 +286,10 @@ Moved redraw_move(const Scene &s, const Between::Shown &shown, uint16_t owner, b
         return m;
     const SceneView &from = s.view[v], &to = shown.view[v];
     const bool turns = !same(from.at, to.at), drives = !sky && car >= 0 && car < s.cars && !same(s.car[car], shown.car[v][car]);
-    if (!turns && !drives && from.width == from.shown_width)
+    float from_lens = from.lens, to_lens = to.lens;
+    if (sky && from.sky > 0 && from.sky < from.lens)
+        from_lens = from.sky, to_lens = std::min(to.lens, from.sky);
+    if (!turns && !drives && from.width == from.shown_width && from_lens == to_lens)
         return m;
     // before the camera, then: turn * place + move, in units of depth
     double turn[9] = {1, 0, 0, 0, 1, 0, 0, 0, 1}, move[3] = {};
@@ -303,7 +321,7 @@ Moved redraw_move(const Scene &s, const Between::Shown &shown, uint16_t owner, b
         }
     }
     // and in pixels times the depth
-    const double lens[3] = {(double)from.lens * from.width, from.lens, 1}, large[3] = {(double)from.lens * from.shown_width, from.lens, 1};
+    const double lens[3] = {(double)from_lens * from.width, from_lens, 1}, large[3] = {(double)to_lens * from.shown_width, to_lens, 1};
     for (int i = 0; i < 3; i++) {
         for (int k = 0; k < 3; k++)
             m.turn[3 * i + k] = (float)(large[i] * turn[3 * i + k] / lens[k]);
@@ -315,6 +333,36 @@ Moved redraw_move(const Scene &s, const Between::Shown &shown, uint16_t owner, b
 
 namespace {
 constexpr float NEAREST = 4;                    // units of depth before the camera, 6 cm
+
+// Which way round a triangle of the picture is, seen from the camera: right for points behind it, too
+double round_of(const float (*p)[3])
+{
+    const double a[3] = {p[0][0], p[0][1], p[0][2]}, b[3] = {p[1][0], p[1][1], p[1][2]}, c[3] = {p[2][0], p[2][1], p[2][2]};
+    return a[0] * (b[1] * c[2] - b[2] * c[1]) - a[1] * (b[0] * c[2] - b[2] * c[0]) + a[2] * (b[0] * c[1] - b[1] * c[0]);
+}
+// Whether a face that has one side only (FACE_SIDED) shows it after the move. was: where the points were, is: where they are now
+bool faces(const float (*was)[3], const float (*is)[3], int count, bool away)
+{
+    double before = round_of(was), after = round_of(is);
+    if (count == 4)                             // two corners may be one
+        if (const double other = round_of(was + 1); std::fabs(other) > std::fabs(before))
+            before = other, after = round_of(is + 1);
+    return before == 0 ? !away : ((before > 0) == (after > 0)) != away;
+}
+
+bool ground_faces(const float (*is)[3], int count, bool plus)
+{
+    constexpr int THREE[4][3] = {{0, 1, 2}, {0, 1, 3}, {0, 3, 2}, {1, 3, 2}};
+    for (int i = 0; i < (count == 4 ? 4 : 1); i++) {
+        float p[3][3];
+        for (int k = 0; k < 3; k++)
+            std::memcpy(p[k], is[THREE[i][k]], sizeof p[k]);
+        const double round = round_of(p);
+        if (plus ? round > 0 : round < 0)
+            return true;
+    }
+    return false;
+}
 
 struct Point { float x, y, z, r, g, b, u, v, haze; };
 Point halfway(const Point &a, const Point &b)   // where the side from a to b comes to NEAREST
@@ -333,7 +381,10 @@ void put_places(const GpuStyle &s, GpuVertex &v, float x, float y, float z)
 void redraw_polygon(GpuBackend &to, const GpuStyle &s, const GpuVertex *v, int count, const Moved &m, float middle_x, float middle_y)
 {
     GpuVertex moved[4];
-    float at[4][3], nearest = 1e30f;
+    float at[4][3], was[4][3], nearest = 1e30f;
+    const uint16_t face = v[0].exact.spare;
+    if (m.still && (face & FACE_AWAY))
+        return;
     for (int i = 0; i < count; i++) {
         moved[i] = v[i];
         const float z = v[i].exact.z;
@@ -343,16 +394,20 @@ void redraw_polygon(GpuBackend &to, const GpuStyle &s, const GpuVertex *v, int c
             at[i][0] = (v[i].exact.x - middle_x) * z, at[i][1] = (v[i].exact.y - middle_y) * z, at[i][2] = z;
         } else {
             const float x = (v[i].exact.x - middle_x) * z, y = (v[i].exact.y - middle_y) * z;
+            was[i][0] = x, was[i][1] = y, was[i][2] = z;
             for (int k = 0; k < 3; k++)
                 at[i][k] = m.turn[3 * k] * x + m.turn[3 * k + 1] * y + m.turn[3 * k + 2] * z + m.move[k];
         }
         nearest = std::min(nearest, at[i][2]);
     }
+    if (!m.still && (face & (FACE_PLUS | FACE_MINUS) ? !ground_faces(at, count, face & FACE_PLUS) : (face & FACE_SIDED) && !faces(was, at, count, face & FACE_AWAY)))
+        return;
     if (nearest >= NEAREST || (m.still && (nearest > 0 || s.whole))) {
         for (int i = 0; i < count && !m.still; i++)
             put_places(s, moved[i], at[i][0] / at[i][2] + middle_x, at[i][1] / at[i][2] + middle_y, at[i][2]);
         return count == 4 ? to.quad(s, moved) : to.triangle(s, moved);
     }
+    to.memory.place = nullptr;                  // what is cut off has other corners each time
     for (int first = 0; first + 3 <= count; first++) {
         Point points[4];
         int n = 0;
@@ -385,6 +440,118 @@ void redraw_polygon(GpuBackend &to, const GpuStyle &s, const GpuVertex *v, int c
     }
 }
 
+// ---- many at once ---------------------------------------------------------------
+namespace {
+typedef float Four __attribute__((vector_size(16)));
+typedef int32_t Which __attribute__((vector_size(16)));     // of the four: all bits or none
+Four four(const float *p)
+{
+    Four v;
+    std::memcpy(&v, p, sizeof v);
+    return v;
+}
+Four four(float f) { return Four{f, f, f, f}; }
+bool any(Which w)
+{
+#ifdef __aarch64__
+    return vmaxvq_u32((uint32x4_t)w) != 0;
+#else
+    return w[0] | w[1] | w[2] | w[3];
+#endif
+}
+}
+
+void Herd::add(const GpuStyle &s, const GpuVertex *v, int count, float middle_x, float middle_y, bool seen, bool fresh)
+{
+    const Exact &e = v[0].exact;
+    const int x0 = std::max<int>(s.clip_x0, 0), y0 = std::max<int>(s.clip_y0, 0), x1 = std::min(s.clip_x1 + 1, 1024), y1 = std::min(s.clip_y1 + 1, 512);
+    Run r = {size(), size() + 1, e.owner, s.sky, middle_x, middle_y, (float)x0, (float)y0, (float)x1, (float)y1};
+    if (Run *last = fresh || runs_.empty() ? nullptr : &runs_.back();
+        last && last->owner == r.owner && last->sky == r.sky && last->middle_x == r.middle_x && last->middle_y == r.middle_y && last->x0 == r.x0 && last->y0 == r.y0 &&
+        last->x1 == r.x1 && last->y1 == r.y1)
+        last->to++;
+    else
+        runs_.push_back(r);
+    ones_.push_back({&s, v, count, seen});
+    GpuCorners c;
+    for (int i = 0; i < 4; i++) {
+        const Exact &p = v[std::min(i, count - 1)].exact;
+        c.x[i] = p.x, c.y[i] = p.y, c.z[i] = p.z;
+    }
+    points_.push_back(c);
+    uint8_t side = ALWAYS;
+    if (!seen || x0 >= x1 || y0 >= y1) {
+        side = NEVER;
+    } else if (!e.owner || e.z == 0 || s.whole) {
+        side = BY_HAND;
+    } else if (e.spare & (FACE_PLUS | FACE_MINUS)) {
+        side = e.spare & FACE_PLUS ? PLUS : MINUS;
+    } else if (e.spare & FACE_SIDED) {          // as in faces()
+        float was[4][3];
+        for (int i = 0; i < count; i++) {
+            const float z = v[i].exact.z;
+            was[i][0] = (v[i].exact.x - middle_x) * z, was[i][1] = (v[i].exact.y - middle_y) * z, was[i][2] = z;
+        }
+        double before = round_of(was);
+        bool second = false;
+        if (count == 4)
+            if (const double other = round_of(was + 1); std::fabs(other) > std::fabs(before))
+                before = other, second = true;
+        const bool away = e.spare & FACE_AWAY;
+        side = before == 0 ? away ? NEVER : ALWAYS : (before > 0) != away ? second ? SECOND : FIRST : second ? SECOND_BACK : FIRST_BACK;
+    }
+    sides_.push_back(uint8_t(side | (e.spare & FACE_AWAY ? AWAY : 0)));
+}
+
+void Herd::move(const Run &r, const Moved &m, int from, int to, GpuHow *how, GpuCorners *at) const
+{
+    const Four x0 = four(r.x0 - 1), y0 = four(r.y0 - 1), x1 = four(r.x1), y1 = four(r.y1), nearest = four(NEAREST);
+    const Four turn[9] = {four(m.turn[0]), four(m.turn[1]), four(m.turn[2]), four(m.turn[3]), four(m.turn[4]), four(m.turn[5]), four(m.turn[6]), four(m.turn[7]), four(m.turn[8])};
+    const Four away[3] = {four(m.move[0]), four(m.move[1]), four(m.move[2])}, middle_x = four(r.middle_x), middle_y = four(r.middle_y);
+    // Something of the box around the four is within the clip; the same as with whole pixels, one more on the right and below.
+    const auto within = [&](Four x, Four y) { return any(x < x1) && any(x > x0) && any(y < y1) && any(y > y0); };
+    for (int i = from; i < to; i++, how++, at++) {
+        const uint8_t all = sides_[(size_t)i], side = all & (AWAY - 1);
+        if (side == NEVER) {
+            *how = HOW_HIDDEN;
+            continue;
+        }
+        if (side == BY_HAND) {
+            *how = HOW_BY_HAND;
+            continue;
+        }
+        const GpuCorners &p = points_[(size_t)i];
+        const Four x = four(p.x), y = four(p.y), z = four(p.z);
+        if (m.still) {
+            *at = p;
+            *how = all & AWAY ? HOW_HIDDEN : any(z <= four(0.0f)) ? HOW_BY_HAND : within(x, y) ? HOW_SHOWN : HOW_HIDDEN;
+            continue;
+        }
+        const Four a = (x - middle_x) * z, b = (y - middle_y) * z;
+        const Four to_x = turn[0] * a + turn[1] * b + turn[2] * z + away[0], to_y = turn[3] * a + turn[4] * b + turn[5] * z + away[1],
+                   to_z = turn[6] * a + turn[7] * b + turn[8] * z + away[2];
+        const bool cut = any(to_z < nearest);
+        const Four is_x = to_x / to_z + middle_x, is_y = to_y / to_z + middle_y;
+        if (!cut && !within(is_x, is_y)) {
+            *how = HOW_HIDDEN;
+            continue;
+        }
+        if (side != ALWAYS) {
+            float is[4][3];
+            for (int k = 0; k < 4; k++)
+                is[k][0] = to_x[k], is[k][1] = to_y[k], is[k][2] = to_z[k];
+            const bool shows = side == PLUS || side == MINUS ? ground_faces(is, ones_[(size_t)i].count, side == PLUS)
+                                                             : (round_of(side >= SECOND ? is + 1 : is) > 0) == (side == FIRST || side == SECOND);
+            if (!shows) {
+                *how = HOW_HIDDEN;
+                continue;
+            }
+        }
+        *how = cut ? HOW_BY_HAND : HOW_SHOWN;
+        std::memcpy(at->x, &is_x, sizeof is_x), std::memcpy(at->y, &is_y, sizeof is_y), std::memcpy(at->z, &to_z, sizeof to_z);
+    }
+}
+
 float redraw_wider(const SceneView &before, const SceneView &now)
 {
     constexpr double LEAST = 0.004, MOST = 0.25;                // radians
@@ -395,5 +562,7 @@ float redraw_wider(const SceneView &before, const SceneView &now)
     const double turned = std::min(std::fabs(std::atan2(side, ahead)) * 1.3 + LEAST, MOST), half = now.x / (now.lens * now.shown_width);
     // rolled: a corner comes in from the side by so much of the picture's height
     const double rolled = std::fabs(b[3] * a[0] + b[4] * a[1] + b[5] * a[2]) * 1.3 * now.y / now.lens;
-    return (float)std::min((std::tan(std::atan(half) + turned) + rolled) / half, 1.35);
+    // A camera that draws near sees little of what is around: there a small turn is much of the picture, and more to the sides costs little.
+    const double most = std::clamp(1.35 * now.lens / 260, 1.35, 2.5), wider_yet = std::clamp((double)(before.lens / now.lens), 1.0, 1.3);
+    return (float)std::min((std::tan(std::min(std::atan(half) + turned, 1.4)) + rolled) / half * wider_yet, most);
 }

@@ -6,8 +6,20 @@
 struct Exact {
     float x, y, z;
     int16_t u = 0, v = 0;       // what is to be added to the texture's coordinates there, in 256ths of a texel: see N_MiddlePoint()
-    uint16_t owner = 0, spare = 0;      // what it moves with between two pictures of the game, see redraw.h; 0: nothing
+    uint16_t owner = 0;         // what it moves with between two pictures of the game, see redraw.h; 0: nothing
+    uint16_t spare = 0;         // FACE_: of the face that it is a corner of
 };
+// The game leaves out the faces of a car that are turned away. In a picture that is shown moved (redraw.h) some of them are to be seen, and some
+// others are not: so it is made to draw all, and each says what it was. gte_sides: 0: as the game has it; else NCLIP is never negative (1) or
+// never positive (-1) for a face with one side, whichever of the two the game takes for turned away.
+constexpr uint16_t FACE_SIDED = 1, FACE_AWAY = 2;
+// Of the ground, near where it turns away: which way round it is on the screen when it is seen. Its quadrangles are not flat, so any three corners
+// of the four may be what shows. The corners as in a packet: the third and the fourth are the other way round.
+constexpr uint16_t FACE_PLUS = 4, FACE_MINUS = 8;
+inline int gte_sides = 0;
+// Of the face being drawn. The game begins each with an RTPT; what it projects by RTPS after that are its fourth corner and the corners of the
+// pieces it is split into near the camera.
+inline uint16_t gte_face = 0;
 inline uint16_t gte_owner = 0;  // of all that is projected just now
 
 struct Gte {

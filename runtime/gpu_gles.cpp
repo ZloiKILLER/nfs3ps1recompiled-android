@@ -36,10 +36,13 @@ namespace {
 constexpr int BLOCK = 64, BLOCKS_Y = VRAM_H / BLOCK;     // a row of blocks is 16: a bit each
 
 enum : uint8_t { F_TEXTURED = 1, F_RAW = 2, F_SEMI = 4, F_DITHER = 8, F_SET_MASK = 16, F_RECT = 32, F_EXACT = 64, F_FLAT = 128 };
-enum : uint8_t { M_SHARP = 4, M_HOLES = 8 };        // beside the depth
+enum : uint8_t { M_SHARP = 4, M_HOLES = 8, M_GLOW = 16 };       // beside the depth
 
+struct Place {
+    float at[4];                // of the cover, in pixels of the picture, and 1; of an exact triangle: its own point and w. Then Depth::at()
+};
+// All else, apart from it: a picture that is shown again, moved, has the same once more, and the chip still has them. See Kept.
 struct Vertex {
-    float pos[4];               // of the cover, in pixels of the picture, and 1; of an exact triangle: its own point and w. Then Depth::at()
     int16_t p01[4];             // x0 y0 x1 y1 in VRAM pixels; of a rectangle: the corner and the corner past the end
                                 // an exact triangle has here, for each vertex: nothing in x2, y2, c1 and c2, the vertex's own colour in c0,
                                 // texel in u0 v0 and what is to be added to it in x0 y0, in 256ths, the least u v of the three in u1 v1 and the greatest in u2 v2
@@ -50,7 +53,7 @@ struct Vertex {
     uint8_t window[4];          // mask x, mask y, offset x, offset y
     uint8_t haze[4];            // of the three; an exact triangle has the vertex's own in the first
 };
-static_assert(sizeof(Vertex) == 60, "the attributes are set up for this layout");
+static_assert(sizeof(Vertex) == 44, "the attributes are set up for this layout");
 
 // Which program draws a batch. ANY: something without a texture that all of them can draw.
 enum Look : uint8_t { ANY, PLAIN, SHARPENED, READY, LOOKS };
@@ -476,6 +479,21 @@ void main()
         }
 #endif
     }
+#ifndef SOLID
+    else if ((more & 16) != 0) {        // a glow, see GLOW_RIM
+        vec2 from_middle = v_uv / 32.0;
+        float falls = max(1.0 - dot(from_middle, from_middle), 0.0);
+#ifdef FULL
+        level = tint * (falls * falls);
+        value = ivec3(floor(level));
+#else
+        value = ivec3(floor(vec3(colour) * (falls * falls) + 0.5));
+#ifdef FRACTIONS
+        level = vec3(value);
+#endif
+#endif
+    }
+#endif
     int mode = int(v_c2.a);
 )";
 
@@ -559,7 +577,7 @@ ACROSS out float v_haze;
 uniform vec2 u_size;
 uniform vec2 u_squeeze;
 uniform highp float u_ready_size;   // of the texture, in texels
-flat out ivec4 v_how;       // the flags, M_HOLES, the blend mode, how many have bit 15
+flat out ivec4 v_how;       // the flags, M_HOLES or M_GLOW, the blend mode, how many have bit 15
 flat out vec4 v_box;
 flat out float v_second;
 ACROSS out vec3 v_colour;
@@ -568,7 +586,7 @@ invariant gl_Position;
 BACK_HERE
 void main()
 {
-    v_how = ivec4(int(a_c0.a), int(a_c1.a & 8u), int(a_c2.a), a_p2clut.w);
+    v_how = ivec4(int(a_c0.a), int(a_c1.a & 24u), int(a_c2.a), a_p2clut.w);
     vec2 middle = vec2(a_p01.zw) + 0.5;
     v_uv = (vec2(a_uv01.xy) + vec2(a_p01.xy) / 256.0 + middle) / u_ready_size;
     v_box = (vec4(vec2(a_uv01.zw), vec2(a_uv2page.xy)) + middle.xyxy) / u_ready_size;
@@ -677,6 +695,16 @@ void main()
         share15 = with15 ? 1.0 : 0.0;
         level = (flags & 2) != 0 ? t * 8.0 : t * tint * 0.0625;
     }
+#ifndef SOLID
+    else if (more != 0) {       // a glow, see GLOW_RIM; without a texture the place in it begins at 0.5 0.5
+        highp vec2 from_middle = (v_uv * u_ready_size - 0.5) / 32.0;
+        float falls = max(1.0 - dot(from_middle, from_middle), 0.0);
+        level = tint * (falls * falls);
+#ifndef FULL
+        level = floor(level + 0.5);
+#endif
+    }
+#endif
     value = ivec3(floor(level));
 )";
 
@@ -842,19 +870,67 @@ struct GlBackend : FastGles {
         GLint blend = -1, pass = -1, check = -1, squeeze = -1, haze = -1, origin = -1, ready_size = -1, back = -1;
     } programs[LOOKS], solid_programs[LOOKS];       // by Look; ANY has none
     GLuint to_raw_program = 0, to_picture_program = 0, present_program = 0;
-    GLuint vaos[3] = {}, streams[3] = {}, orders[3] = {}, quad_vao = 0, quad_buffer = 0;     // the first ones are taken in turn
+    // Taken in turn, a set for each submit(): the places, the numbers, and the corners that are not kept
+    GLuint streams[3] = {}, orders[3] = {}, loose_buffers[3] = {}, quad_vao = 0, quad_buffer = 0;
+    GLuint vaos[3][2] = {};                 // with the corners that are kept, and with the others
     unsigned stream_at = 0;
     GLint raw_rect = -1, raw_size = -1, raw_scale = -1;
     GLint pic_rect = -1, pic_size = -1, pic_scale = -1;
     GLint out_source = -1, out_output = -1, out_scale = -1, out_rgb24 = -1, out_share = -1, out_shift = -1, out_target = -1;
 
-    Pile<Vertex, Batch> rest, solids;       // all in the game's order, and before them the solid ones, see Depth
-    Pile<Vertex, Batch> fronts;             // numbers of vertices of `rest`: those of its primitives that hide others, see Layer
+    using Waiting = Pile<Batch>;             // only the numbers: the corners are in `kept` and `loose`
+    Waiting rest, solids;                   // all in the game's order, and before them the solid ones, see Depth
+    Waiting fronts;                         // numbers of vertices of `rest`: those of its primitives that hide others, see Layer
     bool front_open = false;                // the last primitive is one, from there on, with that look
     Look front_look = ANY;
     size_t front_from = 0;
-    Pile<Vertex, Batch> *pile = &rest;      // for the primitive that is being made
-    std::vector<uint16_t> order;
+    Waiting *pile = &rest;                  // for the primitive that is being made
+    std::vector<uint16_t> order;            // for the chip; the other one if there are more vertices than 16 bits can say
+    std::vector<uint32_t> large_order;
+    bool many = false;
+    size_t in_order() const { return many ? large_order.size() : order.size(); }
+    uint32_t number_at(size_t i) const { return many ? large_order[i] : order[i]; }
+
+    // The corners. Those of a picture that will be shown again stay on the chip: they are sent when it is shown first, and never written to after
+    // that, as Mali waits for all that looks at a buffer before it lets anybody write there. When it is shown again only the places are new, and
+    // what it had not then: what comes in from the side, and what is cut off near the camera. Those are few, the loose ones, in a buffer of their
+    // own for each time. Their numbers are below LOOSE and those of the kept ones from there on, so the places can be in one buffer, and
+    // the triangles stay in the game's order: a draw is only parted where it goes from one kind to the other. A picture that is not shown
+    // again has all its corners among the kept ones, from 0 on, and none loose.
+    struct Kept {
+        static constexpr size_t LOOSE = 16384, MOST_LOOSE = LOOSE - 4200;       // a line of 1023 points still fits
+        // Numbers. With the far places four times as far a picture has up to 60000 corners, and one that does not fit is sent anew each time.
+        static constexpr size_t MOST = 200000;
+        static constexpr size_t MOST_RUNS = 48;     // more draws than that are not worth it: all are sent again
+        Row<Vertex> corners;
+        Row<Place> places;
+        size_t from = 0;                    // the first one's number
+        size_t sent = 0;                    // so many are on the chip
+        size_t low = ~size_t(0), high = 0;  // which places this submit() wants
+        uint32_t show = 0, round = 0;       // GpuMemory::show, and the number of this lot
+        bool filling = true;                // what is new goes here and not to the loose ones
+        size_t runs = 0, others = 0;        // of the last submit(): how often it changed between the two, and how many were loose
+    } kept;
+    Row<Vertex> loose;
+    Row<Place> loose_places;
+    std::vector<size_t> runs;               // where in `order` it goes from one kind to the other
+    GLuint kept_buffers[3] = {};
+    unsigned kept_at = 0;
+    int looks_at[3] = {-1, -1, -1};         // which of these vaos[n][0] has
+    GpuMemo *pieces = nullptr;              // of a quad that is drawn as two triangles, and which one it is
+    int piece = 0;
+    // For again(): how a primitive went into the piles, for all that do so alike. GpuPlan::state is one's number.
+    struct Way {
+        State want;
+        GpuStyle style;
+        bool asked;             // it was asked for as a solid one: only its outline counts for the depths
+    };
+    std::vector<Way> all_ways;
+    State way_now;              // of the last begin()
+    bool asked_now = false;
+    uint32_t era = 0, era_round = 0, era_news = 0, era_moves = 0;       // what is said by a GpuPlan of this era holds as long as the others are the same
+    bool era_merge = false;
+    int going = -1;             // the way that is open, if the last primitive was one of those and nothing has come between
     std::vector<Box> boxes;         // of the primitives in an open SUB_TEXTURED batch: they must not overlap
     uint16_t dirty[BLOCKS_Y] = {};  // a bit for each block of a row: the picture side is newer there
     // What the game uploads stays in vram till somebody looks: it comes in hundreds of small pieces, and each would have the chip change its target.
@@ -873,6 +949,18 @@ struct GlBackend : FastGles {
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_S, GL_REPEAT);
         glTexParameteri(GL_TEXTURE_2D, GL_TEXTURE_WRAP_T, GL_REPEAT);
         return t;
+    }
+
+    // The bound vertex array has its corners in the bound buffer.
+    static void corners_from_here()
+    {
+        const auto at = [](size_t offset) { return reinterpret_cast<const void *>(offset); };
+        glVertexAttribIPointer(1, 4, GL_SHORT, sizeof(Vertex), at(offsetof(Vertex, p01)));
+        glVertexAttribIPointer(2, 4, GL_SHORT, sizeof(Vertex), at(offsetof(Vertex, p2clut)));
+        const size_t bytes[7] = {offsetof(Vertex, c0),   offsetof(Vertex, c1),      offsetof(Vertex, c2),
+                                 offsetof(Vertex, uv01), offsetof(Vertex, uv2page), offsetof(Vertex, window), offsetof(Vertex, haze)};
+        for (int i = 0; i < 7; i++)
+            glVertexAttribIPointer(GLuint(3 + i), 4, GL_UNSIGNED_BYTE, sizeof(Vertex), at(bytes[i]));
     }
 
     bool create() override
@@ -986,23 +1074,23 @@ struct GlBackend : FastGles {
         glBufferData(GL_ARRAY_BUFFER, sizeof corners, corners, GL_STATIC_DRAW);
         glEnableVertexAttribArray(0);
         glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
-        glGenVertexArrays(3, vaos);
+        glGenVertexArrays(6, vaos[0]);
         glGenBuffers(3, streams);
         glGenBuffers(3, orders);
-        auto at = [](size_t offset) { return reinterpret_cast<const void *>(offset); };
+        glGenBuffers(3, loose_buffers);
+        glGenBuffers(3, kept_buffers);
         for (int n = 0; n < 3; n++) {
-            glBindVertexArray(vaos[n]);
-            glBindBuffer(GL_ARRAY_BUFFER, streams[n]);
-            glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, orders[n]);
-            for (GLuint i = 0; i <= 9; i++)
-                glEnableVertexAttribArray(i);
-            glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, sizeof(Vertex), at(offsetof(Vertex, pos)));
-            glVertexAttribIPointer(1, 4, GL_SHORT, sizeof(Vertex), at(offsetof(Vertex, p01)));
-            glVertexAttribIPointer(2, 4, GL_SHORT, sizeof(Vertex), at(offsetof(Vertex, p2clut)));
-            const size_t bytes[7] = {offsetof(Vertex, c0),   offsetof(Vertex, c1),      offsetof(Vertex, c2),
-                                     offsetof(Vertex, uv01), offsetof(Vertex, uv2page), offsetof(Vertex, window), offsetof(Vertex, haze)};
-            for (int i = 0; i < 7; i++)
-                glVertexAttribIPointer(GLuint(3 + i), 4, GL_UNSIGNED_BYTE, sizeof(Vertex), at(bytes[i]));
+            for (int other = 0; other < 2; other++) {
+                glBindVertexArray(vaos[n][other]);
+                glBindBuffer(GL_ELEMENT_ARRAY_BUFFER, orders[n]);
+                glBindBuffer(GL_ARRAY_BUFFER, streams[n]);
+                for (GLuint i = 0; i <= 9; i++)
+                    glEnableVertexAttribArray(i);
+                glVertexAttribPointer(0, 4, GL_FLOAT, GL_FALSE, sizeof(Place), nullptr);
+                glBindBuffer(GL_ARRAY_BUFFER, other ? loose_buffers[n] : kept_buffers[0]);
+                corners_from_here();
+            }
+            looks_at[n] = 0;
         }
 
         // Everything black, on both sides.
@@ -1018,6 +1106,8 @@ struct GlBackend : FastGles {
         missing = raw_old = Cells();
         no_stages = clears_fail;            // they begin with one
         rest.clear(), solids.clear(), fronts.clear();
+        loose.clear(), loose_places.clear();
+        forget_corners();
         boxes.clear();
         return gl_ok("making the backend");
     }
@@ -1047,10 +1137,12 @@ struct GlBackend : FastGles {
             const GLuint fbos[4] = {smooth_fbo, picture_fbo, snapshot_fbo, raw_fbo};
             glDeleteFramebuffers(4, fbos);
             glDeleteTextures(3, textures);
-            glDeleteVertexArrays(3, vaos);
+            glDeleteVertexArrays(6, vaos[0]);
             glDeleteVertexArrays(1, &quad_vao);
             glDeleteBuffers(3, streams);
             glDeleteBuffers(3, orders);
+            glDeleteBuffers(3, loose_buffers);
+            glDeleteBuffers(3, kept_buffers);
             for (const Program &p : solid_programs)
                 glDeleteProgram(p.id);
             glDeleteBuffers(1, &quad_buffer);
@@ -1073,6 +1165,8 @@ struct GlBackend : FastGles {
         memset(vaos, 0, sizeof vaos);
         memset(streams, 0, sizeof streams);
         memset(orders, 0, sizeof orders);
+        memset(loose_buffers, 0, sizeof loose_buffers);
+        memset(kept_buffers, 0, sizeof kept_buffers);
         for (Program &p : solid_programs)
             p = Program();
     }
@@ -1139,28 +1233,29 @@ struct GlBackend : FastGles {
     // Draws all that waits, in one go: the vertices are handed over once, and the picture stays the target.
     void submit() override
     {
+        going = -1;
         take_front();
         close();
         solids.close(), fronts.close();
         if (rest.batches.empty() && solids.batches.empty())
             return;
+        if (gpu_gles_before_draws)
+            gpu_gles_before_draws();
+        Lap time;
         common();
         bind(2, readies);
         bind(1, snapshot);
         bind(0, raw);
-        // New storage each time, and buffers in turn: no driver has to wait for what is being drawn. The solid ones and after them the others:
-        // some chips take all vertices between the first and the last that a draw has.
+        many = kept.from + kept.corners.size() > 65535;
+        if (many)
+            order_of(solids, turned(solids), rest, fronts, large_order);
+        else
+            order_of(solids, turned(solids), rest, fronts, order);
+        find_runs();
+        gpu_gles_times.order += time.lap();
         const unsigned n = stream_at++ % 3;
-        glBindVertexArray(vaos[n]);
-        glBindBuffer(GL_ARRAY_BUFFER, streams[n]);
-        const size_t before = solids.vertices.size() * sizeof(Vertex), after = rest.vertices.size() * sizeof(Vertex);
-        glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(before + after), before ? nullptr : rest.vertices.at, GL_STREAM_DRAW);
-        if (before)
-            glBufferSubData(GL_ARRAY_BUFFER, 0, GLsizeiptr(before), solids.vertices.at);
-        if (before && after)
-            glBufferSubData(GL_ARRAY_BUFFER, GLintptr(before), GLsizeiptr(after), rest.vertices.at);
-        order_of(solids, turned(solids), rest, fronts, order);
-        glBufferData(GL_ELEMENT_ARRAY_BUFFER, GLsizeiptr(order.size() * 2), order.data(), GL_STREAM_DRAW);
+        send(n);
+        gpu_gles_times.send += time.lap();
         int on = -2;
         const auto target = [&](const State &s) {
             if (s.stage == on)
@@ -1205,9 +1300,19 @@ struct GlBackend : FastGles {
                 glUniform3f(p.haze, float(s.haze >> 16 & 255), float(s.haze >> 8 & 255), float(s.haze & 255));
             return &p;
         };
+        int bound = -1;
         const auto draw = [&](size_t first, size_t count) {
-            gpu_gles_work.batches++;
-            glDrawElements(GL_TRIANGLES, GLsizei(count), GL_UNSIGNED_SHORT, reinterpret_cast<const void *>(first * 2));
+            const size_t end = first + count;
+            auto next = std::upper_bound(runs.begin(), runs.end(), first);
+            while (first < end) {
+                const size_t to = next == runs.end() ? end : std::min(*next++, end);
+                const int other = kept.from && number_at(first) < kept.from;
+                if (other != bound)
+                    glBindVertexArray(vaos[n][other]), bound = other;
+                gpu_gles_work.batches++;
+                glDrawElements(GL_TRIANGLES, GLsizei(to - first), many ? GL_UNSIGNED_INT : GL_UNSIGNED_SHORT, reinterpret_cast<const void *>(first * (many ? 4 : 2)));
+                first = to;
+            }
         };
         draw_layers(solids, rest, fronts, target, ready_for, cover, draw,
             [&](const Batch &b, size_t first) {
@@ -1236,7 +1341,136 @@ struct GlBackend : FastGles {
         glDisable(GL_SCISSOR_TEST);
         glDepthMask(GL_TRUE);
         rest.clear(), solids.clear(), fronts.clear();
+        kept.others = loose.size(), kept.runs = runs.size();
+        kept.low = ~size_t(0), kept.high = 0;
+        loose.clear(), loose_places.clear();
         number = 0;
+        gpu_gles_times.draw += time.lap();
+    }
+
+    // ---- the corners ---------------------------------------------------------------
+    void forget_corners()
+    {
+        kept.corners.clear(), kept.places.clear();
+        kept.sent = kept.runs = kept.others = 0;
+        kept.low = ~size_t(0), kept.high = 0;
+        if (!++kept.round)
+            kept.round = 1;
+        kept.show = memory.show;
+        kept.from = kept.show ? Kept::LOOSE : 0;
+        kept.filling = true;
+    }
+    bool stay_corners() const { return kept.show && kept.show == memory.show && kept.runs <= Kept::MOST_RUNS && kept.others < Kept::MOST_LOOSE && !corners_full(); }
+    // Nothing waits, and something will.
+    void start_corners()
+    {
+        if (!stay_corners())
+            forget_corners();
+        else
+            kept.filling = memory.first;
+    }
+    bool corners_full() const { return kept.from + kept.corners.size() >= Kept::MOST; }
+
+    // Whether they are drawn now or not. Who comes next in the picture is told where they are.
+    size_t keep(const Vertex *made, int count)
+    {
+        const size_t first = kept.corners.size();
+        memcpy(kept.corners.more(size_t(count)), made, size_t(count) * sizeof(Vertex));
+        kept.places.more(size_t(count));
+        if (GpuMemo *memo = memory.place ? memory.place : pieces)
+            memo->round[piece] = kept.round, memo->first[piece] = uint32_t(first), memo->count[piece] = uint8_t(count);
+        return first;
+    }
+    Place *kept_ones(size_t first, int count)
+    {
+        kept.low = std::min(kept.low, first), kept.high = std::max(kept.high, first + size_t(count));
+        pile->numbers(uint32_t(kept.from + first), count);
+        return kept.places.at + first;
+    }
+    bool has_kept(const GpuMemo *memo, int count) const { return memo && memo->round[piece] == kept.round && memo->count[piece] == count; }
+    // Whether put() would keep them as new ones: then they can be made right there, by new_ones() and keep_new().
+    bool keeps_new(const GpuMemo *memo, int count) const { return !memory.check && (!kept.show || kept.filling) && !has_kept(memo, count); }
+    Vertex *new_ones(int count) { return kept.corners.more(size_t(count)); }
+    Place *keep_new(GpuMemo *memo, int count)
+    {
+        const size_t first = kept.corners.size() - size_t(count);
+        kept.places.more(size_t(count));
+        if (memo)
+            memo->round[piece] = kept.round, memo->first[piece] = uint32_t(first), memo->count[piece] = uint8_t(count);
+        gpu_gles_times.made += unsigned(count);
+        return kept_ones(first, count);
+    }
+    // Puts a primitive's corners into `pile`. Where they are is for the caller to say.
+    Place *put(const Vertex *made, int count)
+    {
+        GpuMemo *const memo = memory.place ? memory.place : pieces;
+        if (has_kept(memo, count) && !memcmp(kept.corners.at + memo->first[piece], made, size_t(count) * sizeof(Vertex))) {
+            gpu_gles_times.again += unsigned(count);
+            return kept_ones(memo->first[piece], count);
+        }
+        if (memo)
+            memo->round[piece] = 0;
+        gpu_gles_times.made += unsigned(count);
+        if (!kept.show || kept.filling || loose.size() >= Kept::MOST_LOOSE)
+            return kept_ones(keep(made, count), count);
+        pile->numbers(uint32_t(loose.size()), count);
+        memcpy(loose.more(size_t(count)), made, size_t(count) * sizeof(Vertex));
+        return loose_places.more(size_t(count));
+    }
+
+    void find_runs()
+    {
+        runs.clear();
+        if (!kept.from || !loose.size())
+            return;
+        bool was = number_at(0) < kept.from;
+        for (size_t i = 3, all = in_order(); i < all; i += 3)       // a triangle is of one kind
+            if (const bool is = number_at(i) < kept.from; is != was)
+                runs.push_back(i), was = is;
+        gpu_gles_times.runs += unsigned(runs.size());
+    }
+
+    // New storage each time for what is written, and buffers in turn: no driver has to wait for what is being drawn.
+    void send(unsigned n)
+    {
+        const size_t all = kept.corners.size();
+        if (all > kept.sent) {
+            kept_at = (kept_at + 1) % 3;
+            glBindBuffer(GL_ARRAY_BUFFER, kept_buffers[kept_at]);
+            if (kept.from) {            // the numbers before the first one belong to the loose ones: nothing is there
+                glBufferData(GL_ARRAY_BUFFER, GLsizeiptr((kept.from + all) * sizeof(Vertex)), nullptr, GL_STATIC_DRAW);
+                glBufferSubData(GL_ARRAY_BUFFER, GLintptr(kept.from * sizeof(Vertex)), GLsizeiptr(all * sizeof(Vertex)), kept.corners.at);
+            } else {
+                glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(all * sizeof(Vertex)), kept.corners.at, GL_STREAM_DRAW);
+            }
+            kept.sent = all;
+            gpu_gles_times.corners += unsigned(all * sizeof(Vertex));
+        }
+        if (loose.size()) {
+            glBindBuffer(GL_ARRAY_BUFFER, loose_buffers[n]);
+            glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(loose.size() * sizeof(Vertex)), loose.at, GL_STREAM_DRAW);
+            gpu_gles_times.corners += unsigned(loose.size() * sizeof(Vertex));
+        }
+        glBindVertexArray(vaos[n][0]);
+        if (looks_at[n] != int(kept_at)) {
+            glBindBuffer(GL_ARRAY_BUFFER, kept_buffers[kept_at]);
+            corners_from_here();
+            looks_at[n] = int(kept_at);
+        }
+        const size_t numbers = in_order() * (many ? 4 : 2);
+        glBufferData(GL_ELEMENT_ARRAY_BUFFER, GLsizeiptr(numbers), many ? static_cast<const void *>(large_order.data()) : order.data(), GL_STREAM_DRAW);
+        glBindBuffer(GL_ARRAY_BUFFER, streams[n]);
+        const size_t low = std::min(kept.low, kept.high), one = sizeof(Place);
+        if (!kept.from && !low) {
+            glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(kept.high * one), kept.places.at, GL_STREAM_DRAW);
+        } else {
+            glBufferData(GL_ARRAY_BUFFER, GLsizeiptr((kept.from + kept.high) * one), nullptr, GL_STREAM_DRAW);
+            if (loose.size())
+                glBufferSubData(GL_ARRAY_BUFFER, 0, GLsizeiptr(loose.size() * one), loose_places.at);
+            if (kept.high > low)
+                glBufferSubData(GL_ARRAY_BUFFER, GLintptr((kept.from + low) * one), GLsizeiptr((kept.high - low) * one), kept.places.at + low);
+        }
+        gpu_gles_times.places += unsigned((loose.size() + kept.high - low) * one), gpu_gles_times.numbers += unsigned(numbers);
     }
 
     // ---- the two sides --------------------------------------------------------------
@@ -1398,12 +1632,13 @@ struct GlBackend : FastGles {
             fronts.batches.push_back({s, fronts.order.size(), 0});
             fronts.is_open = true;
         }
-        memcpy(fronts.order.more(n), rest.order.at + front_from, n * sizeof(uint16_t));
+        memcpy(fronts.order.more(n), rest.order.at + front_from, n * sizeof *rest.order.at);
     }
 
     // Makes the batch ready for a primitive that may write the pixels of `area`; false if it can write none. exact: it has exact points
     bool begin(const GpuStyle &s, Box area, Look look, uint32_t haze = 0, bool solid = false, bool exact = false)
     {
+        going = -1;
         take_front();
         Box clip = clip_of(s);
         area = area.cut(clip);
@@ -1414,10 +1649,7 @@ struct GlBackend : FastGles {
         want.clip = clip;
         want.haze = haze;
         want.width = width, want.still = still;
-        if (width != 1) {               // from here on where it comes to
-            area.x0 = std::max(int(floorf(still + (float(area.x0) - still) * width)), 0);
-            area.x1 = std::min(int(ceilf(still + (float(area.x1) - still) * width)), VRAM_W);
-        }
+        area = squeezed(area);          // from here on where it comes to
         want.look = look;
         want.check = s.check_mask && have_snapshot();
         if (want.check)
@@ -1438,14 +1670,42 @@ struct GlBackend : FastGles {
                 overlaps = overlaps || b.meets(area);
         const bool deep = want.stage >= 0 && stages[want.stage].depth;
         want.solid = solid && deep && merge && (g_skip_hidden || g_true_depth);            // bit 15 is lost, as with all that is merged
-        // The depths last as long as the target does not change.
-        const auto elsewhere = [&](const Pile<Vertex, Batch> &p) {
-            return !p.batches.empty() && p.batches.back().state.stage != want.stage && (deep || (p.batches.back().state.stage >= 0 && stages[p.batches.back().state.stage].depth));
-        };
-        if (s.check_mask || rest.vertices.size() + solids.vertices.size() >= (exact ? MOST_EXACT : MOST_VERTICES) || number >= Depth::MOST || elsewhere(rest) || elsewhere(solids))
+        if (s.check_mask || no_room(want.stage))
             submit();
+        if (!rest.order.size() && !solids.order.size())
+            start_corners();
         if (want.check)
             take_snapshot(area);
+        open(want, s, look, solid, exact, overlaps);
+        pending = want.stage < 0 ? area : Box{0, 0, 0, 0};      // a stage is marked as a whole
+        if (want.kind == SUB_TEXTURED && !want.solid)
+            boxes.push_back(area);
+        way_now = want, asked_now = solid;
+        return true;
+    }
+
+    Box squeezed(Box area) const
+    {
+        if (width != 1) {
+            area.x0 = std::max(int(floorf(still + (float(area.x0) - still) * width)), 0);
+            area.x1 = std::min(int(ceilf(still + (float(area.x1) - still) * width)), VRAM_W);
+        }
+        return area;
+    }
+    // Whether what waits has to be drawn before something for this target can wait, too. The depths last as long as the target does not change.
+    bool no_room(int stage) const
+    {
+        const bool deep = stage >= 0 && stages[stage].depth;
+        const auto elsewhere = [&](const Waiting &p) {
+            return !p.batches.empty() && p.batches.back().state.stage != stage && (deep || (p.batches.back().state.stage >= 0 && stages[p.batches.back().state.stage].depth));
+        };
+        return corners_full() || kept.show != memory.show || number >= Depth::MOST || elsewhere(rest) || elsewhere(solids);
+    }
+
+    // The batch for a primitive, an open one or a new one. want.solid may become false.
+    void open(State &want, const GpuStyle &s, Look look, bool solid, bool exact, bool overlaps)
+    {
+        const bool deep = want.stage >= 0 && stages[want.stage].depth;
         real = false;
         if (deep)
             want.solid = into_layer(s, exact, want.solid, want.clip, want.width, want.still, solids, rest, fronts, [&] { close(), solids.close(), fronts.close(); });
@@ -1454,14 +1714,13 @@ struct GlBackend : FastGles {
             number++;
         depth_now = deep ? depth_without(s.sky, want.solid) : 0;
         front_open = real && !s.semi && !want.solid, front_look = solid ? ANY : look, front_from = rest.order.size();
-        pending = want.stage < 0 ? area : Box{0, 0, 0, 0};      // a stage is marked as a whole
         if (want.solid) {
             if (!solids.is_open || !want.like(solids.batches.back().state) || solids.batches.back().state.look != want.look || !join_haze(solids.batches.back().state.haze, want.haze)) {
                 solids.close();
                 solids.batches.push_back({want, solids.order.size(), 0});
                 solids.is_open = true;
             }
-            return true;
+            return;
         }
         if (!rest.is_open || overlaps || !want.like(rest.batches.back().state) || !join_look(rest.batches.back().state.look, want.look) ||
             !join(rest.batches.back().state.kind, want.kind) || !join_haze(rest.batches.back().state.haze, want.haze)) {
@@ -1469,13 +1728,161 @@ struct GlBackend : FastGles {
             rest.batches.push_back({want, rest.order.size(), 0});
             rest.is_open = true;
         }
-        if (want.kind == SUB_TEXTURED)
-            boxes.push_back(area);
-        return true;
+    }
+
+    // ---- shown again, all at once ---------------------------------------------------
+    bool quick() const override { return hidden.on && g_true_depth && merge && readies && !no_stages; }
+
+    bool era_holds() const { return era && era_round == kept.round && era_news == news && era_moves == moves && era_merge == merge; }
+    // Notes how the part of a polygon went that has just been put, if it goes the same way wherever it is. Of what is seen through only the depths
+    // change with the place, see slack_of().
+    void note_plan(const GpuStyle &s, int count)
+    {
+        GpuPlan *const plan = memory.plan;
+        const GpuMemo *const memo = memory.place ? memory.place : pieces;
+        if (!plan || s.set_mask || s.check_mask || s.flat || !quick() || !in_view() || !has_kept(memo, count) || way_now.kind == SUB_TEXTURED ||
+            way_now.stage < 0 || !stages[way_now.stage].depth || !holds(stages[way_now.stage].area, squeezed(way_now.clip)))
+            return;
+        if (!era_holds()) {
+            if (!++era)
+                era = 1;
+            era_round = kept.round, era_news = news, era_moves = moves, era_merge = merge;
+            all_ways.clear();
+        }
+        const auto alike = [&](const Way &w) {
+            return w.want.like(way_now) && w.want.kind == way_now.kind && w.want.look == way_now.look && w.want.haze == way_now.haze && w.want.solid == way_now.solid &&
+                   w.asked == asked_now && w.style.sky == s.sky && (w.style.page_y < 256) == (s.page_y < 256) &&
+                   w.style.semi == s.semi && (!s.semi || (w.style.blend == s.blend && w.style.textured == s.textured && w.style.glow == s.glow));
+        };
+        size_t n = all_ways.size();
+        while (n > 0 && !alike(all_ways[n - 1]))
+            n--;
+        if (!n) {
+            if (all_ways.size() >= 1000)
+                return;
+            all_ways.push_back({way_now, s, asked_now});
+            n = all_ways.size();
+        }
+        going = int(n) - 1;
+        note_way(plan, memo, going, count);
+    }
+    void note_way(GpuPlan *plan, const GpuMemo *memo, int way, int count) const
+    {
+        if (plan->era != era)
+            plan->count[0] = plan->count[1] = 0;        // a first triangle of before
+        plan->era = era;
+        plan->parts = pieces ? 2 : 1;
+        plan->first[piece] = memo->first[piece], plan->state[piece] = uint16_t(way), plan->count[piece] = uint8_t(count);
+    }
+
+    // The way that begin() would find for a polygon with exact points of which some is to be seen, if there has been one like it and nothing is to
+    // be drawn before it; else -1. The same is asked as in note_plan(), only that these are what begin() is given and not what it has made of it.
+    int way_for(const GpuStyle &s, const Box &clip, Look look, uint32_t haze, bool solid)
+    {
+        if (memory.check || s.set_mask || s.check_mask || s.flat || !quick() || !era_holds() || kept.show != memory.show || corners_full())
+            return -1;
+        const Kind kind = kind_in_part(s, merge);
+        const auto alike = [&](const Way &w) {
+            return w.want.look == look && w.want.haze == haze && w.asked == solid && w.want.kind == kind && w.style.semi == s.semi && w.style.sky == s.sky &&
+                   (w.style.page_y < 256) == (s.page_y < 256) &&
+                   (!s.semi || (w.style.blend == s.blend && w.style.textured == s.textured && w.style.glow == s.glow)) &&
+                   same(w.want.clip, clip) && w.want.width == width && w.want.still == still;
+        };
+        if (going >= 0 && alike(all_ways[size_t(going)]))
+            return going;
+        for (size_t n = all_ways.size(); n-- > 0;)
+            if (alike(all_ways[n]) && goes_on(all_ways[n]))
+                return int(n);
+        return -1;
+    }
+    // In place of begin(), after depths_of()
+    void go(const GpuStyle &s, int way, bool solid)
+    {
+        gpu_gles_times.went_on++;
+        if (way == going) {
+            if (s.semi)
+                slack_of(s);
+            return;
+        }
+        take_front();
+        if (!rest.order.size() && !solids.order.size())
+            start_corners();
+        State want = all_ways[size_t(way)].want;
+        open(want, s, want.look, solid, true, false);
+        pending = Box{0, 0, 0, 0};
+        going = way;
+    }
+
+    // Whether open() can go on there with nothing to be drawn or found out before
+    bool goes_on(const Way &w)
+    {
+        const State &s = w.want;
+        const Box to = squeezed(s.clip);
+        for (int i = 0; i <= s.stage; i++)
+            if ((stages[i].live && holds(stages[i].area, to)) != (i == s.stage))
+                return false;
+        return s.width == width && s.still == still && stages[s.stage].depth && !no_room(s.stage) && (rest.order.size() || solids.order.size() || stay_corners());
+    }
+
+    int again(const GpuHow *how, const GpuCorners *at, const GpuPlan *plans, int from, int to) override
+    {
+        if (!quick() || !era_holds() || kept.show != memory.show)
+            return from;
+        going = -1;
+        const bool narrow = !smooth_fbo && width == 1;
+        const float large = float(scale);
+        int open_way = -1, i = from;
+        for (; i < to; i++) {
+            if (how[i] == HOW_HIDDEN) {
+                memory.hidden++;
+                continue;
+            }
+            const GpuPlan &p = plans[i];
+            if (how[i] != HOW_SHOWN || p.era != era || !p.whole())
+                break;
+            bool can = true;
+            for (int k = 0; k < p.parts; k++)
+                can = can && (p.state[k] == open_way || goes_on(all_ways[p.state[k]]));
+            if (!can)
+                break;
+            memory.quick++;
+            for (int k = 0; k < p.parts; k++) {
+                const float *const x = at[i].x + k, *const y = at[i].y + k, *const z = at[i].z + k;
+                const int count = p.count[k];
+                if (narrow) {
+                    float x0 = x[0], y0 = y[0], x1 = x0, y1 = y0;
+                    for (int c = 1; c < count; c++)
+                        x0 = std::min(x0, x[c]), x1 = std::max(x1, x[c]), y0 = std::min(y0, y[c]), y1 = std::max(y1, y[c]);
+                    if (between_pixels(x0 * large, y0 * large, x1 * large, y1 * large))
+                        continue;
+                }
+                const Way &w = all_ways[p.state[k]];
+                if (w.style.semi)
+                    depths_of(x, y, z, count);
+                if (p.state[k] != open_way) {
+                    open_way = p.state[k];
+                    take_front();
+                    if (!rest.order.size() && !solids.order.size())
+                        start_corners();
+                    State want = w.want;
+                    open(want, w.style, want.look, w.asked, true, false);
+                    pending = Box{0, 0, 0, 0};
+                } else if (w.style.semi) {
+                    slack_of(w.style);
+                }
+                gpu_gles_times.again += unsigned(count);
+                Place *const places = kept_ones(p.first[k], count);
+                for (int c = 0; c < count; c++)
+                    places[c] = {{x[c] * large, y[c] * large, z[c] / 65536.0f, depth_of(z[c])}};
+                for (int c = 1; w.style.glow && c < count; c++)
+                    places[c].at[3] = depth_out(z[c]);
+            }
+        }
+        return i;
     }
 
     float width = 1, still = 0;
-    void squeeze(float w, float s) override { width = w, still = s; }
+    void squeeze(float w, float s) override { width = w, still = s, going = -1; }
 
     void end(const GpuStyle &s)
     {
@@ -1507,7 +1914,7 @@ struct GlBackend : FastGles {
         Vertex o = {};
         o.c0[3] = uint8_t((s.textured ? F_TEXTURED : 0) | (s.raw_texture ? F_RAW : 0) | (s.semi ? F_SEMI : 0) | (s.dither ? F_DITHER : 0) |
                           (s.set_mask ? F_SET_MASK : 0));
-        o.c1[3] = uint8_t(s.depth | (s.sharp ? M_SHARP : 0) | (s.holes ? M_HOLES : 0));
+        o.c1[3] = uint8_t(s.depth | (s.sharp ? M_SHARP : 0) | (s.holes ? M_HOLES : 0) | (s.glow ? M_GLOW : 0));
         o.c2[3] = s.blend;
         o.p2clut[2] = int16_t(s.clut_x);
         o.p2clut[3] = int16_t(s.clut_y);
@@ -1525,11 +1932,11 @@ struct GlBackend : FastGles {
     // Corners of the same colours, texels and all else, for the shader to work out what is inside
     void corners(const Vertex &model, int count, const float *x, const float *y)
     {
-        Vertex *to = pile->polygon(count);
-        for (int i = 0; i < count; i++) {
-            to[i] = model;
-            to[i].pos[0] = x[i], to[i].pos[1] = y[i], to[i].pos[2] = 1, to[i].pos[3] = depth_now;
-        }
+        Vertex made[4];
+        std::fill_n(made, count, model);
+        Place *to = put(made, count);
+        for (int i = 0; i < count; i++)
+            to[i] = {{x[i], y[i], 1, depth_now}};
     }
 
     void upright(const Vertex &model, float x0, float y0, float x1, float y1)
@@ -1538,7 +1945,8 @@ struct GlBackend : FastGles {
         corners(model, 4, x, y);
     }
 
-    void exact_polygon(const GpuStyle &s, const GpuVertex *v, int count)
+    // texels: GpuTexels(v), if the caller has them
+    void exact_polygon(const GpuStyle &s, const GpuVertex *v, int count, const GpuTexels *texels = nullptr)
     {
         float x0 = v[0].exact.x, y0 = v[0].exact.y, x1 = x0, y1 = y0;
         for (int i = 1; i < count; i++) {
@@ -1547,46 +1955,139 @@ struct GlBackend : FastGles {
         }
         const Box box = {int(floorf(x0)), int(floorf(y0)), int(ceilf(x1)) + 1, int(ceilf(y1)) + 1};
         const float large = float(scale);
-        if (!box.meets(clip_of(s)) || (!smooth_fbo && width == 1 && between_pixels(x0 * large, y0 * large, x1 * large, y1 * large)))
+        const Box clip = clip_of(s);
+        memory.asked++;
+        if (memory.expect)
+            compare_places(v, count, piece);
+        const bool seen = box.meets(clip) && (smooth_fbo || width != 1 || !between_pixels(x0 * large, y0 * large, x1 * large, y1 * large));
+        if (!seen) {
+            // It may come into the picture while that is shown again: then its corners are there already.
+            constexpr int ASIDE = 20, ABOVE = 8;
+            if (!memory.first || !memory.place || !kept.show || kept.show != memory.show || corners_full() || s.check_mask || !box.meets({clip.x0 - ASIDE, clip.y0 - ABOVE, clip.x1 + ASIDE, clip.y1 + ABOVE}))
+                return;
+        }
+        Vertex m;
+        bool solid;
+        Look look = READY;
+        bool plain = !s.textured;           // nothing about its texture has to be found out again
+        const bool held = remembers(), known = held && !memory.check;
+        if (known) {
+            memcpy(&m, memory.place->model, sizeof m);
+            solid = hidden.on && memory.place->solid;
+            plain = true;
+            memory.known++;
+        } else {
+            const GpuTexels shown = texels ? *texels : GpuTexels(v, s.flat);
+            const Sought piece_of = sought(s, shown);
+            if (const Found *before = find(piece_of)) {
+                memcpy(&m, before->model, sizeof m);
+                solid = hidden.on && before->solid;
+                plain = true;
+                if (memory.place)
+                    remember_now(&m, sizeof m, before->semi, solid);
+            } else {
+                const Ready *ready = s.textured && readies && !s.check_mask ? make_ready(s, shown) : nullptr;
+                plain = plain || (ready && !ready->partly);
+                if (s.textured && !ready) {
+                    if (!seen)
+                        return;
+                    clean_texture(s, shown.u0, shown.v0, shown.u1, shown.v1);
+                }
+                const bool semi = s.semi && !(ready && !ready->all15 && !ready->some15);        // only texels with bit 15 are semi-transparent
+                solid = hidden.on && s.textured && !semi && !s.set_mask && !s.check_mask && !s.sharp && bool(ready) == bool(readies) && all_drawn(s, shown);
+                m = common_vertex(s);
+                if (ready) {
+                    m.p01[2] = int16_t(ready->x - ready->u0), m.p01[3] = int16_t(ready->y - ready->v0);
+                    m.p2clut[2] = int16_t(ready->u1 - ready->u0 + 1), m.p2clut[3] = ready->all15 ? 1 : ready->some15 ? 2 : 0;
+                } else {
+                    look = s.textured || s.check_mask ? look_of(s) : ANY;
+                }
+                m.c0[3] |= F_EXACT;
+                m.uv01[2] = uint8_t(shown.u0), m.uv01[3] = uint8_t(shown.v0);
+                m.uv2page[0] = uint8_t(shown.u1), m.uv2page[1] = uint8_t(shown.v1);
+                if (ready && !ready->partly)
+                    found_out(piece_of, &m, sizeof m, semi, solid);
+                if (ready && !ready->partly && memory.place && !memory.check) {
+                    remember_now(&m, sizeof m, semi, solid);
+                } else if (ready && !ready->partly && memory.place) {
+                    GpuMemo now;
+                    now.there = true, now.semi = semi, now.solid = solid, now.news = news, now.moves = moves;
+                    static_assert(sizeof m <= sizeof now.model, "");
+                    memset(now.model, 0, sizeof now.model);
+                    memcpy(now.model, &m, sizeof m);
+                    remember(now);
+                } else if (memory.check && remembers()) {
+                    mistaken("its texture is not ready");
+                }
+            }
+        }
+        Vertex made[4];
+        const auto make = [&](Vertex *into) {
+            for (int i = 0; i < count; i++) {
+                m.c0[0] = v[i].r, m.c0[1] = v[i].g, m.c0[2] = v[i].b;
+                m.uv01[0] = v[i].u, m.uv01[1] = v[i].v;
+                m.haze[0] = v[i].haze;
+                m.p01[0] = v[i].exact.u, m.p01[1] = v[i].exact.v;
+                into[i] = m;
+            }
+        };
+        if (!seen) {
+            make(made);
+            keep(made, count);
             return;
-        const GpuTexels shown(v, s.flat);
-        const Ready *ready = s.textured && readies && !s.check_mask ? make_ready(s, shown) : nullptr;
-        if (s.textured && !ready)
-            clean_texture(s, shown.u0, shown.v0, shown.u1, shown.v1);
-        const bool semi = s.semi && !(ready && !ready->all15 && !ready->some15);        // only texels with bit 15 are semi-transparent
-        const bool solid = hidden.on && s.textured && !semi && !s.set_mask && !s.check_mask && !s.sharp && bool(ready) == bool(readies) && all_drawn(s, shown);
+        }
         depths_of(v, count);
-        if (!begin(s, box, ready ? READY : s.textured || s.check_mask ? look_of(s) : ANY, better.haze ? haze_of(s, v, count) : 0, solid, true))
+        const uint32_t haze = better.haze ? haze_of(s, v, count) : 0;
+        const int way = plain ? way_for(s, clip, look, haze, solid) : -1;
+        gpu_gles_times.alone++;
+        if (way >= 0)
+            go(s, way, solid);
+        else if (!begin(s, box, look, haze, solid, true))
             return;
-        Vertex m = common_vertex(s);
-        if (ready) {
-            m.p01[2] = int16_t(ready->x - ready->u0), m.p01[3] = int16_t(ready->y - ready->v0);
-            m.p2clut[2] = int16_t(ready->u1 - ready->u0 + 1), m.p2clut[3] = ready->all15 ? 1 : ready->some15 ? 2 : 0;
+        GpuMemo *const memo = memory.place ? memory.place : pieces;
+        Place *to;
+        if (known && has_kept(memory.place, count)) {       // all of them but the places are what they were
+            gpu_gles_times.again += unsigned(count);
+            to = kept_ones(memory.place->first[piece], count);
+        } else if (keeps_new(memo, count)) {
+            make(new_ones(count));
+            to = keep_new(memo, count);
+        } else {
+            make(made);
+            if (held && memory.check && has_kept(memory.place, count) && memcmp(kept.corners.at + memory.place->first[piece], made, size_t(count) * sizeof(Vertex)))
+                mistaken("its corners");
+            to = put(made, count);
         }
-        m.c0[3] |= F_EXACT;
-        m.uv01[2] = uint8_t(shown.u0), m.uv01[3] = uint8_t(shown.v0);
-        m.uv2page[0] = uint8_t(shown.u1), m.uv2page[1] = uint8_t(shown.v1);
-        Vertex *to = pile->polygon(count);
-        for (int i = 0; i < count; i++) {
-            m.c0[0] = v[i].r, m.c0[1] = v[i].g, m.c0[2] = v[i].b;
-            m.uv01[0] = v[i].u, m.uv01[1] = v[i].v;
-            m.haze[0] = v[i].haze;
-            m.p01[0] = v[i].exact.u, m.p01[1] = v[i].exact.v;
-            m.pos[0] = v[i].exact.x * large, m.pos[1] = v[i].exact.y * large;
-            // The same for every triangle that has this vertex: else GL may round its place differently in two of them and leave a hole.
-            m.pos[2] = v[i].exact.z / 65536.0f, m.pos[3] = depth_of(v[i].exact.z);
-            to[i] = m;
+        // The same for every triangle that has this vertex: else GL may round its place differently in two of them and leave a hole.
+        for (int i = 0; i < count; i++)
+            to[i] = {{v[i].exact.x * large, v[i].exact.y * large, v[i].exact.z / 65536.0f, depth_of(v[i].exact.z)}};
+        for (int i = 1; s.glow && i < count; i++)
+            to[i].at[3] = depth_out(v[i].exact.z);
+        memory.drew++;
+        if (way >= 0) {                                     // there is nothing for end() to do, see goes_on()
+            if (memory.plan && has_kept(memo, count))
+                note_way(memory.plan, memo, way, count);
+            return;
         }
+        if (plain)
+            note_plan(s, count);
         end(s);
     }
 
     void quad(const GpuStyle &s, const GpuVertex v[4]) override
     {
+        if (v[0].exact.z > 0 && !memory.check && remembers())       // only one that was drawn in one piece is remembered
+            return exact_polygon(s, v, 4);
         const GpuTexels shown(v, s.flat), other(v + 1, s.flat);
         if (v[0].exact.z > 0 && !s.check_mask && shown.u0 == other.u0 && shown.v0 == other.v0 && shown.u1 == other.u1 && shown.v1 == other.v1)
-            return exact_polygon(s, v, 4);
+            return exact_polygon(s, v, 4, &shown);
+        if (memory.check && remembers())
+            mistaken("it is in two pieces");
+        pieces = memory.place, memory.place = nullptr;
         triangle(s, v);
+        piece = 1;
         triangle(s, v + 1);
+        pieces = nullptr, piece = 0;
     }
 
     void triangle(const GpuStyle &s, const GpuVertex in[3]) override
@@ -1931,6 +2432,10 @@ struct GlBackend : FastGles {
             enlarged.enlarge(d.rgb24 ? 248.0f / 255 : 1, corners);     // the shader for the window takes 31 * 8 for white
         }
         glBindFramebuffer(GL_FRAMEBUFFER, 0);
+        if (gpu_gles_before_draws)
+            gpu_gles_before_draws();
+        Lap time;
+        const double worked = gpu_gles_thread_ms();
         glViewport(0, 0, window_w, window_h);
         glClearColor(0, 0, 0, 1);
         glClear(GL_COLOR_BUFFER_BIT);
@@ -1959,6 +2464,8 @@ struct GlBackend : FastGles {
         plate.draw(window_w, window_h, corners);
         // once a picture is often enough: asking costs time
         gl_ok("in a picture");
+        const double last = time.lap();
+        gpu_gles_times.last += last, gpu_gles_times.waited = last - (gpu_gles_thread_ms() - worked);
     }
 };
 

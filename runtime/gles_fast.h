@@ -77,14 +77,9 @@ template <class T> struct Row {
     }
 };
 
-// Numbers of 16 bits say which vertices make a triangle. What waits is drawn once there are this many vertices: a single primitive may still add
-// 32768, a rectangle of 1024 x 512 in pieces of 8 x 8.
-constexpr size_t MOST_VERTICES = 30000;
-constexpr size_t MOST_EXACT = 56000;    // if the next one has exact points: that has a few corners only
-
-template <class Vertex, class Batch> struct Pile {
-    Row<Vertex> vertices;
-    Row<uint16_t> order;
+// The numbers of the vertices that make the triangles; the vertices are elsewhere
+template <class Batch> struct Pile {
+    Row<uint32_t> order;
     std::vector<Batch> batches;         // the last one is open if is_open; first and count are of `order`
     bool is_open = false;
 
@@ -96,18 +91,16 @@ template <class Vertex, class Batch> struct Pile {
     }
     void clear()
     {
-        vertices.clear(), order.clear(), batches.clear();
+        order.clear(), batches.clear();
         is_open = false;
     }
-    // A polygon of 3 corners or 4, the second triangle being 1 2 3
-    Vertex *polygon(int corners)
+    // A polygon of 3 corners or 4, the second triangle being 1 2 3; n: the first one's number
+    void numbers(uint32_t n, int corners)
     {
-        const uint16_t n = uint16_t(vertices.size());
-        uint16_t *o = order.more(corners == 4 ? 6 : 3);
-        o[0] = n, o[1] = uint16_t(n + 1), o[2] = uint16_t(n + 2);
+        uint32_t *o = order.more(corners == 4 ? 6 : 3);
+        o[0] = n, o[1] = n + 1, o[2] = n + 2;
         if (corners == 4)
-            o[3] = uint16_t(n + 1), o[4] = uint16_t(n + 2), o[5] = uint16_t(n + 3);
-        return vertices.more(size_t(corners));
+            o[3] = n + 1, o[4] = n + 2, o[5] = n + 3;
     }
 };
 
@@ -123,23 +116,24 @@ struct Layer {
     Box clip = {0, 0, 0, 0};                    // what a view is known by
     float width = 1, still = 0;
     size_t solids = 0, rest = 0, fronts = 0;    // where its batches begin
+    bool resumes = false;                       // the first one: its view has been drawn in part, and the depths of that are still there
 };
 
 // The numbers of all for one buffer: the solid ones, those of the first layer without true depth turned round, from the last to the first; the
-// others, whose vertices come after theirs; and those of the others that are not seen through.
-template <class P> void order_of(const P &solids, size_t turned, const P &rest, const P &fronts, std::vector<uint16_t> &to)
+// others; and those of the others that are not seen through. To: 16 bits, if that is enough, or 32
+template <class P, class To> void order_of(const P &solids, size_t turned, const P &rest, const P &fronts, std::vector<To> &to)
 {
     const size_t n = solids.order.size(), m = rest.order.size(), f = fronts.order.size();
     to.resize(n + m + f);
     for (size_t i = 0; i < turned; i += 3)
         for (size_t k = 0; k < 3; k++)
-            to[turned - 3 - i + k] = solids.order.at[i + k];
-    std::copy(solids.order.at + turned, solids.order.at + n, to.begin() + std::ptrdiff_t(turned));
-    const uint16_t after = uint16_t(solids.vertices.size());
+            to[turned - 3 - i + k] = To(solids.order.at[i + k]);
+    for (size_t i = turned; i < n; i++)
+        to[i] = To(solids.order.at[i]);
     for (size_t i = 0; i < m; i++)
-        to[n + i] = uint16_t(rest.order.at[i] + after);
+        to[n + i] = To(rest.order.at[i]);
     for (size_t i = 0; i < f; i++)
-        to[n + m + i] = uint16_t(fronts.order.at[i] + after);
+        to[n + m + i] = To(fronts.order.at[i]);
 }
 
 // ---- what is hidden -----------------------------------------------------------------
@@ -292,12 +286,13 @@ struct Depth {
         return gl_ok("trying depths") && good;
     }
 
-    // Before the solid ones. The chip need not fetch depths that are cleared, nor colours.
-    static void begin(bool colour)
+    // Before the solid ones. The chip need not fetch depths that are cleared, nor colours. depths: false if those that are there are wanted
+    static void begin(bool colour, bool depths = true)
     {
         glDepthMask(GL_TRUE);
         glClearDepthf(0);
-        glClear(GL_DEPTH_BUFFER_BIT | (colour ? GL_COLOR_BUFFER_BIT : 0));
+        if (colour || depths)
+            glClear((depths ? GL_DEPTH_BUFFER_BIT : 0) | (colour ? GL_COLOR_BUFFER_BIT : 0));
         glEnable(GL_DEPTH_TEST);
         glDepthFunc(GL_GREATER);
     }
@@ -365,6 +360,7 @@ struct FastGles : GlesBackend {
     Cells drawn;                        // here something was drawn that vram has not
     uint32_t version[VRAM_H] = {};      // of a line of vram
     uint32_t news = 1;                  // goes up when vram has something new, or `drawn` has
+    uint32_t moves = 1;                 // goes up when a ready texture gets another place
     float step = 8.0f / 255;            // of 31, in the picture
 
     Multisample several;                // how to draw with several samples a pixel
@@ -376,8 +372,11 @@ struct FastGles : GlesBackend {
     float least_now = 0, most_now = 0;  // its depths, see depths_of()
     float reach_now = 0;                // and how large it is, in the same units
     Depth::Slack slack_now = Depth::NONE;
+    Depth::Slack slack_out = Depth::NONE;       // of the outer corners of a glow
     int parts = 0;                      // of the last view
     bool parted = false;                // the next solid one is to begin another
+    bool halfway = false;               // submit() is called in the middle of a view, only because there is no room: its depths are not thrown away
+    Layer left;                         // and that view, for what comes next; else not `real`
     static constexpr int MOST_PARTS = 40, MOST_SMOKY = 16;
     GLuint cover_program = 0;
     GLint cover_squeeze = -1;
@@ -397,8 +396,11 @@ struct FastGles : GlesBackend {
     virtual void whole_drawn(const Box &b) = 0;                 // the picture is the newer side in all of it now
     virtual bool fetch(const Box &b, bool texels) = 0;          // vram is to have the newest there; false if it cannot. texels: else a CLUT
 
+    bool glows() const override { return true; }
+
     // As gl_Position.z / w of a corner of it; z as in Exact
     float depth_of(float z) const { return real ? hidden.real(z, slack_now) : depth_now; }
+    float depth_out(float z) const { return real ? hidden.real(z, slack_out) : depth_now; }     // the same of an outer corner of a glow
 
     // Before begin(), of what has exact points
     void depths_of(const GpuVertex *v, int count)
@@ -411,12 +413,39 @@ struct FastGles : GlesBackend {
             across = std::max(across, std::max(std::fabs(v[i].exact.x - v[0].exact.x), std::fabs(v[i].exact.y - v[0].exact.y)));
         reach_now = across * least_now / 256;       // 256: about what the game's lens is, in pixels
     }
+    void depths_of(const float *x, const float *y, const float *z, int count)      // the same
+    {
+        least_now = most_now = z[0];
+        float across = 0;
+        for (int i = 1; i < count; i++) {
+            least_now = std::min(least_now, z[i]), most_now = std::max(most_now, z[i]);
+            across = std::max(across, std::max(std::fabs(x[i] - x[0]), std::fabs(y[i] - y[0])));
+        }
+        reach_now = across * least_now / 256;
+    }
+    // After depths_of() and with the layer open: for what is seen through that is another for each polygon
+    void slack_of(const GpuStyle &s)
+    {
+        slack_now = Depth::slack(s, least_now, most_now);
+        // A street lamp's glow is as large as a house, and stands beside a wall. The farther out the more: these are the shares that its parts have
+        // when it is made of rings.
+        if (s.glow)
+            slack_out = slack_now, slack_now.most = std::max(slack_now.most, reach_now * 0.1f), slack_out.most = std::max(slack_out.most, reach_now * 0.4f);
+        else if (s.semi && !s.textured)
+            slack_now.most = std::max(slack_now.most, reach_now);
+        parted |= real && Depth::wide(s, least_now, most_now) && parts < (s.blend == 2 ? MOST_PARTS : MOST_SMOKY);
+    }
 
     // The layer for a primitive that is to be drawn into a target with depths; close_all() is asked to close the batches if a new one begins.
     // solid: it may go with the solid ones. Returns whether it is to.
     template <class P, class C> bool into_layer(const GpuStyle &s, bool exact, bool solid, const Box &clip, float width, float still, const P &solids, const P &rest, const P &fronts, C close_all)
     {
         const bool view = exact && !s.flat && g_true_depth;
+        if (layers.empty() && left.real) {
+            layers.push_back({true, false, left.clip, left.width, left.still, 0, 0, 0, true});
+            parts = 0, parted = false;
+        }
+        left.real = false;
         const bool same = !layers.empty() && layers.back().real && !memcmp(&layers.back().clip, &clip, sizeof clip) && layers.back().width == width && layers.back().still == still;
         if (layers.empty() || (view && !same)) {
             close_all();
@@ -433,10 +462,7 @@ struct FastGles : GlesBackend {
             layers.push_back({true, true, clip, width, still, solids.batches.size(), rest.batches.size(), fronts.batches.size()});
             parts++, parted = false;
         }
-        slack_now = Depth::slack(s, least_now, most_now);
-        if (s.semi && !s.textured)
-            slack_now.most = std::max(slack_now.most, reach_now);       // a street lamp's glow is as large as a house, and stands beside a wall
-        parted |= real && Depth::wide(s, least_now, most_now) && parts < (s.blend == 2 ? MOST_PARTS : MOST_SMOKY);
+        slack_of(s);
         return solid;
     }
     bool in_view() const { return !layers.empty() && layers.back().real; }
@@ -564,7 +590,7 @@ struct FastGles : GlesBackend {
         if (s.fresh)
             glClearColor(s.colour[0], s.colour[1], s.colour[2], s.colour[3]);
         if (s.depth)
-            Depth::begin(s.fresh);
+            Depth::begin(s.fresh, s.fresh || layers.empty() || !layers[0].resumes);
         else if (s.fresh)
             glClear(GL_COLOR_BUFFER_BIT);
         s.fresh = false;
@@ -574,7 +600,8 @@ struct FastGles : GlesBackend {
         if (!s.depth)
             return;
         glDisable(GL_DEPTH_TEST);
-        hidden.leave();
+        if (!halfway)
+            hidden.leave();
     }
     // For what is filled and nothing is drawn in
     void settle(Stage &s)
@@ -756,8 +783,92 @@ struct FastGles : GlesBackend {
     std::vector<uint32_t> pixels;
     std::vector<uint8_t> with15;
 
+    // Whether what is remembered of the polygon still holds: nothing that make_ready() and all_drawn() look at has changed.
+    bool remembers() const { return memory.place && memory.place->there && memory.place->news == news && memory.place->moves == moves && readies; }
+    // now: as it was found out just now
+    void remember(const GpuMemo &now)
+    {
+        if (!memory.place)
+            return;
+        if (memory.check && remembers()) {
+            const GpuMemo &was = *memory.place;
+            memory.checked++;
+            if (was.semi != now.semi || was.solid != now.solid || memcmp(was.model, now.model, sizeof now.model))
+                mistaken("something else");
+        }
+        GpuMemo &to = *memory.place;
+        to.there = now.there, to.semi = now.semi, to.solid = now.solid, to.news = now.news, to.moves = now.moves;
+        memcpy(to.model, now.model, sizeof to.model);       // where its corners are has not changed
+    }
+    // The same when nothing is to be compared
+    void remember_now(const void *model, size_t bytes, bool semi, bool solid)
+    {
+        GpuMemo &to = *memory.place;
+        to.there = true, to.semi = semi, to.solid = solid, to.news = news, to.moves = moves;
+        memcpy(to.model, model, bytes);
+        memset(to.model + bytes, 0, sizeof to.model - bytes);
+    }
+    void mistaken(const char *what) override
+    {
+        if (memory.wrong++ < 5)
+            port_log("gpu_gles: a polygon is not as it was remembered: %s", what);
+    }
+    // The places that a polygon was moved to by hand and all at once may differ by what the chip cannot tell. first: the number of its first corner
+    void compare_places(const GpuVertex *v, int count, int first)
+    {
+        for (int i = 0; i < count; i++) {
+            const Exact &e = v[i].exact;
+            const float x = memory.expect->x[first + i], y = memory.expect->y[first + i], z = memory.expect->z[first + i];
+            const float far = std::max(std::fabs(e.x), std::fabs(e.y));
+            if (!(std::fabs(e.x - x) <= 0.001f + far * 1e-6f) || !(std::fabs(e.y - y) <= 0.001f + far * 1e-6f) || !(std::fabs(e.z - z) <= e.z * 1e-5f))
+                return mistaken("its place");
+        }
+    }
+
+    // What was found out about the texture of a polygon whose texture is ready: many of a picture show the same piece of it in the same way.
+    struct Found {
+        uint64_t key = 0;       // look_key(), 0: none
+        uint32_t part = 0, news = 0, moves = 0;
+        uint16_t style = 0;     // what else the model depends on
+        bool semi = false, solid = false;
+        alignas(4) uint8_t model[sizeof GpuMemo::model] = {};       // as there
+    };
+    static constexpr size_t FOUND = 1024;       // a power of 2
+    std::vector<Found> found = std::vector<Found>(FOUND);
+    struct Sought {
+        uint64_t key;           // 0: it is not to be looked for, and not to be put there
+        uint32_t part;
+        uint16_t style;
+        Found *at;
+    };
+    Sought sought(const GpuStyle &s, const GpuTexels &t)
+    {
+        if (!s.textured || !readies || memory.check || s.flat || s.set_mask || s.check_mask || ((t.u0 | t.v0 | t.u1 | t.v1) & ~255))
+            return {0, 0, 0, nullptr};
+        const uint64_t key = look_key(s);
+        const uint32_t part = uint32_t(t.u0) | uint32_t(t.v0) << 8 | uint32_t(t.u1) << 16 | uint32_t(t.v1) << 24;
+        gpu_gles_times.looked++;
+        return {key, part, uint16_t(s.raw_texture | s.semi << 1 | s.dither << 2 | s.sharp << 3 | s.holes << 4 | s.blend << 5),
+                &found[size_t(((key ^ key >> 31) * 0x9E3779B97F4A7C15ull ^ uint64_t(part) * 0xD6E8FEB86659FD93ull) >> 48) & (FOUND - 1)]};
+    }
+    const Found *find(const Sought &w) const
+    {
+        const bool there = w.key && w.at->key == w.key && w.at->part == w.part && w.at->news == news && w.at->moves == moves && w.at->style == w.style;
+        gpu_gles_times.found += there;
+        return there ? w.at : nullptr;
+    }
+    void found_out(const Sought &w, const void *model, size_t bytes, bool semi, bool solid)
+    {
+        if (!w.key)
+            return;
+        Found &f = *w.at;
+        f.key = w.key, f.part = w.part, f.news = news, f.moves = moves, f.style = w.style, f.semi = semi, f.solid = solid;
+        memcpy(f.model, model, bytes);
+    }
+
     void forget_ready()
     {
+        moves++;
         ready.assign(readies ? MOST_READY : 0, Ready());
         ready_count = ready_last = 0;
         shelves.clear();
@@ -874,6 +985,7 @@ struct FastGles : GlesBackend {
         const bool same = !grows && of == r.of;         // something else on these lines is new
         r.of = of;
         if (!same) {
+            moves += ready[ready_last].key != 0;        // nobody has been told of a new one
             const int wide = r.some15 ? w * 2 : w;
             if (ready_count >= MOST_READY * 3 / 4 || !shelve(wide, h, r.x, r.y)) {       // full: all anew
                 submit();
@@ -969,6 +1081,7 @@ struct FastGles : GlesBackend {
     // In place of the one there is, if there is one
     void make_readies(int size)
     {
+        moves++;
         glDeleteTextures(1, &readies);
         ready_size = size;
         glActiveTexture(GL_TEXTURE0);

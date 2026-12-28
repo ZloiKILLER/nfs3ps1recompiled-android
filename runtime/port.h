@@ -19,6 +19,7 @@ extern Look g_look;
 struct Ctx;
 inline bool g_near_road = true;
 void near_road_draw(Ctx &c);
+constexpr int SPARE_GROUND = 160;   // 64 to a metre: the ground close by is kept so far beside a picture that is shown moved, too
 int near_road_check(bool on);       // from now on both at each call, and a stop where they differ. Gives how many calls were compared before.
 
 inline bool g_movies = true;      // false: they are left out

@@ -69,6 +69,7 @@
 8009D320 Particles
 80098A04 CarsInSight
 800653E0 BlockStore
+8007A96C LoadBlocks
 80066F60 TrackView
 80098948 CarForms
 800A5B08 View

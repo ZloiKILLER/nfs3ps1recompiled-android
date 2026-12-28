@@ -153,7 +153,7 @@ public:
     void refresh(double length)
     {
         if (another(length))
-            lead = std::fmax(AHEAD / R, SHORTEST), longest = lead + 2, started = false;
+            lead = first = std::fmax(AHEAD / R, SHORTEST), longest = lead + 2, started = false;
     }
     void shown(int64_t at, int64_t wanted)
     {
@@ -167,11 +167,33 @@ public:
             return;
         late += (double)at > (double)wanted + R;
         if (++seen == WINDOW) {
-            if (late > WINDOW / 40 && lead < longest)
-                lead += 0.5;
+            if (late > WINDOW / 40) {
+                if (lead < longest)
+                    lead += 0.5;
+                if (tried)                      // it was needed
+                    patience = patience * 2 < MOST_PATIENCE ? patience * 2 : MOST_PATIENCE;
+                tried = false, calm = 0;
+            }
             seen = late = 0;
         }
     }
+    // Something that took long has made the lead longer, and it is over: then pictures only stand in the screen's queue and are seen later. It shows
+    // by the drawing having to wait for room in most of them, ns for this one. The lead is taken back bit by bit, not below what it began with, and
+    // more and more seldom if that makes pictures late.
+    void waited(double ns)
+    {
+        held += ns > R * 0.15;
+        if (++heard_of < WINDOW)
+            return;
+        calm = held > WINDOW / 2 ? calm + 1 : 0;
+        held = heard_of = 0;
+        if (tried && ++since >= PROVED)
+            tried = false, patience = LEAST_PATIENCE;
+        if (calm < patience || lead <= first)
+            return;
+        lead = std::fmax(lead - 0.5, first), calm = since = 0, tried = true;
+    }
+    double ahead() const { return lead; }       // in refreshes, for the log
     // How long handing over the picture took: with too many ahead in the screen's queue it is the drawing that waits.
     void handed(double ns)
     {
@@ -204,8 +226,11 @@ public:
 private:
     static constexpr int WINDOW = 120;
     static constexpr double AHEAD = 25e6, SHORTEST = 1.5;       // from the beginning of the drawing to the screen: ns, and refreshes
-    double lead = 3, longest = 5;
+    static constexpr int LEAST_PATIENCE = 3, MOST_PATIENCE = 96, PROVED = 20;     // times WINDOW pictures
+    double lead = 3, first = 3, longest = 5;
     int seen = 0, late = 0, given = 0, blocked = 0;
+    int heard_of = 0, held = 0, calm = 0, since = 0, patience = LEAST_PATIENCE;
+    bool tried = false;                         // the lead has just been taken back
     int64_t number = 0;
     bool started = false;
 };

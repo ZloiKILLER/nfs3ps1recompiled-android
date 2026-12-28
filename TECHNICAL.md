@@ -95,15 +95,16 @@ picture back.
 - **Widescreen:** the camera's matrix is squeezed, not the finished picture, so the
   game also keeps what is at the sides. The HUD stays at its edges.
 - **Draw distance:** 680 m or 1360 m, with every block of the track to the sides.
-  It also applies to both halves of the split screen.
+  It also applies to both halves of the split screen. At the longest setting a replay
+  with one player shows 2848 m, as its cameras look much farther along the track.
 - **Maximum detail:** the finest form of cars and scenery at any distance.
 - **True color, texture filtering, anti-aliasing.** Anti-aliasing on OpenGL ES 2
   needs `GL_EXT_multisampled_render_to_texture`. Texture filtering also works in the
   menus, where a glyph never picks up its neighbors in the texture. The videos, the
   loading picture and the showcase photos are enlarged with a bicubic filter.
 - **Smooth HUD:** an xBR filter for the 16-color pictures of the instruments.
-- **Soft shadows and lights:** a car's shadow and a light's glow are drawn as finer
-  meshes with soft edges.
+- **Soft shadows and lights:** a car's shadow is drawn as a finer mesh with soft edges,
+  a light's glow as a round spot whose brightness is worked out for each pixel.
 - **Distance haze:** its color is taken from the sky and the hills of the track.
 - **CRT Filter:** scan lines and color fringes, off by default.
 - **Frame rate:** the game draws a race about 30 times a second at any setting, so
@@ -111,7 +112,9 @@ picture back.
   its own. It keeps the game's last picture and draws it again for each refresh of the
   screen, with the camera and every car moved to where they are at that time
   (`redraw.h`, `gpu_queue.h`). What is shown is a little more than one of the game's
-  pictures behind it. **Max** uses all the refreshes of the screen, 90, 144 or 165 Hz
+  pictures behind it. With **No polygon jitter** on, what does not change from one of
+  these pictures to the next stays on the graphics chip, and only the places of the
+  corners are sent again. **Max** uses all the refreshes of the screen, 90, 144 or 165 Hz
   as well. A device that is too slow for that shows a picture at every second or third
   refresh.
 

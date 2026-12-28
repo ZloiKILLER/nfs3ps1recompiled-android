@@ -4,11 +4,15 @@
 #include <chrono>
 #include <cstdlib>
 #include <cstring>
+#include <ctime>
 #include <system_error>
 #include <type_traits>
 
 namespace {
 constexpr size_t MOST = 4 << 20;            // a tape this long is handed over before its picture is complete: menus that load a lot
+// Of so many pictures that are shown again one is made both ways and compared, and of ten times as many one is made anew, to know what the memory
+// is good for.
+constexpr unsigned ROUND = 29;
 constexpr size_t whole(size_t bytes) { return (bytes + 3) & ~size_t(3); }
 
 struct Area { int x, y, w, h; };
@@ -25,6 +29,32 @@ double ms_since(std::chrono::steady_clock::time_point from)
 {
     return std::chrono::duration<double, std::milli>(std::chrono::steady_clock::now() - from).count();
 }
+// How long this thread has been on a core so far
+double thread_ms()
+{
+#ifdef CLOCK_THREAD_CPUTIME_ID
+    timespec t = {};
+    clock_gettime(CLOCK_THREAD_CPUTIME_ID, &t);
+    return (double)t.tv_sec * 1000 + (double)t.tv_nsec / 1e6;
+#else
+    return 0;
+#endif
+}
+// Draws nothing: what is left is the reading of a tape and the moving of its points.
+struct Nothing : GpuBackend {
+    void triangle(const GpuStyle &, const GpuVertex *) override {}
+    void quad(const GpuStyle &, const GpuVertex *) override {}
+    void rect(const GpuStyle &, const GpuVertex &, int, int) override {}
+    void line(const GpuStyle &, const GpuVertex &, const GpuVertex &) override {}
+    void fill(int, int, int, int, uint16_t) override {}
+    void upload(int, int, int, int, const uint16_t *) override {}
+    void copy(int, int, int, int, int, int) override {}
+    void read(int, int, int, int, uint16_t *) override {}
+    void present(const GpuDisplay &) override {}
+    bool quick() const override { return able; }
+    int again(const GpuHow *, const GpuCorners *, const GpuPlan *, int, int to) override { return to; }
+    bool able = false;
+};
 }
 
 GpuQueue::Tape::~Tape() { free(at); }
@@ -111,7 +141,7 @@ void GpuQueue::stop()
     turn_.notify_all();
     thread_.join();
     running_ = rests_ = false;
-    kept_ = nullptr;
+    kept_ = nullptr, of_ = nullptr;
     between_.restart();
 }
 
@@ -173,6 +203,10 @@ void GpuQueue::hand(const Picture *p)
     mine_->shows = p;
     mine_->picture = p ? *p : Picture();
     mine_->picture.game_ms = ms_since(from);
+    if (measures && p) {
+        const double now = thread_ms();
+        mine_->picture.played_ms = now - played_, played_ = now;
+    }
     (waiting_ ? second_ : waiting_) = mine_;
     for (Tape &t : tapes_)
         if (&t != waiting_ && &t != second_ && &t != kept_)
@@ -238,12 +272,30 @@ bool GpuQueue::next_picture(When time, std::unique_lock<std::mutex> &lock)
     lock.unlock();
     if (first)
         turn_.notify_all();
+    if (!first) {
+        const unsigned turn = ++again_ % ROUND;
+        p.way = mistaken_ || (turn == ROUND / 2 && again_ / ROUND % 10 == 0) ? Picture::ANEW : turn == 0 ? Picture::CHECKED : Picture::REMEMBERED;
+    }
+    real_.memory = GpuMemory();
     const auto from = std::chrono::steady_clock::now();
-    repeat(*kept_, first, &shown_);
+    const double worked = measures ? thread_ms() : 0;
+    repeat(*kept_, first, &shown_, p.way);
+    p.worked_ms = measures ? thread_ms() - worked : 0;
+    p.memory = real_.memory, p.polygons = polygons_;
+    mistaken_ = mistaken_ || p.memory.wrong;
     p.idle_ms = idle_, p.drawn_ms = drawn_ + ms_since(from);
     idle_ = drawn_ = 0;
     if (calls_.show)
         calls_.show(p);
+    if (p.way == Picture::CHECKED && measures && of_ == kept_ && again_ / ROUND % 8 == 0) {
+        Nothing nothing;
+        const auto start = std::chrono::steady_clock::now();
+        nothing.able = real_.quick();
+        to_ = &nothing;
+        repeat(*kept_, false, &shown_, Picture::REMEMBERED);
+        to_ = &real_;
+        moving_ms = ms_since(start);
+    }
     lock.lock();
     busy_ = false;
     lock.unlock();
@@ -277,18 +329,31 @@ bool GpuQueue::compare(const std::function<void(const GpuDisplay &, const Scene 
     return true;
 }
 
+void GpuQueue::hand_over(std::unique_lock<std::mutex> &lock)
+{
+    if (!calls_.hand_over)
+        return;
+    lock.unlock();
+    calls_.hand_over();
+    lock.lock();
+}
+
 void GpuQueue::work()
 {
     std::unique_lock<std::mutex> lock(lock_);
     for (;;) {
         auto from = std::chrono::steady_clock::now();
-        turn_.wait(lock, [this] { return waiting_ || leave_ || (kept_ && !rests_ && !settling_); });
+        const auto something = [this] { return waiting_ || leave_ || (kept_ && !rests_ && !settling_); };
+        if (!something())
+            hand_over(lock);
+        turn_.wait(lock, something);
         if (!waiting_ && leave_)
             break;
         if (waiting_ && !waiting_->picture.kept) {
             Tape *tape = waiting_;
             waiting_ = second_, second_ = nullptr;
             busy_ = other_ = true;
+            hand_over(lock);
             lock.unlock();
             idle_ += ms_since(from);
             from = std::chrono::steady_clock::now();
@@ -310,7 +375,8 @@ void GpuQueue::work()
         idle_ += ms_since(from);
         lock.lock();
         if (!waiting_ || waiting_->picture.kept)    // the race may have ended in the meantime, and a menu is not to be kept
-            next_picture(time, lock);
+            if (!next_picture(time, lock))
+                hand_over(lock);
     }
     lock.unlock();
     calls_.end();
@@ -320,9 +386,63 @@ namespace {
 bool meets(const GpuDisplay &d, int x0, int y0, int x1, int y1) { return x0 < d.x + d.w && x1 > d.x && y0 < d.y + d.h && y1 > d.y; }
 }
 
-// shown: where the cameras and the cars are to be, for a picture that is kept. All that is not first is only the drawing into the picture itself.
-void GpuQueue::repeat(const Tape &tape, bool first, const Between::Shown *shown)
+void GpuQueue::shorten(const Tape &tape)
 {
+    herd_.clear(), steps_.clear();
+    const GpuStyle *style = nullptr;
+    bool seen = true, polygons = false;
+    const uint8_t *p = tape.at, *const end = tape.at + tape.size;
+    const auto next = [&p](size_t bytes) { const uint8_t *was = p; p += whole(bytes); return was; };
+    const auto polygon = [&](const GpuVertex *v, int count) {
+        const int n = herd_.size(), view = ((v[0].exact.owner & 0xFF) - 1) & 1;
+        const SceneView &from = tape.scene.view[view];
+        herd_.add(*style, v, count, from.x + (float)style->to_x, from.y + (float)style->to_y, seen, !polygons);
+        if (!polygons)
+            steps_.push_back({n, n, herd_.runs().size() - 1, 0, nullptr, nullptr});
+        steps_.back().to = n + 1, steps_.back().runs_to = herd_.runs().size();
+        polygons = true;
+    };
+    while (p < end) {
+        const uint8_t *const call = p;
+        const Kind kind = *(const Kind *)next(4);
+        bool wanted = false;
+        switch (kind) {
+        case STYLE:
+            style = (const GpuStyle *)next(sizeof(GpuStyle));
+            seen = meets(tape.display, style->clip_x0, style->clip_y0, style->clip_x1 + 1, style->clip_y1 + 1);
+            break;
+        case TRIANGLE: polygon(((const Triangle *)next(sizeof(Triangle)))->v, 3); break;
+        case QUAD: polygon(((const Quad *)next(sizeof(Quad)))->v, 4); break;
+        case RECT: next(sizeof(Rect)), wanted = seen; break;
+        case LINE: next(sizeof(Line)), wanted = seen; break;
+        case FILL: next(sizeof(Fill)), wanted = true; break;
+        case UPLOAD: { const Area &a = *(const Area *)next(sizeof(Area)); next((size_t)a.w * a.h * 2); break; }
+        case COPY: next(sizeof(Copy)); break;
+        case READ: next(sizeof(Read)); break;
+        case SQUEEZE: next(sizeof(Squeeze)), wanted = true; break;
+        case RACE: next(sizeof(uint32_t)); break;
+        case PRESENT: next(sizeof(GpuDisplay)), wanted = true; break;
+        }
+        if (wanted)
+            steps_.push_back({0, 0, 0, 0, call, style}), polygons = false;
+    }
+    short_of_ = shows_;
+}
+
+// shown: where the cameras and the cars are to be, for a picture that is kept. All that is not first is only the drawing into the picture itself.
+void GpuQueue::repeat(const Tape &tape, bool first, const Between::Shown *shown, Picture::Way way)
+{
+    GpuBackend &real = *to_;
+    // The first time all is found out, and remembered for the next.
+    const bool anew = first || of_ != &tape, keeps = tape.picture.kept && !mistaken_ && (anew || way != Picture::ANEW);
+    if (anew)
+        of_ = keeps ? &tape : nullptr;
+    real.memory.check = way == Picture::CHECKED;
+    shows_ += anew;
+    real.memory.show = keeps ? shows_ * 2 + 1 : 0;     // never 0, however long it goes on
+    real.memory.first = anew;
+    size_t number = 0;
+    unsigned calls = 0;
     Between::Shown own;
     if (!shown && tape.picture.kept)
         own = Between::Shown(tape.scene), shown = &own;
@@ -333,71 +453,157 @@ void GpuQueue::repeat(const Tape &tape, bool first, const Between::Shown *shown)
     // the ways of the points, as they are asked for: by the view, the car and whether it is the sky
     Moved ways[2][MOST_CARS + 1][2];
     bool known[2][MOST_CARS + 1][2] = {};
-    const auto polygon = [&](const GpuVertex *v, int count) {
+    const auto polygon = [&](const GpuVertex *v, int count, size_t n) {
+        real.memory.place = nullptr, real.memory.plan = nullptr;
+        if (keeps) {
+            if (n >= memos_.size())
+                memos_.resize(n + 1024), plans_.resize(n + 1024);
+            real.memory.place = &memos_[n], real.memory.plan = &plans_[n];
+            plans_[n].parts = 0;
+            if (anew)
+                memos_[n].there = false;
+        }
         const uint16_t owner = v[0].exact.owner;
         if (clear_ >= 0 && !owner && count == 4 && !style->textured && !style->semi && (v[3].x - v[0].x) * (v[3].y - v[0].y) > tape.display.w * tape.display.h / 3) {
             GpuVertex marked[4] = {v[0], v[1], v[2], v[3]};
             for (GpuVertex &m : marked)
                 m.r = (uint8_t)(clear_ << 3), m.g = (uint8_t)((clear_ >> 5 & 31) << 3), m.b = (uint8_t)((clear_ >> 10 & 31) << 3);
-            return real_.quad(*style, marked);
+            return real.quad(*style, marked);
         }
         if (!owner || v[0].exact.z == 0)
-            return count == 4 ? real_.quad(*style, v) : real_.triangle(*style, v);
+            return count == 4 ? real.quad(*style, v) : real.triangle(*style, v);
         const int view = ((owner & 0xFF) - 1) & 1, car = std::min(owner >> 8, MOST_CARS);
         Moved &way = ways[view][car][style->sky];
         if (shown && !known[view][car][style->sky])
             way = redraw_move(tape.scene, *shown, owner, style->sky), known[view][car][style->sky] = true;
         const SceneView &from = tape.scene.view[view];
-        redraw_polygon(real_, *style, v, count, way, from.x + (float)style->to_x, from.y + (float)style->to_y);
+        redraw_polygon(real, *style, v, count, way, from.x + (float)style->to_x, from.y + (float)style->to_y);
     };
-    while (p < end) {
+    const auto meanwhile = [this] {
+        if (calls_.meanwhile && to_ == &real_)
+            calls_.meanwhile();
+    };
+    const auto one_call = [&] {
         const Kind kind = *(const Kind *)next(4);
+        if (kind == PRESENT || (++calls & 63) == 0)
+            meanwhile();
         switch (kind) {
         case STYLE:
             style = (const GpuStyle *)next(sizeof(GpuStyle));
             seen = first || meets(tape.display, style->clip_x0, style->clip_y0, style->clip_x1 + 1, style->clip_y1 + 1);
             break;
-        case TRIANGLE: { const GpuVertex *v = ((const Triangle *)next(sizeof(Triangle)))->v; if (seen) polygon(v, 3); break; }
-        case QUAD: { const GpuVertex *v = ((const Quad *)next(sizeof(Quad)))->v; if (seen) polygon(v, 4); break; }
+        case TRIANGLE: { const GpuVertex *v = ((const Triangle *)next(sizeof(Triangle)))->v; if (seen) polygon(v, 3, number); number++; real.memory.place = nullptr; break; }
+        case QUAD: { const GpuVertex *v = ((const Quad *)next(sizeof(Quad)))->v; if (seen) polygon(v, 4, number); number++; real.memory.place = nullptr; break; }
         case RECT: {
             const Rect &r = *(const Rect *)next(sizeof(Rect));
             if (seen)
-                real_.rect(*style, r.corner, r.w, r.h);
+                real.rect(*style, r.corner, r.w, r.h);
             break;
         }
-        case LINE: { const Line &l = *(const Line *)next(sizeof(Line)); if (seen) real_.line(*style, l.a, l.b); break; }
+        case LINE: { const Line &l = *(const Line *)next(sizeof(Line)); if (seen) real.line(*style, l.a, l.b); break; }
         case FILL: {
             const Fill &f = *(const Fill *)next(sizeof(Fill));
             if (first || meets(tape.display, f.area.x, f.area.y, f.area.x + f.area.w, f.area.y + f.area.h))
-                real_.fill(f.area.x, f.area.y, f.area.w, f.area.h, clear_ < 0 ? (uint16_t)f.colour : (uint16_t)clear_);
+                real.fill(f.area.x, f.area.y, f.area.w, f.area.h, clear_ < 0 ? (uint16_t)f.colour : (uint16_t)clear_);
             break;
         }
         case UPLOAD: {
             const Area &a = *(const Area *)next(sizeof(Area));
             const uint16_t *pixels = (const uint16_t *)next((size_t)a.w * a.h * 2);
             if (first)
-                real_.upload(a.x, a.y, a.w, a.h, pixels);
+                real.upload(a.x, a.y, a.w, a.h, pixels);
             break;
         }
-        case COPY: { const Copy &c = *(const Copy *)next(sizeof(Copy)); if (first) real_.copy(c.from_x, c.from_y, c.to.x, c.to.y, c.to.w, c.to.h); break; }
+        case COPY: { const Copy &c = *(const Copy *)next(sizeof(Copy)); if (first) real.copy(c.from_x, c.from_y, c.to.x, c.to.y, c.to.w, c.to.h); break; }
         case READ: {
             Read r;                         // a pointer may want 8 bytes
             memcpy(&r, next(sizeof r), sizeof r);
             if (first)
-                real_.read(r.area.x, r.area.y, r.area.w, r.area.h, r.pixels);
+                real.read(r.area.x, r.area.y, r.area.w, r.area.h, r.pixels);
             break;
         }
-        case SQUEEZE: { const Squeeze &s = *(const Squeeze *)next(sizeof(Squeeze)); real_.squeeze(s.width, s.still); break; }
-        case RACE: next(sizeof(uint32_t)); if (first) real_.race(); break;
-        case PRESENT: real_.present(*(const GpuDisplay *)next(sizeof(GpuDisplay))); break;
+        case SQUEEZE: { const Squeeze &s = *(const Squeeze *)next(sizeof(Squeeze)); real.squeeze(s.width, s.still); break; }
+        case RACE: next(sizeof(uint32_t)); if (first) real.race(); break;
+        case PRESENT: real.present(*(const GpuDisplay *)next(sizeof(GpuDisplay))); break;
+        }
+    };
+    if (!keeps || anew || clear_ >= 0 || !real.quick()) {
+        while (p < end)
+            one_call();
+        real.memory.check = false;
+        polygons_ = (int)number;
+        return;
+    }
+    // Shown again: the polygons all at once as far as that goes, the others as at the first time.
+    if (short_of_ != shows_)
+        shorten(tape);
+    constexpr int CHUNK = 128;
+    GpuHow how[CHUNK];
+    GpuCorners at[CHUNK];
+    if ((size_t)herd_.size() > plans_.size())
+        memos_.resize((size_t)herd_.size()), plans_.resize((size_t)herd_.size());
+    const auto by_hand = [&](int n) {
+        const Herd::One &one = herd_.one(n);
+        style = one.style;
+        polygon(one.v, one.count, (size_t)n);
+        real.memory.place = nullptr, real.memory.plan = nullptr;
+    };
+    // By hand, and what comes out is held against what move() says and what again() would have done
+    const auto compare = [&](int n, GpuHow is, const GpuCorners &corners) {
+        if (!herd_.one(n).seen)
+            return;                         // it is not for the picture shown, and never drawn again
+        GpuMemory &memory = real.memory;
+        const GpuPlan was = plans_[(size_t)n];
+        memory.asked = memory.drew = 0, memory.expect = is == HOW_SHOWN ? &corners : nullptr;
+        by_hand(n);
+        memory.expect = nullptr;
+        const GpuPlan &now = plans_[(size_t)n];
+        if (is == HOW_HIDDEN && memory.drew)
+            real.mistaken("it is to be seen");
+        if (is == HOW_SHOWN && !memory.asked)
+            real.mistaken("it is not to be seen");
+        if (was.whole() && now.whole() && was.era == now.era && (was.parts != now.parts || memcmp(was.first, now.first, 4u * now.parts) ||
+                                                                 memcmp(was.state, now.state, 2u * now.parts) || memcmp(was.count, now.count, now.parts)))
+            real.mistaken("the way it is drawn");
+    };
+    for (const Step &s : steps_) {
+        if (s.call) {
+            p = s.call, style = s.style, seen = true;
+            one_call();
+            continue;
+        }
+        for (size_t k = s.runs_from; k < s.runs_to; k++) {
+            const Herd::Run &run = herd_.runs()[k];
+            const int view = ((run.owner & 0xFF) - 1) & 1, car = std::min(run.owner >> 8, MOST_CARS);
+            Moved &way = ways[view][car][run.sky];
+            if (run.owner && !known[view][car][run.sky])
+                way = redraw_move(tape.scene, *shown, run.owner, run.sky), known[view][car][run.sky] = true;
+            for (int from = run.from; from < run.to; from += CHUNK) {
+                const int many = std::min(CHUNK, run.to - from);
+                meanwhile();
+                herd_.move(run, way, from, from + many, how, at);
+                for (int i = 0; i < many; i++) {
+                    if (real.memory.check) {
+                        compare(from + i, how[i], at[i]);
+                        continue;
+                    }
+                    i = real.again(how, at, &plans_[(size_t)from], i, many);
+                    if (i >= many)
+                        break;
+                    real.memory.by_hand++, real.memory.cut += how[i] == HOW_BY_HAND, real.memory.through += how[i] == HOW_SHOWN && herd_.one(from + i).style->semi;
+                    by_hand(from + i);
+                }
+            }
         }
     }
+    real.memory.check = false;
+    polygons_ = herd_.size();
 }
 
 void GpuQueue::triangle(const GpuStyle &s, const GpuVertex v[3])
 {
     if (!taped())
-        return real_.triangle(s, v);
+        return v[0].exact.spare & FACE_AWAY ? void() : real_.triangle(s, v);
     style(s);
     put(TRIANGLE, *(const Triangle *)v);
 }
@@ -405,7 +611,7 @@ void GpuQueue::triangle(const GpuStyle &s, const GpuVertex v[3])
 void GpuQueue::quad(const GpuStyle &s, const GpuVertex v[4])
 {
     if (!taped())
-        return real_.quad(s, v);
+        return v[0].exact.spare & FACE_AWAY ? void() : real_.quad(s, v);
     style(s);
     put(QUAD, *(const Quad *)v);
 }

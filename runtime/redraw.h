@@ -4,6 +4,7 @@
 // comes with where all of it was (Scene). The last ones are kept, and what is shown lies between two of them, a little more than one ago.
 #pragma once
 #include <cstdint>
+#include <vector>
 
 #include "gpu.h"
 
@@ -19,6 +20,7 @@ struct SceneView {
     ScenePlace at;                              // turn: from the world to the GTE's x (right), y (down) and z
     float lens = 0, x = 0, y = 0;               // the GTE's H and the middle of the picture
     float width = 1, shown_width = 1;           // of the points against 4:3: as they are in the picture, and as they are to be shown
+    float sky = 0;                              // the H that the sky was drawn with, if not the same: the game has it no larger than 700
 };
 struct Scene {
     int64_t step = -1;                          // the race's step that the picture is of; -1: of none, it is shown as it is
@@ -39,7 +41,7 @@ constexpr uint16_t owner_of(int view, int car = -1) { return (uint16_t)((view + 
 // What becomes of a point: x, y in pixels from the middle of the picture, z its depth
 struct Moved {
     bool still = true;                          // nothing at all
-    float turn[9], move[3];
+    float turn[9] = {}, move[3] = {};
 };
 
 // The last pictures, and the moment that is shown.
@@ -84,6 +86,36 @@ private:
 
 // The way of the points with that owner from the picture made at `s` to what is shown. sky: it is too far for the camera's place to matter.
 Moved redraw_move(const Scene &s, const Between::Shown &shown, uint16_t owner, bool sky);
+
+// The polygons of a picture, for moving them all again and again: only what that needs, side by side, and what can be known before. What comes out is
+// the same as by redraw_polygon().
+class Herd {
+public:
+    // Polygons one after another that go the same way and have the same clip
+    struct Run {
+        int from, to;
+        uint16_t owner;
+        bool sky;
+        float middle_x, middle_y;
+        float x0, y0, x1, y1;           // the clip, the last two past the end
+    };
+    struct One { const GpuStyle *style; const GpuVertex *v; int count; bool seen; };
+    void clear() { runs_.clear(), ones_.clear(), points_.clear(), sides_.clear(); }
+    // middle: as for redraw_polygon(). seen: false if the picture shown has nothing of it. fresh: a run ends before it
+    void add(const GpuStyle &s, const GpuVertex *v, int count, float middle_x, float middle_y, bool seen, bool fresh);
+    int size() const { return (int)ones_.size(); }
+    const One &one(int i) const { return ones_[(size_t)i]; }
+    const std::vector<Run> &runs() const { return runs_; }
+    // Of those of a run from `from` on, before `to`: what is to be done with each, and where it is then
+    void move(const Run &r, const Moved &m, int from, int to, GpuHow *how, GpuCorners *at) const;
+
+private:
+    enum Side : uint8_t { ALWAYS, NEVER, BY_HAND, PLUS, MINUS, FIRST, FIRST_BACK, SECOND, SECOND_BACK, AWAY = 128 };
+    std::vector<Run> runs_;
+    std::vector<One> ones_;
+    std::vector<GpuCorners> points_;
+    std::vector<uint8_t> sides_;        // Side: which way round it has to be on the screen to be seen
+};
 
 // How many times as much a view should show to the sides, for a camera that has turned from `before` to `now` and goes on like that.
 float redraw_wider(const SceneView &before, const SceneView &now);

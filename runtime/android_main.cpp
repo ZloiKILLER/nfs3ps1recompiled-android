@@ -4,9 +4,11 @@
 #include <SDL3/SDL_main.h>
 #include <EGL/egl.h>
 #include <EGL/eglext.h>
+#include <GLES2/gl2.h>
 #include <android/native_window.h>
 #include <dlfcn.h>
 #include <jni.h>
+#include <sched.h>
 #include <unistd.h>
 
 #include <algorithm>
@@ -64,6 +66,34 @@ void say(const char *format, ...)
     host_log(line);
 }
 
+// For the debug mode: how long the graphics chip has to do with a race's pictures, as Android tells it. Nothing is asked of the chip itself.
+class ChipTimes {
+public:
+    // handed: when the picture was about to be handed over, done: when the chip was ready with it; the pictures in their order
+    void picture(int64_t handed, int64_t done)
+    {
+        if (done <= 0 || handed - handed_ > 100000000 || handed <= handed_) {   // not told, or there were others in between
+            done_ = done > 0 ? done : 0, handed_ = handed;
+            return;
+        }
+        if (done_ > 0) {
+            const double after = (double)(done - handed) / 1e6, own = (double)(done - std::max(done_, handed)) / 1e6;
+            after_ += after, own_ += own, most_ = std::max(most_, after), behind_ += done_ > handed;
+            if (++count_ == 1000) {
+                say("the chip: ready %.2f ms after a picture is handed over, the longest %.1f; %.2f of them for this one alone; at %d of %d it still had the one before to do",
+                    after_ / count_, most_, own_ / count_, behind_, count_);
+                after_ = own_ = most_ = 0, behind_ = count_ = 0;
+            }
+        }
+        done_ = done, handed_ = handed;
+    }
+
+private:
+    int64_t done_ = 0, handed_ = 0;
+    double after_ = 0, own_ = 0, most_ = 0;
+    int behind_ = 0, count_ = 0;
+};
+
 // Asks Android for the refresh of the screen that a picture is to come at (pace.h), and hears from it when the earlier ones did. On the thread
 // that draws.
 class Shows {
@@ -79,6 +109,7 @@ public:
     // moment: the picture's port_moment()
     void ask(double moment, bool racing)
     {
+        forget(before_), forget(last_);
         remind(racing);
         if (!able_) {
             if (++count_ % 64 == 0)
@@ -93,7 +124,7 @@ public:
         const u64 length = (u64)std::llround(pacer_.beat());
         if (count_ % 32 == 0 && length && length != length_)
             ev_set_beat(length_ = length);
-        put(display, surface, wanted, false);
+        put(display, surface, wanted, ns_now(), false);
     }
     // For a picture of a race that is drawn anew for each refresh (redraw.h): waits until the screen has room for one, and gives the time in
     // seconds that it will be seen at, and that it is now. again(): it has been drawn.
@@ -110,22 +141,72 @@ public:
         if (every != keeping_.every())
             say("%.0f pictures a second", hertz_ / base_ / keeping_.every());
         wanted_at_ = turn.wanted;
+        if (held_ && done(std::max<int64_t>(turn.start - ns_now(), 0))) {
+            const double before = swaps.all;
+            hand_over(false);
+            swaps.resting += swaps.all - before;
+        }
         std::this_thread::sleep_until(std::chrono::steady_clock::time_point(std::chrono::duration_cast<std::chrono::steady_clock::duration>(std::chrono::nanoseconds(turn.start))));
         return {turn.time / 1e9, (double)ns_now() / 1e9};
     }
-    void again()
+    // Android has whoever hands over a picture wait till the chip is done with the one before (BufferQueueProducer::queueBuffer, "Throttling EGL
+    // Production"). In a race the chip mostly still has that one to do, and the thread would stand still for 1 to 3 ms of its 8. So the chip gets the
+    // picture to work on, but the screen is only told of it when that one before is done, and the thread draws the next one meanwhile. The picture
+    // is seen no later for that: the chip cannot have done it earlier. At the latest it is told before the chip gets draws of the next one.
+    // waited: ms that the drawing had to wait for room in the window.
+    void again(double waited)
+    {
+        rhythm_.waited(waited * 1e6);
+        hand_over_now(false);
+        const int64_t from = ns_now();
+        const double worked = journal_debug() ? gpu_gles_thread_ms() : 0;
+        forget(before_);
+        before_ = last_, last_ = make_sync_ ? make_sync_(eglGetCurrentDisplay(), EGL_SYNC_FENCE_KHR, nullptr) : EGL_NO_SYNC_KHR;
+        held_ = true, held_wanted_ = wanted_at_, held_drawn_ = ns_now();
+        if (done(0))
+            return hand_over(false);
+        glFlush();
+        looked_ = ns_now();
+        swaps.put_off++;
+        swaps.all += (double)(looked_ - from) / 1e6, swaps.worked += journal_debug() ? gpu_gles_thread_ms() - worked : 0;
+    }
+    // Now and then while the next one is drawn
+    void meanwhile()
+    {
+        if (!held_)
+            return;
+        const int64_t now = ns_now();
+        if (now - looked_ < BETWEEN_LOOKS)
+            return;
+        looked_ = now;
+        if (done(0))
+            hand_over(true);
+    }
+    // drawing: it is in the time for drawing the next one
+    void hand_over_now(bool drawing)
+    {
+        if (!held_)
+            return;
+        swaps.at_last += drawing;
+        hand_over(drawing);
+    }
+    // ns: how long the swap of any other picture took
+    void handed(double ns)
     {
         if (able_)
-            put(eglGetCurrentDisplay(), eglGetCurrentSurface(EGL_DRAW), wanted_at_, true);
-    }
-    void handed(double ns, bool kept)
-    {
-        if (kept)
-            rhythm_.handed(ns);
-        else if (able_)
             pacer_.handed(ns);
     }
     void restart() { surface_ = EGL_NO_SURFACE; }
+
+    // For the log, since somebody read it and cleared it
+    struct Swaps {
+        double all = 0, worked = 0;                     // ms, with what it takes to give the chip one that is put off; and how much of that the thread was on a core
+        double drawing = 0, drawing_worked = 0;         // of these, what was in the time for drawing the next picture
+        double resting = 0;                             // and what was in the time that turn() took
+        double later = 0;                               // ms from the end of the drawing to that, of those that were put off
+        int put_off = 0, at_last = 0;                   // so many were, and so many of them to the last moment
+    } swaps;
+    double ahead() const { return rhythm_.ahead(); }
 
     double hertz() const { return hertz_; }     // of the screen, as far as it is known
 
@@ -136,16 +217,50 @@ public:
 
 private:
     static constexpr unsigned KEPT = 16;
-    struct Asked { EGLuint64KHR id; int64_t wanted; bool open, kept; };
+    struct Asked { EGLuint64KHR id; int64_t wanted, handed; bool open, kept; };
 
     static int64_t ns_now() { return std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count(); }
-    void put(EGLDisplay display, EGLSurface surface, int64_t wanted, bool kept)
+    // Right before the swap. drawn: when the chip got it to work on
+    void put(EGLDisplay display, EGLSurface surface, int64_t wanted, int64_t drawn, bool kept)
     {
         if (wanted)
             presentation_time(display, surface, wanted);
         EGLuint64KHR id;
         if (next_frame_id(display, surface, &id))
-            asked_[count_++ % KEPT] = {id, wanted, true, kept};
+            asked_[count_++ % KEPT] = {id, wanted, drawn, true, kept};
+    }
+    void hand_over(bool drawing)
+    {
+        const int64_t from = ns_now();
+        const double worked = journal_debug() ? gpu_gles_thread_ms() : 0;
+        if (able_)
+            put(eglGetCurrentDisplay(), eglGetCurrentSurface(EGL_DRAW), held_wanted_, held_drawn_, true);
+        const int64_t begun = ns_now();
+        SDL_GL_SwapWindow(g_window);
+        held_ = false;
+        const int64_t now = ns_now();
+        rhythm_.handed((double)(now - begun));
+        if (!journal_debug())
+            return;
+        const double took = (double)(now - from) / 1e6, on_core = gpu_gles_thread_ms() - worked;
+        swaps.all += took, swaps.worked += on_core;
+        if (drawing)
+            swaps.drawing += took, swaps.drawing_worked += on_core;
+        swaps.later += (double)(from - held_drawn_) / 1e6;
+    }
+    // Whether the chip is done with the picture before the last one, or is within so many ns
+    bool done(int64_t within)
+    {
+        if (before_ != EGL_NO_SYNC_KHR && wait_sync_(eglGetCurrentDisplay(), before_, 0, (EGLTimeKHR)within) == EGL_TIMEOUT_EXPIRED_KHR)
+            return false;
+        forget(before_);
+        return true;
+    }
+    void forget(EGLSyncKHR &sync)
+    {
+        if (sync != EGL_NO_SYNC_KHR)
+            destroy_sync_(eglGetCurrentDisplay(), sync);
+        sync = EGL_NO_SYNC_KHR;
     }
 
     void begin(EGLDisplay display, EGLSurface surface)
@@ -155,6 +270,17 @@ private:
         for (Asked &a : asked_)
             a.open = false;
         const char *have = eglQueryString(display, EGL_EXTENSIONS);
+        held_ = false;
+        forget(before_), forget(last_);
+        make_sync_ = nullptr;
+        if (have && strstr(have, "EGL_KHR_fence_sync")) {
+            wait_sync_ = (PFNEGLCLIENTWAITSYNCKHRPROC)eglGetProcAddress("eglClientWaitSyncKHR");
+            destroy_sync_ = (PFNEGLDESTROYSYNCKHRPROC)eglGetProcAddress("eglDestroySyncKHR");
+            if (wait_sync_ && destroy_sync_)
+                make_sync_ = (PFNEGLCREATESYNCKHRPROC)eglGetProcAddress("eglCreateSyncKHR");
+        }
+        if (!make_sync_)
+            say("each picture is handed over at once: EGL has no fences");
         able_ = have && strstr(have, "EGL_ANDROID_presentation_time") && strstr(have, "EGL_ANDROID_get_frame_timestamps");
         if (able_) {
             presentation_time = (PFNEGLPRESENTATIONTIMEANDROIDPROC)eglGetProcAddress("eglPresentationTimeANDROID");
@@ -164,6 +290,7 @@ private:
             auto told = (PFNEGLGETFRAMETIMESTAMPSUPPORTEDANDROIDPROC)eglGetProcAddress("eglGetFrameTimestampSupportedANDROID");
             able_ = presentation_time && next_frame_id && timestamps && compositor && told
                 && eglSurfaceAttrib(display, surface, EGL_TIMESTAMPS_ANDROID, EGL_TRUE) && told(display, surface, EGL_DISPLAY_PRESENT_TIME_ANDROID);
+            chip_told_ = able_ && journal_debug() && told(display, surface, EGL_RENDERING_COMPLETE_TIME_ANDROID);
         }
         say(able_ ? "pictures are given their refresh" : "pictures come when they are ready");
         eglGetError();
@@ -266,8 +393,8 @@ private:
     }
     void answers(EGLDisplay display, EGLSurface surface)
     {
-        const EGLint length = EGL_COMPOSITE_INTERVAL_ANDROID, shown = EGL_DISPLAY_PRESENT_TIME_ANDROID;
-        EGLnsecsANDROID time = 0;
+        const EGLint length = EGL_COMPOSITE_INTERVAL_ANDROID, names[2] = {EGL_DISPLAY_PRESENT_TIME_ANDROID, EGL_RENDERING_COMPLETE_TIME_ANDROID};
+        EGLnsecsANDROID time = 0, times[2] = {};
         if (count_ % (doubts_ ? 16 : 32) == 0 && compositor(display, surface, 1, &length, &time) && time > 1000000) {
             // The answer wavers, now and then as far as to another rate. A new one counts if the activity has been told of it too, or if it stays.
             const double refresh = (double)time;
@@ -279,13 +406,26 @@ private:
         }
         for (unsigned i = 0; i < KEPT; i++) {       // the oldest first
             Asked &a = asked_[(count_ + i) % KEPT];
-            if (!a.open || (timestamps(display, surface, a.id, 1, &shown, &time) && time == EGL_TIMESTAMP_PENDING_ANDROID))
+            if (!a.open || (timestamps(display, surface, a.id, chip_told_ ? 2 : 1, names, times) && times[0] == EGL_TIMESTAMP_PENDING_ANDROID))
                 continue;
             a.open = false;
-            if (eglGetError() == EGL_SUCCESS && time > 0)
+            time = times[0];
+            if (eglGetError() == EGL_SUCCESS && time > 0) {
                 pacer_.shown(time, a.kept ? 0 : a.wanted), rhythm_.shown(time, a.kept ? a.wanted : 0);
+                if (chip_told_ && a.kept)
+                    chip_.picture(a.handed, times[1]);
+            }
         }
     }
+
+    // The picture that is drawn and not handed over yet, see again(), and when the chip is done with it and with the one before it
+    static constexpr int64_t BETWEEN_LOOKS = 200000;    // ns
+    bool held_ = false;
+    int64_t held_wanted_ = 0, held_drawn_ = 0, looked_ = 0;
+    EGLSyncKHR before_ = EGL_NO_SYNC_KHR, last_ = EGL_NO_SYNC_KHR;
+    PFNEGLCREATESYNCKHRPROC make_sync_ = nullptr;       // without it none is put off
+    PFNEGLCLIENTWAITSYNCKHRPROC wait_sync_ = nullptr;
+    PFNEGLDESTROYSYNCKHRPROC destroy_sync_ = nullptr;
 
     PFNEGLPRESENTATIONTIMEANDROIDPROC presentation_time = nullptr;
     PFNEGLGETNEXTFRAMEIDANDROIDPROC next_frame_id = nullptr;
@@ -308,18 +448,39 @@ private:
     double moment_ = 0, hertz_ = 1, doubt_ = 0;
     unsigned doubts_ = 0;       // so many times in a row the refresh was told to be as long as doubt_, and not as hertz_ says
     u64 length_ = 0;
-    bool able_ = false;
+    bool able_ = false, chip_told_ = false;
+    ChipTimes chip_;
 } g_shows;
 
 // For the debug mode: a line each second about the pictures and the sound, and one for each change of the buttons.
 class Seconds {
 public:
     // apart: the thread for the drawing is running, and p tells who waited for whom
-    void picture(double waited_ms, const GpuQueue::Picture &p, bool apart, double hertz)
+    // swaps: what was done of handing over since the last one, perhaps of the picture before
+    void picture(const Shows::Swaps &swaps, const GpuQueue::Picture &p, bool apart, double hertz, double ahead)
     {
+        const double waited_ms = swaps.all;
         const auto now = std::chrono::steady_clock::now();
         const double since = std::chrono::duration<double, std::milli>(now - last_).count();
         last_ = now;
+        if (p.kept && !p.first)
+            again_[p.way]++, took_[p.way] += p.drawn_ms;
+        known_ += p.memory.known, polygons_ += p.way == p.REMEMBERED ? p.polygons : 0, checked_ += p.memory.checked, wrong_ += p.memory.wrong;
+        quick_ += p.memory.quick, by_hand_ += p.memory.by_hand, cut_ += p.memory.cut, through_ += p.memory.through, hidden_ += p.memory.hidden;
+        if (again_[0] + again_[1] + again_[2] >= 1000) {
+            say("shown again: %.2f ms a picture from memory (%d), %.2f anew (%d); %d of %d polygons remembered; %d compared, %d wrong", took_[1] / std::max(again_[1], 1),
+                again_[1], took_[0] / std::max(again_[0], 1), again_[0], known_ / std::max(again_[1], 1), polygons_ / std::max(again_[1], 1), checked_, wrong_);
+            const int remembered = again_[1];
+            for (int i = 0; i < 3; i++)
+                again_[i] = 0, took_[i] = 0;
+            if (quick_ + by_hand_)
+                say("shown again: %d polygons all at once, %d one by one (%d near the camera or flat, %d seen through), %d not to be seen", quick_ / std::max(remembered, 1), by_hand_ / std::max(remembered, 1),
+                    cut_ / std::max(remembered, 1), through_ / std::max(remembered, 1), hidden_ / std::max(remembered, 1));
+            known_ = polygons_ = checked_ = wrong_ = quick_ = by_hand_ = cut_ = through_ = hidden_ = 0;
+        }
+        if (p.racing && apart)
+            parts(p, swaps);
+        gpu_gles_times = {};
         if (since < 1000)       // else the game was away or paused, or this is the first one
             longest_ = std::max(longest_, since), all_ += since, waited_ += waited_ms, pictures_++, game_ += p.first ? p.game_ms : 0, idle_ += p.idle_ms, drawn_ += p.drawn_ms, firsts_ += p.first, behind_ += p.behind;
         if (all_ < 1000)
@@ -328,7 +489,7 @@ public:
             p.racing ? "race" : "menu", (int)std::lround(pictures_ * 1000 / all_), longest_, all_ / pictures_, waited_ / pictures_,
             gpu_gles_work.batches / (unsigned)pictures_, gpu_gles_work.turns / (unsigned)pictures_, sound_ms.load(), hertz);
         if (apart)
-            say("second core: %.1f ms for the drawing of a picture, %d of them the game's own; the game waited %.1f ms for it, and it %.1f ms for the game or the screen; %.1f steps behind", drawn_ / pictures_, firsts_, game_ / std::max(firsts_, 1), idle_ / pictures_, behind_ / pictures_);
+            say("second core: %.1f ms for the drawing of a picture, %d of them the game's own; the game waited %.1f ms for it, and it %.1f ms for the game or the screen; %.1f steps behind, begun %.1f refreshes ahead", drawn_ / pictures_, firsts_, game_ / std::max(firsts_, 1), idle_ / pictures_, behind_ / pictures_, ahead);
         gpu_gles_work = {};
         longest_ = all_ = waited_ = game_ = idle_ = drawn_ = behind_ = 0, pictures_ = firsts_ = 0;
     }
@@ -346,9 +507,61 @@ public:
     std::atomic<int> sound_ms{0};
 
 private:
+    // Where the time for the drawing goes, a few lines for every thousand pictures of a race: of those that the game has made, and of those that
+    // are shown again.
+    struct Parts {
+        double all = 0, worked = 0, order = 0, send = 0, draw = 0, last = 0, swap = 0, swap_worked = 0;
+        double places = 0, corners = 0, numbers = 0;
+        double again = 0, made = 0, runs = 0;
+        double alone = 0, went_on = 0, looked = 0, found = 0;
+        int pictures = 0;
+    } parts_[2];
+    double played_ = 0, later_ = 0;
+    int put_off_ = 0, at_last_ = 0;
+    void parts(const GpuQueue::Picture &p, const Shows::Swaps &swaps)
+    {
+        const GpuTimes &t = gpu_gles_times;
+        Parts &to = parts_[!p.first];
+        to.pictures++, to.all += p.drawn_ms, to.worked += p.worked_ms, to.swap += swaps.all;
+        to.order += t.order, to.send += t.send, to.draw += t.draw, to.last += t.last;
+        to.places += t.places, to.corners += t.corners, to.numbers += t.numbers;
+        to.again += t.again, to.made += t.made, to.runs += t.runs;
+        to.swap_worked += swaps.worked, to.alone += t.alone, to.went_on += t.went_on, to.looked += t.looked, to.found += t.found;
+        played_ += p.first && p.played_ms < 200 ? p.played_ms : 0;     // more than that was the loading
+        put_off_ += swaps.put_off, at_last_ += swaps.at_last, later_ += swaps.later;
+        if (parts_[0].pictures + parts_[1].pictures < 1000)
+            return;
+        const int core = sched_getcpu();
+        int khz = 0;
+        char path[80];
+        snprintf(path, sizeof path, "/sys/devices/system/cpu/cpu%d/cpufreq/scaling_cur_freq", core);
+        if (FILE *f = fopen(path, "r")) {
+            if (fscanf(f, "%d", &khz) != 1)
+                khz = 0;
+            fclose(f);
+        }
+        for (int i = 0; i < 2; i++) {
+            const Parts &a = parts_[i];
+            const double n = a.pictures;
+            if (!a.pictures)
+                continue;
+            say("parts, %s (%d): %.2f ms, on a core for %.2f of them; the polygons %.2f, their order %.2f, sending %.2f, draws %.2f, into the window %.2f; then the swap %.2f, on a core for %.2f",
+                i ? "shown again" : "new", a.pictures, a.all / n, a.worked / n, (a.all - a.order - a.send - a.draw - a.last) / n, a.order / n, a.send / n, a.draw / n, a.last / n, a.swap / n, a.swap_worked / n);
+            say("parts, %s: sent %.0f KB of places, %.0f of corners, %.0f of numbers; %.0f corners were on the chip, %.0f not; %.1f draws parted; %.0f polygons one by one, %.0f of them went on; %.0f textures asked for, %.0f found",
+                i ? "shown again" : "new", a.places / n / 1024, a.corners / n / 1024, a.numbers / n / 1024, a.again / n, a.made / n, a.runs / n, a.alone / n, a.went_on / n, a.looked / n, a.found / n);
+        }
+        say("parts: the game's thread was on a core for %.2f ms a picture of its own; the moving of all points alone takes %.2f ms; now on core %d at %d MHz",
+            played_ / std::max(parts_[0].pictures, 1), g_queue ? g_queue->moving_ms : 0, core, khz / 1000);
+        say("parts: %d of %d pictures were handed over while the next one was drawn, %d of them only before that went to the chip; all of them %.2f ms after they were drawn",
+            put_off_, parts_[0].pictures + parts_[1].pictures, at_last_, later_ / (parts_[0].pictures + parts_[1].pictures));
+        parts_[0] = parts_[1] = Parts(), played_ = later_ = 0, put_off_ = at_last_ = 0;
+    }
+
     std::chrono::steady_clock::time_point last_;
     double longest_ = 0, all_ = 0, waited_ = 0, game_ = 0, idle_ = 0, drawn_ = 0, behind_ = 0;
     int pictures_ = 0, firsts_ = 0, held_[2] = {-1, -1};
+    double took_[3] = {};       // by GpuQueue::Picture::Way, of those that were shown again
+    int again_[3] = {}, known_ = 0, polygons_ = 0, checked_ = 0, wrong_ = 0, quick_ = 0, by_hand_ = 0, cut_ = 0, through_ = 0, hidden_ = 0;
 } g_seconds;
 
 bool g_show_fps = false;
@@ -378,17 +591,27 @@ void window_size()
 // A picture is drawn: shows it, on the thread that drew it.
 void show(const GpuQueue::Picture &p, bool apart)
 {
-    p.kept ? g_shows.again() : g_shows.ask(p.moment, p.racing);
-    const auto from = std::chrono::steady_clock::now();
-    SDL_GL_SwapWindow(g_window);
-    const double waited = std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - from).count();
-    g_shows.handed(waited, p.kept);
+    if (p.kept) {
+        g_shows.again(gpu_gles_times.waited);
+    } else {
+        g_shows.ask(p.moment, p.racing);
+        const double worked = journal_debug() ? gpu_gles_thread_ms() : 0;
+        const auto from = std::chrono::steady_clock::now();
+        SDL_GL_SwapWindow(g_window);
+        const double took = std::chrono::duration<double, std::nano>(std::chrono::steady_clock::now() - from).count();
+        g_shows.handed(took);
+        g_shows.swaps.all += took / 1e6, g_shows.swaps.worked += journal_debug() ? gpu_gles_thread_ms() - worked : 0;
+    }
     if (g_show_fps) {
         g_fps.picture(std::chrono::duration_cast<std::chrono::nanoseconds>(std::chrono::steady_clock::now().time_since_epoch()).count());
         gpu_gles_fps(g_fps.shown());
     }
-    if (journal_debug())
-        g_seconds.picture(waited / 1e6, p, apart, g_shows.hertz());
+    if (journal_debug()) {
+        GpuQueue::Picture alone = p;            // without the one before, if that was handed over in the time for this one
+        alone.drawn_ms -= g_shows.swaps.drawing, alone.worked_ms -= g_shows.swaps.drawing_worked, alone.idle_ms -= g_shows.swaps.resting;
+        g_seconds.picture(g_shows.swaps, alone, apart, g_shows.hertz(), g_shows.ahead());
+    }
+    g_shows.swaps = {};
 }
 
 // The GL context is the drawing thread's from here on, and with it all of gpu_gles.h, g_shows and most of g_seconds. If that cannot be, it all
@@ -409,10 +632,13 @@ void give_drawing()
         },
         [](const GpuQueue::Picture &p) { show(p, true); },
         [] {
+            g_shows.hand_over_now(false);
             SDL_GL_MakeCurrent(g_window, nullptr);
             SDL_CleanupTLS();
         },
         [] { return g_shows.turn(); },
+        [] { g_shows.meanwhile(); },
+        [] { g_shows.hand_over_now(false); },
     });
     if (given)
         return;
@@ -934,6 +1160,8 @@ int main(int argc, char *argv[])
     gpu_gles_stretch(stretch);
     if (rate != 30 && SDL_GetNumLogicalCPUCores() > 1) {
         g_queue = new GpuQueue(*gpu);
+        gpu_gles_before_draws = [] { g_shows.hand_over_now(true); };
+        g_queue->measures = journal_debug();
         g_second_core = g_shows.anew = true;
         gpu = g_queue;
         g_fast = g_queue;

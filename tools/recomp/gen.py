@@ -183,7 +183,12 @@ class Writer:
                 then = self.jump(t, a)
             if i.word >> 16 == 0x1000:
                 return slot + then
-            return [("test", condition(i))] + slot + [("if", "k")] + then + [("endif",)]
+            test = condition(i)
+            if a in self.tuned:                         # what is compared with 0
+                if n not in ("bltz", "bgez"):
+                    sys.exit(f"gen: {a:08X} in tuned.txt has no number that can be changed")
+                test = test.removesuffix("0") + f"(s32)g_tune.{self.tuned[a]}"
+            return [("test", test)] + slot + [("if", "k")] + then + [("endif",)]
         if n == "j":
             return slot + self.jump(i.goes_to(a), a)
         if n == "jal":

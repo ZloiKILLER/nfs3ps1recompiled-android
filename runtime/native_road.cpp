@@ -3,6 +3,7 @@
 // belongs to about 2.6 quadrangles, and the game projects it for each of them; here it is projected once. And exact points (psx.h) are only
 // carried where there are any: a word that never is one keeps what was noted for it before, and nobody asks.
 #include <algorithm>
+#include <cmath>
 #include <cstring>
 #include <vector>
 
@@ -12,6 +13,8 @@
 #include "psx.h"
 
 void T_GroundNear(Ctx &c);
+bool race_moves();                                  // the picture is one that is shown moved, too (native_fine.cpp)
+bool race_spares();                                 // and there is room for what lies beside it
 
 namespace {
 constexpr u32 LIGHTS = at(0x8012615C), HEADLIGHTS = at(0x80125BA0);     // not 0: corners are lit one by one, and by another car's lights too
@@ -20,7 +23,7 @@ constexpr u32 BEATS = at(0x801083B8);                                   // the c
 constexpr u32 FIRST_SLOT = at(0x80126108), SLOTS = at(0x8012610C);      // of the view's part of the depth table
 
 // The caller's work area, in the scratchpad
-enum : u32 { TABLE = 0, PACKET = 4, PACKET_END = 8, CAMERA = 0x0C, MIRRORED = 0x2C, LIGHT = 0x38, OTHER_LIGHT = 0x58, PIECE_CODE = 0xA8, PIECE_SLOT = 0x230,
+enum : u32 { TABLE = 0, PACKET = 4, PACKET_END = 8, CAMERA = 0x0C, MIRRORED = 0x2C, SCREEN = 0x30, LIGHT = 0x38, OTHER_LIGHT = 0x58, PIECE_CODE = 0xA8, PIECE_SLOT = 0x230,
              DEPTH = 0x234, PLACE = 0x238, TURNED = 0x258, LIT = 0x298, OTHER_LIT = 0x2D8, HAZE = 0x318, POINT = 0x31C };
 // The corners go round the quadrangle; the GPU wants the third and the fourth the other way round
 constexpr u32 POINTS[4] = {POINT, POINT + 4, POINT + 12, POINT + 8};    // in the work area
@@ -36,6 +39,8 @@ struct Corner {
 enum : u32 { RIGHT = 1, LEFT = 2, BEHIND = 4 };     // RIGHT: it is not beyond the right side; LEFT the same; BEHIND: it is
 Corner g_corners[256];
 u32 g_round;
+s32 g_spare;                                        // how far beside the view it still counts as in it
+int g_checked = -1;                                 // how many calls the two were held against each other in, -1: not asked for
 
 void project(Gte &g, Corner &k, u32 place, u32 offset)
 {
@@ -50,7 +55,7 @@ void project(Gte &g, Corner &k, u32 place, u32 offset)
     memcpy(k.mac, g.d + 24, sizeof k.mac);
     k.sxy = g.d[14], k.sz = g.d[19], k.flag = g.c[31], k.exact = g.exact[2];
     const s32 x = (s32)k.mac[1], depth = (s32)k.mac[3];
-    k.beside = (x < depth ? RIGHT : 0) | ((s32)(0u - k.mac[1]) < depth ? LEFT : 0) | (depth < 0 ? BEHIND : 0);
+    k.beside = (x < depth + g_spare ? RIGHT : 0) | ((s32)(0u - k.mac[1]) < depth + g_spare ? LEFT : 0) | (depth < -g_spare ? BEHIND : 0);
     k.round = g_round;
 }
 // The GTE as it is when these four have just been projected one after the other
@@ -88,6 +93,45 @@ void put_point(u32 a, const Corner &k)              // a word that is a point on
     if (ScreenPoint *p = gte_points ? psx_point(a) : nullptr)
         *p = {k.sxy, k.exact};
 }
+void mark_point(u32 a, uint16_t face)
+{
+    if (ScreenPoint *p = psx_point(a))
+        p->exact.spare = face;
+}
+// Which side of a quadrangle is seen. The game asks the first three corners only, in whole pixels. But the slopes beside the road are not flat:
+// where those three are just turned away much of the rest may still be seen, and there was a hole with the horizon in it. So here it is any three
+// of the four, by the exact points. face: the marks for what may turn on the way to another picture (gte.h).
+enum class Side { GAME, SEEN, AWAY };               // GAME: there are no exact points
+Side side_of(const Gte &g, const Corner *const *q, bool mirrored, uint16_t &face)
+{
+    constexpr double MAY_TURN = 40;                 // 64 to a metre: how far from its plane the camera may get until the next picture
+    const double lens = g.c[26] & 0xFFFF, middle_x = (double)(s32)g.c[24] / 65536, middle_y = (double)(s32)g.c[25] / 65536;
+    double p[4][3], most = -1e30, least = 1e30;
+    for (int i = 0; i < 4; i++) {
+        const Exact &e = q[i]->exact;
+        if (e.z == 0 || lens == 0)
+            return Side::GAME;
+        p[i][0] = (e.x - middle_x) * e.z / lens, p[i][1] = (e.y - middle_y) * e.z / lens, p[i][2] = e.z;
+    }
+    constexpr int THREE[4][3] = {{0, 1, 2}, {0, 2, 3}, {0, 1, 3}, {1, 2, 3}};
+    for (const auto &t : THREE) {
+        const double *o = p[t[0]], *a = p[t[1]], *b = p[t[2]];
+        const double u[3] = {a[0] - o[0], a[1] - o[1], a[2] - o[2]}, v[3] = {b[0] - o[0], b[1] - o[1], b[2] - o[2]};
+        const double n[3] = {u[1] * v[2] - u[2] * v[1], u[2] * v[0] - u[0] * v[2], u[0] * v[1] - u[1] * v[0]};
+        const double size = std::sqrt(n[0] * n[0] + n[1] * n[1] + n[2] * n[2]);
+        if (size < 1)                               // two corners are one
+            continue;
+        const double away = (n[0] * o[0] + n[1] * o[1] + n[2] * o[2]) / size * (mirrored ? -1 : 1);
+        most = std::max(most, away), least = std::min(least, away);
+    }
+    if (most < least)
+        return Side::GAME;
+    const bool moves = race_moves();
+    face = 0;
+    if (moves && most < MAY_TURN && most > -MAY_TURN)
+        face = (mirrored ? FACE_MINUS : FACE_PLUS) | FACE_SIDED | (most > 0 ? 0 : FACE_AWAY);
+    return most > 0 || face ? Side::SEEN : Side::AWAY;
+}
 void put_colour(u32 a, u32 z)                       // the 15 bits above z, 8 for each part; the fourth byte stays
 {
     const u32 colour = z >> 16;
@@ -118,6 +162,10 @@ void near_road(Ctx &c)
             g_round++;
     };
     g_round++;
+    // The game leaves out what is not in its own picture, piece by piece. But that picture is shown moved by up to 1/32 s, and the camera of a replay
+    // may go sideways close to the ground: there the road was missing at the edge until the next one.
+    const bool spares = g_checked < 0 && race_spares();
+    g_spare = spares ? SPARE_GROUND : 0;
     u32 face = LW(what + 0x1C);
     const auto quadrangle = [&] {
         if (LW(work + PACKET) >= LW(work + PACKET_END))
@@ -154,7 +202,14 @@ void near_road(Ctx &c)
             op_div(step, (u32)(s32)(s8)LB(kind + 7), beat, step);
             texture += beat << 4;
         }
-        const bool both_sides = !(marks & 0x40);
+        bool both_sides = !(marks & 0x40);
+        uint16_t side = 0;
+        if (!both_sides && gte_points && g_checked < 0) {
+            const Side seen = side_of(g, q, LW(work + MIRRORED) == 1, side);
+            if (seen == Side::AWAY)
+                return;
+            both_sides = seen == Side::SEEN;
+        }
         c.r[17] = marks, c.r[18] = both_sides, c.r[22] = face, c.r[23] = texture;
 
         const bool lights = LW(LIGHTS);
@@ -176,6 +231,8 @@ void near_road(Ctx &c)
             return (s32)((u32)least << 2) < 2049;
         };
         if ((s32)depth < (s32)g_tune.split_ground && near_by()) {
+            if (side & FACE_AWAY)                   // the pieces do not carry the marks
+                return;
             SW(work + PIECE_CODE, LH(texture + 0xE) | 0x3C);
             SW(work + PIECE_SLOT, slot);
             if (gte_fine) {                         // the pieces' exact points are found by the corners': these have to be the latest put down
@@ -191,7 +248,13 @@ void near_road(Ctx &c)
             if (own)
                 c.r[29] = LW(OTHER_STACK), SW(OTHER_STACK, frame), SW(OWN_STACK, 0);
             c.r[4] = texture, c.r[5] = both_sides, c.r[6] = work, c.r[31] = own ? at(0x800B01CC) : at(0x800B020C);
+            const u32 screen[2] = {LW(work + SCREEN), LW(work + SCREEN + 4)};
+            if (spares)                             // gpu.cpp leaves out what is too far away from the picture
+                SW(work + SCREEN, 0x7FFF), SW(work + SCREEN + 4, 0x7FFF);
+            g_tune.split_least = spares ? 0u - 0x7FFF : 0, g_tune.split_behind = 0u - 4 * (u32)g_spare;    // the pieces' places are four times as large
             pieces(c);
+            SW(work + SCREEN, screen[0]), SW(work + SCREEN + 4, screen[1]);
+            g_tune.split_least = g_tune.split_behind = 0;
             if (own) {
                 const u32 other = c.r[29];
                 c.r[29] = LW(OTHER_STACK), SW(OTHER_STACK, other), SW(OWN_STACK, 1);
@@ -219,6 +282,8 @@ void near_road(Ctx &c)
         put_point(packet + 0x14, *q[1]);
         put_point(packet + 0x20, *q[3]);
         put_point(packet + 0x2C, *q[2]);
+        for (u32 i = 0; side && i < 4; i++)
+            mark_point(packet + 8 + 12 * i, side);
         c.r[17] = packet;
         if (LH(face) & 0x8000) {
             // without shade
@@ -266,8 +331,6 @@ void near_road(Ctx &c)
     c.r[29] = stack;
 }
 
-int g_checked = -1;                                 // how many calls the two were held against each other in, -1: not asked for
-
 // What races seldom have, put into the state that both begin from
 constexpr int RARE = 9;
 void make_rare(Ctx &c, int which)
@@ -300,7 +363,7 @@ void make_rare(Ctx &c, int which)
 void both(Ctx &c)
 {
     static std::vector<u8> before(sizeof g_memory), after(sizeof g_memory);
-    const struct { u32 at, size; } PARTS[] = {{0, RAM_SIZE}, {0x800000, 0x400}, {0xC00000, EXTRA_SIZE}};
+    const struct { u32 at, size; } PARTS[] = {{0, RAM_SIZE}, {0x800000, 0x400}, {EXTRA_RAM & 0xFFFFFF, EXTRA_SIZE}};
     const auto copy = [&](u8 *to, const u8 *from) {
         for (const auto &p : PARTS)
             memcpy(to + p.at, from + p.at, p.size);

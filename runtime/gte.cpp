@@ -327,7 +327,7 @@ template <int shift, bool lm> struct Unit {
             return;
         }
         const float q = (float)(g.c[H] & 0xFFFF) / at[2];
-        g.exact[2] = {at[0] * q * ((float)gte_width / 4096.0f) + (float)(s32)g.c[OFX] / 65536.0f, at[1] * q + (float)(s32)g.c[OFY] / 65536.0f, units == 0 ? at[2] : at[2] / units, 0, 0, gte_owner};
+        g.exact[2] = {at[0] * q * ((float)gte_width / 4096.0f) + (float)(s32)g.c[OFX] / 65536.0f, at[1] * q + (float)(s32)g.c[OFY] / 65536.0f, units == 0 ? at[2] : at[2] / units, 0, 0, gte_owner, gte_face};
     }
 
     ALWAYS void mvmva(u32 op)
@@ -427,6 +427,7 @@ template <int shift, bool lm> struct Unit {
         case 0x01: project(matrix(0), 0, true); break;                                              // RTPS
         case 0x30: {                                                                                // RTPT
             const Matrix m = matrix(0);
+            gte_face = 0;
             project(m, 0, false), project(m, 1, false), project(m, 2, true);
             break;
         }
@@ -434,6 +435,15 @@ template <int shift, bool lm> struct Unit {
             s64 x0 = lo16(g.d[SXY0]), y0 = hi16(g.d[SXY0]), x1 = lo16(g.d[SXY1]), y1 = hi16(g.d[SXY1]);
             s64 x2 = lo16(g.d[SXY2]), y2 = hi16(g.d[SXY2]);
             set_mac0(x0 * y1 + x1 * y2 + x2 * y0 - x0 * y2 - x1 * y0 - x2 * y1);
+            Exact *const e = g.exact;
+            if (gte_sides && e[0].z != 0 && e[1].z != 0 && e[2].z != 0) {
+                double area = ((double)e[1].x - e[0].x) * ((double)e[2].y - e[0].y) - ((double)e[2].x - e[0].x) * ((double)e[1].y - e[0].y);
+                if ((e[0].z < 0) != ((e[1].z < 0) != (e[2].z < 0)))         // seen through the camera, it is the other way round
+                    area = -area;
+                gte_face = area * gte_sides < 0 ? FACE_SIDED | FACE_AWAY : FACE_SIDED;
+                e[0].spare = e[1].spare = e[2].spare = gte_face;
+                g.d[MAC0] = 0;
+            }
             break;
         }
         case 0x0C: {                                                                                // OP

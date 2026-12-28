@@ -19,7 +19,7 @@ enum { E1, E2, E3, E4, E5, E6 };
 std::vector<uint32_t> pending;
 bool use_exact;
 bool fast, keeping;                     // gpu_fast(), gpu_keep()
-float wider = 1;
+float wider = 1, nearby = 0;
 
 float wide = 1;
 bool racing;
@@ -233,8 +233,8 @@ bool soft_shadow(GpuStyle s, const GpuVertex *v, const Exact *place)
 }
 
 // The glow of a light is a fan of 6 or 8 triangles, bright in the middle and black at the rim: a cone, whose corners and tip are seen. Here it is
-// a third as large again, round, and falls off as light does.
-bool soft_glow(const GpuStyle &s, const GpuVertex *v, const Exact *place)
+// a third as large again, round, and falls off as light does. A backend that can reckon that for each pixel gets it as it is, the others as rings.
+bool soft_glow(GpuStyle s, const GpuVertex *v, const Exact *place)
 {
     const auto black = [](const GpuVertex &p) { return !(p.r | p.g | p.b); };
     if (!black(v[0]) || black(v[1]) || !black(v[2]) || !(place[0].z > 0 && place[1].z > 0 && place[2].z > 0))
@@ -248,6 +248,23 @@ bool soft_glow(const GpuStyle &s, const GpuVertex *v, const Exact *place)
         return true;                    // a point
     const float turn = std::clamp((ax * bx + ay * by) / (a * b), 0.0f, 1.0f), half = 2 * std::sqrt((1 + turn) / 2);     // the third way is in the middle of the two
     const float ways[3][2] = {{ax, ay}, {(ax + bx) / half, (ay + by) / half}, {bx, by}};
+    if (backend->glows()) {
+        // The corners lie so far beyond the rim that the side between two of them does not cut it. All are equally far out, and neighbours have the
+        // same ones: a triangle that is too wide for that is two.
+        constexpr float OUT = 1.17f, WIDEST = 0.465f;       // of 62 degrees: 1 / cos(31)
+        s.glow = true, s.whole = false;                     // it has exact points in any case
+        const float at[3][2] = {{1, 0}, {half / 2, std::sqrt(std::max(1 - half * half / 4, 0.0f))}, {turn, std::sqrt(1 - turn * turn)}};
+        const Corner middle = {{place[1].x, place[1].y, place[1].z, 0, 0, place[1].owner}, v[1].r, v[1].g, v[1].b, v[1].haze};
+        Corner ends[3];
+        for (int i = 0; i < 3; i++)
+            ends[i] = {{place[1].x + ways[i][0] * squeezed * LARGER * OUT, place[1].y + ways[i][1] * LARGER * OUT, place[1].z, (int16_t)std::lround(at[i][0] * OUT * GLOW_RIM * 256),
+                        (int16_t)std::lround(at[i][1] * OUT * GLOW_RIM * 256), place[1].owner}, v[1].r, v[1].g, v[1].b, v[1].haze};
+        if (turn > WIDEST)
+            mesh_triangle(s, middle, ends[0], ends[2]);
+        else
+            mesh_triangle(s, middle, ends[0], ends[1]), mesh_triangle(s, middle, ends[1], ends[2]);
+        return true;
+    }
     const int rings = std::max(a, b) < 1 ? 2 : RINGS;
     Corner before[3], next[3];
     for (int ring = 0; ring <= rings; ring++) {
@@ -303,10 +320,16 @@ bool is_sharp(const GpuStyle &s) { return extras.sharp && racing && s.textured &
 // Not one pixel of it is inside the clip.
 bool beside(const GpuStyle &s, const Exact *p, int count, bool moves)
 {
-    const float more_x = moves ? (float)(s.clip_x1 - s.clip_x0) * 0.3f : 0, more_y = moves ? (float)(s.clip_y1 - s.clip_y0) * 0.3f : 0;
-    for (int i = 0; i < count; i++)
+    float nearest = p[0].z;
+    for (int i = 0; i < count; i++) {
         if (!(p[i].z > 0))
             return false;
+        nearest = std::min(nearest, p[i].z);
+    }
+    // what is near moves farther on the screen
+    const float least = moves ? nearby / nearest : 0;
+    const float more_x = moves ? std::max((float)(s.clip_x1 - s.clip_x0) * 0.3f, least) : 0;
+    const float more_y = moves ? std::max((float)(s.clip_y1 - s.clip_y0) * 0.3f * wider, least) : 0;
     float x0 = p[0].x, y0 = p[0].y, x1 = x0, y1 = y0;
     for (int i = 1; i < count; i++) {
         x0 = std::min(x0, p[i].x), x1 = std::max(x1, p[i].x);
@@ -401,6 +424,11 @@ void polygon(const uint32_t *w, const Exact *exact)
         moves = points[i]->owner == points[0]->owner;
     const bool world = exact && places_of(points, count, place, sky, moves);
     moves = moves && world;
+    uint16_t face = 0;
+    for (int i = 0; exact && i < count; i++)
+        face |= points[i]->spare;
+    if ((face & FACE_AWAY) && !moves)
+        return;
     // Beside the picture, as a tenth of all is and more. The sky is looked at all the same, for the colour of the haze; and what is drawn of a
     // shadow or a light may be larger than what the game has.
     if (world && (use_exact || moves) && !sky && !s.semi && beside(s, place, count, moves)) {
@@ -409,7 +437,7 @@ void polygon(const uint32_t *w, const Exact *exact)
         return;
     }
     for (int i = 0; world && (use_exact || moves) && i < count; i++)
-        v[i].exact = place[i];
+        v[i].exact = place[i], v[i].exact.spare = face;
     s.whole = moves && !use_exact;
     s.to_x = (int16_t)sext11(env[E5]), s.to_y = (int16_t)sext11(env[E5] >> 11);
     s.sky = sky;
@@ -730,10 +758,10 @@ void gpu_fast(bool on)
     gte_fine = use_exact || fast;
     points_wanted();
 }
-void gpu_keep(bool on, float more)
+void gpu_keep(bool on, float more, float near_more)
 {
     keeping = on;
-    wider = on ? more : 1;
+    wider = on ? more : 1, nearby = on ? near_more : 0;
     gpu_wide_view();
 }
 void gpu_extras(const GpuExtras &e)
@@ -1227,6 +1255,12 @@ template <bool GOURAUD, int COUNT> bool world_polygon(const uint8_t *words, cons
     if (exact[0]->z >= SKY_FAR || (!use_exact && !moves))
         return false;
 
+    uint16_t face = 0;
+    for (int i = 0; i < COUNT; i++)
+        face |= exact[i]->spare;
+    if ((face & FACE_AWAY) && !moves)
+        return false;                               // polygon() leaves it out
+
     env[E1] = (env[E1] & ~0x9FFu) | (w[2 + STEP] >> 16 & 0x9FF);
     // the style of the one before, if nothing has changed that it comes from
     static struct { uint32_t env[6], command, clut; bool known; GpuStyle s; } like;
@@ -1243,7 +1277,7 @@ template <bool GOURAUD, int COUNT> bool world_polygon(const uint8_t *words, cons
     GpuStyle s = like.s;
     Exact place[COUNT];
     for (int i = 0; i < COUNT; i++)
-        place[i] = {exact[i]->x + (float)s.to_x, exact[i]->y + (float)s.to_y, exact[i]->z, exact[i]->u, exact[i]->v, exact[i]->owner};
+        place[i] = {exact[i]->x + (float)s.to_x, exact[i]->y + (float)s.to_y, exact[i]->z, exact[i]->u, exact[i]->v, exact[i]->owner, face};
     if (racing && extras.haze && (haze.hills.count || haze.dome.count))
         mix_haze();
     if (before && beside(s, place, COUNT, moves))
@@ -1348,7 +1382,7 @@ struct Told : GpuBackend {
     void add(const GpuStyle &s)
     {
         numbers({s.textured, s.raw_texture, s.semi, s.dither, s.blend, s.depth, s.page_x, s.page_y, s.clut_x, s.clut_y, s.window_mask_x, s.window_mask_y, s.window_x, s.window_y,
-                 s.clip_x0, s.clip_y0, s.clip_x1, s.clip_y1, s.set_mask, s.check_mask, s.sharp, s.holes, s.haze[0], s.haze[1], s.haze[2], s.sky, s.whole, s.to_x, s.to_y, s.flat});
+                 s.clip_x0, s.clip_y0, s.clip_x1, s.clip_y1, s.set_mask, s.check_mask, s.sharp, s.holes, s.haze[0], s.haze[1], s.haze[2], s.sky, s.whole, s.to_x, s.to_y, s.flat, s.glow});
         bytes(&width, 4), bytes(&still, 4);
     }
     void add(const GpuVertex &v) { numbers({v.x, v.y, v.r, v.g, v.b, v.u, v.v, v.haze}), bytes(&v.exact, sizeof v.exact); }

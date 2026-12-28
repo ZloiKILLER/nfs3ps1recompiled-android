@@ -121,20 +121,35 @@ void N_LoadTurnToo(Ctx &c)
     turn(c, matrix);
 }
 
-// (place, to): turns a place by the matrix in the GTE, by which it comes out in whole 1/64 m
+// (place, to): turns a place by the matrix in the GTE, by which it comes out in whole 1/64 m. The game hands the place over in 16 bits, enough for
+// 512 m; the longer view has things and parts of the track farther than that, which came out 1024 m beside where they are. Those are turned whole.
 void T_TurnedPlace(Ctx &c);
 void N_TurnedPlace(Ctx &c)
 {
     const u32 from = c.r[4], to = c.r[5];
-    const float v[3] = {number(from), number(from + 4), number(from + 8)};
+    const s32 place[3] = {(s32)LW(from), (s32)LW(from + 4), (s32)LW(from + 8)};
+    bool far = false;
+    for (const s32 p : place)
+        far = far || p >> 10 != (s16)(p >> 10);
     T_TurnedPlace(c);
+    if (far) {
+        const u32 *t = c.gte.c;
+        const s16 rows[3][3] = {{(s16)t[0], (s16)(t[0] >> 16), (s16)t[1]}, {(s16)(t[1] >> 16), (s16)t[2], (s16)(t[2] >> 16)}, {(s16)t[3], (s16)(t[3] >> 16), (s16)t[4]}};
+        for (u32 i = 0; i < 3; i++) {
+            s64 sum = (s64)(s32)t[5 + i] << 12;
+            for (u32 k = 0; k < 3; k++)
+                sum += (s64)rows[i][k] * (place[k] >> 10);
+            SW(to + 4 * i, (u32)(sum >> 12) << 10);
+        }
+    }
     float m[9];
     if (!gte_fine || !gte_fine_now(c.gte, m))
         return;
+    const float most = far ? 0x20000 : 0x2000;      // so much may come of what was cut off
     for (u32 i = 0; i < 3; i++) {
         const float moved = (float)(s32)c.gte.c[5 + i] * 1024;
-        const float is = m[3 * i] * v[0] + m[3 * i + 1] * v[1] + m[3 * i + 2] * v[2] + moved, was = number(to + 4 * i);
-        if (std::fabs(is - was) < 0x2000)       // farther than 512 m the GTE's own numbers have run over: then as it was
+        const float is = m[3 * i] * (float)place[0] + m[3 * i + 1] * (float)place[1] + m[3 * i + 2] * (float)place[2] + moved, was = number(to + 4 * i);
+        if (std::fabs(is - was) < most)
             SW(to + 4 * i, (u32)(s32)std::lround(is));
     }
 }
@@ -163,8 +178,22 @@ void N_PlacesInView(Ctx &c)
 void T_CarPlain(Ctx &c);
 void T_CarNear(Ctx &c);
 void T_CarMirror(Ctx &c);
-void N_CarPlain(Ctx &c) { car(c.r[4]), T_CarPlain(c); }
-void N_CarNear(Ctx &c) { car(c.r[4]), T_CarNear(c); }
+// (part, workspace). In a picture that is shown moved all faces are wanted, see gte_sides: +2Ch says which way round the game has them.
+bool all_faces();
+namespace {
+// Not the few parts that the plain one of the two splits by RTPT (see gte_face): there the game's own choice stays.
+constexpr u32 SPLIT_PARTS = at(0x80109E00);
+struct Sides {
+    Sides(u32 part, u32 workspace, bool plain)
+    {
+        if (all_faces() && !(plain && LW(SPLIT_PARTS + 4 * LW(part + 0x3C))))
+            gte_sides = LW(workspace + 0x2C) ? -1 : 1;
+    }
+    ~Sides() { gte_sides = 0, gte_face = 0; }
+};
+}
+void N_CarPlain(Ctx &c) { car(c.r[4]); Sides sides(c.r[4], c.r[5], true); T_CarPlain(c); }
+void N_CarNear(Ctx &c) { car(c.r[4]); Sides sides(c.r[4], c.r[5], false); T_CarNear(c); }
 void N_CarMirror(Ctx &c) { car(c.r[4]), T_CarMirror(c); }
 
 // ---- the sky -------------------------------------------------------------------
@@ -181,6 +210,7 @@ constexpr u32 LOWER_ROW = 0x7C, UPPER_ROW = 0x38, EDGE_ROW = 0xC0, DOME_POINTS =
 u32 sky_workspace;                              // 0: no sky is being drawn
 float sky_turn[9];
 
+void note_sky(float lens);
 Exact seen(const Ctx &c, float x, float y, float z)
 {
     const float *m = sky_turn;
@@ -188,6 +218,7 @@ Exact seen(const Ctx &c, float x, float y, float z)
     if (depth <= 0)
         return {0, 0, 0};
     const float q = (float)(c.gte.c[26] & 0xFFFF) / depth;
+    note_sky((float)(c.gte.c[26] & 0xFFFF));
     return {(m[0] * x + m[1] * y + m[2] * z) * q * ((float)gte_width / 4096.0f) + (float)(s32)c.gte.c[24] / ONE,
             (m[3] * x + m[4] * y + m[5] * z) * q + (float)(s32)c.gte.c[25] / ONE, depth, 0, 0, gte_owner};
 }
@@ -427,6 +458,12 @@ bool scene_open, scene_told;                    // a picture is being drawn; all
 Drew drew = Drew::USUAL;
 bool kept;
 s64 drawn_beat = -1, drawn_step = -1;
+// The sky of a view has an H of its own
+void note_sky(float lens)
+{
+    if (scene_open && gte_owner)
+        scene.view[((gte_owner & 0xFF) - 1) & 1].sky = lens;
+}
 double number(u32 a, double unit) { return (double)(s32)LW(a) / unit; }
 
 ScenePlace place_at(u32 place, u32 turn)
@@ -459,7 +496,8 @@ void fast_picture(Ctx &c)
     wider = 1;
     for (int v = 0; v < 2; v++)
         wider = std::max(wider, redraw_wider(shown_last[v], last_view[v]));
-    gpu_keep(true, wider);
+    // so much may come in from the side, in pixels times the depth: the camera of a replay goes along beside a car
+    gpu_keep(true, wider, SPARE_GROUND * std::max({190.0f, last_view[0].lens, last_view[1].lens}));
     T_Picture(c);
     gpu_keep(false);
     scene_open = false;
@@ -473,6 +511,11 @@ void fast_picture(Ctx &c)
 }
 }
 Drew race_drew() { return drew; }
+bool race_moves() { return scene_open && gte_points && gte_owner; }
+// The ground near the camera is kept beside the picture, too: only where there is room for it, see N_DrawMemory()
+bool race_spares() { return race_moves() && (g_look.detail || g_look.reach > 1 || g_look.wide); }
+// Only where there is room for twice as much: see N_DrawMemory()
+bool all_faces() { return scene_open && gte_points && gte_owner >> 8 && (g_look.detail || g_look.reach > 1 || g_look.wide); }
 bool race_kept() { return kept && (scene_open || !gpu_new_picture()); }
 
 // (a view of a picture, its camera ready)

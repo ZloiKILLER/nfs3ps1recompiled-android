@@ -27,21 +27,21 @@ struct PsxFunc { u32 addr; Fn fn; };
 extern const PsxFunc g_functions[];     // in the order of the addresses, made by the generator
 extern const int g_function_count;
 
-// All memory in one piece, by the low 24 bits of an address: the RAM at 0, the scratchpad at 800000h, the port's own at C00000h. So one look at
+// All memory in one piece, by the low 24 bits of an address: the RAM at 0, the scratchpad at 800000h, the port's own at A00000h. So one look at
 // the address is enough, and no branch for what most of them are. Of the 16 MB only what is used takes room.
 extern u8 g_memory[0x1000000];
 constexpr u32 RAM_SIZE = 0x200000;
 constexpr u8 *g_ram = g_memory;
 constexpr u8 *g_scratch = g_memory + 0x800000;
 // Memory of the port's own at addresses where the console has none, for what does not fit into its 2 MB. The GPU's lists reach it too.
-constexpr u32 EXTRA_RAM = 0x80C00000, EXTRA_SIZE = 0x400000;
-constexpr u8 *g_extra = g_memory + 0xC00000;
+constexpr u32 EXTRA_RAM = 0x80A00000, EXTRA_SIZE = 0x600000;
+constexpr u8 *g_extra = g_memory + (EXTRA_RAM & 0xFFFFFF);
 
 // Numbers of the game's code that the port may change: tools/recomp/tuned.txt. These are the game's own.
 struct Tune {
     u32 depth_last = 0xBB3, depth_last_less = 0u - 0xBB3;
     u32 fine_things = 0x6400;
-    u32 split_ground = 0x190;
+    u32 split_ground = 0x190, split_least = 0, split_behind = 0;
     u32 aside = 128u << 16, aside_less = 0u - (128u << 16);
     u32 car_range = 200u << 16;
     u32 car_range_two = 150u << 16;
@@ -79,7 +79,7 @@ inline u8 *psx_host(u32 a)
         return nullptr;                         // psx_io_read() and psx_io_write() know the devices, and stop at the rest
 #endif
     const u32 p = a & 0xFFFFFF;
-    if (__builtin_expect(p - 0x801000 < 0xC00000 - 0x801000, 0))
+    if (__builtin_expect(p - 0x801000 < (EXTRA_RAM & 0xFFFFFF) - 0x801000, 0))
         return nullptr;
     return g_memory + p;
 }
