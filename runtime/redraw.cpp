@@ -364,6 +364,38 @@ bool ground_faces(const float (*is)[3], int count, bool plus)
     return false;
 }
 
+typedef float Four __attribute__((vector_size(16)));
+typedef int32_t Which __attribute__((vector_size(16)));     // of the four: all bits or none
+Four four(const float *p)
+{
+    Four v;
+    std::memcpy(&v, p, sizeof v);
+    return v;
+}
+Four four(float f) { return Four{f, f, f, f}; }
+bool any(Which w)
+{
+#ifdef __aarch64__
+    return vmaxvq_u32((uint32x4_t)w) != 0;
+#else
+    return w[0] | w[1] | w[2] | w[3];
+#endif
+}
+// Each corner's own three
+void rows(Four x, Four y, Four z, float (*to)[3])
+{
+    for (int i = 0; i < 4; i++)
+        to[i][0] = x[i], to[i][1] = y[i], to[i][2] = z[i];
+}
+// std::floor(), and what is more than 4096 from 0 is cut off
+Which pixels(Four v)
+{
+    const Four least = four(-4096.0f), most = four(4096.0f);
+    v = v < least ? least : v > most ? most : v;
+    const Which n = __builtin_convertvector(v, Which);
+    return n + (__builtin_convertvector(n, Four) > v);
+}
+
 struct Point { float x, y, z, r, g, b, u, v, haze; };
 Point halfway(const Point &a, const Point &b)   // where the side from a to b comes to NEAREST
 {
@@ -376,37 +408,9 @@ void put_places(const GpuStyle &s, GpuVertex &v, float x, float y, float z)
     v.x = (int16_t)std::clamp(std::floor(x), -4096.0f, 4096.0f), v.y = (int16_t)std::clamp(std::floor(y), -4096.0f, 4096.0f);
     v.exact.x = x, v.exact.y = y, v.exact.z = s.whole ? 0 : z;
 }
-}
-
-void redraw_polygon(GpuBackend &to, const GpuStyle &s, const GpuVertex *v, int count, const Moved &m, float middle_x, float middle_y)
+// What lies partly behind the camera, or too near. at: the corners before it. By itself, so that the many others have less to put by
+[[gnu::noinline]] void cut_off(GpuBackend &to, const GpuStyle &s, const GpuVertex *v, int count, const float (*at)[3], float middle_x, float middle_y)
 {
-    GpuVertex moved[4];
-    float at[4][3], was[4][3], nearest = 1e30f;
-    const uint16_t face = v[0].exact.spare;
-    if (m.still && (face & FACE_AWAY))
-        return;
-    for (int i = 0; i < count; i++) {
-        moved[i] = v[i];
-        const float z = v[i].exact.z;
-        if (m.still) {
-            if (s.whole)
-                moved[i].exact.z = 0;
-            at[i][0] = (v[i].exact.x - middle_x) * z, at[i][1] = (v[i].exact.y - middle_y) * z, at[i][2] = z;
-        } else {
-            const float x = (v[i].exact.x - middle_x) * z, y = (v[i].exact.y - middle_y) * z;
-            was[i][0] = x, was[i][1] = y, was[i][2] = z;
-            for (int k = 0; k < 3; k++)
-                at[i][k] = m.turn[3 * k] * x + m.turn[3 * k + 1] * y + m.turn[3 * k + 2] * z + m.move[k];
-        }
-        nearest = std::min(nearest, at[i][2]);
-    }
-    if (!m.still && (face & (FACE_PLUS | FACE_MINUS) ? !ground_faces(at, count, face & FACE_PLUS) : (face & FACE_SIDED) && !faces(was, at, count, face & FACE_AWAY)))
-        return;
-    if (nearest >= NEAREST || (m.still && (nearest > 0 || s.whole))) {
-        for (int i = 0; i < count && !m.still; i++)
-            put_places(s, moved[i], at[i][0] / at[i][2] + middle_x, at[i][1] / at[i][2] + middle_y, at[i][2]);
-        return count == 4 ? to.quad(s, moved) : to.triangle(s, moved);
-    }
     to.memory.place = nullptr;                  // what is cut off has other corners each time
     for (int first = 0; first + 3 <= count; first++) {
         Point points[4];
@@ -439,28 +443,44 @@ void redraw_polygon(GpuBackend &to, const GpuStyle &s, const GpuVertex *v, int c
         }
     }
 }
+}
+
+void redraw_polygon(GpuBackend &to, const GpuStyle &s, const GpuVertex *v, int count, const Moved &m, float middle_x, float middle_y)
+{
+    const uint16_t face = v[0].exact.spare;
+    if (m.still && (face & FACE_AWAY))
+        return;
+    // All corners at once, a triangle's last one twice: the same sums as in Herd::move()
+    const Exact &p0 = v[0].exact, &p1 = v[1].exact, &p2 = v[2].exact, &p3 = v[count - 1].exact;
+    const Four x = {p0.x, p1.x, p2.x, p3.x}, y = {p0.y, p1.y, p2.y, p3.y}, z = {p0.z, p1.z, p2.z, p3.z};
+    const Four a = (x - middle_x) * z, b = (y - middle_y) * z;
+    const auto turned = [&](int k) { return m.still ? k == 0 ? a : k == 1 ? b : z : m.turn[3 * k] * a + m.turn[3 * k + 1] * b + m.turn[3 * k + 2] * z + m.move[k]; };
+    const Four to_x = turned(0), to_y = turned(1), to_z = turned(2);
+    float at[4][3];
+    if (!m.still && (face & (FACE_PLUS | FACE_MINUS | FACE_SIDED))) {
+        float was[4][3];
+        rows(to_x, to_y, to_z, at), rows(a, b, z, was);
+        if (face & (FACE_PLUS | FACE_MINUS) ? !ground_faces(at, count, face & FACE_PLUS) : !faces(was, at, count, face & FACE_AWAY))
+            return;
+    }
+    if (m.still ? s.whole || !any(z <= 0.0f) : !any(to_z < NEAREST)) {
+        GpuVertex moved[4];
+        std::copy(v, v + count, moved);
+        const Four is_x = m.still ? x : to_x / to_z + middle_x, is_y = m.still ? y : to_y / to_z + middle_y;
+        const Which px = pixels(is_x), py = pixels(is_y);
+        for (int i = 0; i < count; i++) {
+            if (!m.still)
+                moved[i].x = (int16_t)px[i], moved[i].y = (int16_t)py[i], moved[i].exact.x = is_x[i], moved[i].exact.y = is_y[i], moved[i].exact.z = to_z[i];
+            if (s.whole)
+                moved[i].exact.z = 0;
+        }
+        return count == 4 ? to.quad(s, moved) : to.triangle(s, moved);
+    }
+    rows(to_x, to_y, to_z, at);
+    cut_off(to, s, v, count, at, middle_x, middle_y);
+}
 
 // ---- many at once ---------------------------------------------------------------
-namespace {
-typedef float Four __attribute__((vector_size(16)));
-typedef int32_t Which __attribute__((vector_size(16)));     // of the four: all bits or none
-Four four(const float *p)
-{
-    Four v;
-    std::memcpy(&v, p, sizeof v);
-    return v;
-}
-Four four(float f) { return Four{f, f, f, f}; }
-bool any(Which w)
-{
-#ifdef __aarch64__
-    return vmaxvq_u32((uint32x4_t)w) != 0;
-#else
-    return w[0] | w[1] | w[2] | w[3];
-#endif
-}
-}
-
 void Herd::add(const GpuStyle &s, const GpuVertex *v, int count, float middle_x, float middle_y, bool seen, bool fresh)
 {
     const Exact &e = v[0].exact;
@@ -538,8 +558,7 @@ void Herd::move(const Run &r, const Moved &m, int from, int to, GpuHow *how, Gpu
         }
         if (side != ALWAYS) {
             float is[4][3];
-            for (int k = 0; k < 4; k++)
-                is[k][0] = to_x[k], is[k][1] = to_y[k], is[k][2] = to_z[k];
+            rows(to_x, to_y, to_z, is);
             const bool shows = side == PLUS || side == MINUS ? ground_faces(is, ones_[(size_t)i].count, side == PLUS)
                                                              : (round_of(side >= SECOND ? is + 1 : is) > 0) == (side == FIRST || side == SECOND);
             if (!shows) {

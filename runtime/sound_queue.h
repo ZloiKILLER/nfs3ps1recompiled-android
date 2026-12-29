@@ -18,7 +18,7 @@ public:
     void next(int waiting, const int16_t *samples, int count)
     {
         out.clear();
-        if (waiting <= 0) {                     // it begins with a silence, also after a standstill
+        if (waiting <= DRY) {                   // it begins with a silence, also after a standstill
             out.assign(WANTED * 2, 0);
             average = WANTED;
             leave = 0, tail.clear();
@@ -39,27 +39,29 @@ public:
         }
         const int left = std::min(leave, count);
         if (left && tail.empty())
-            tail.assign(samples, samples + std::min(left, FADE) * 2);
+            tail.assign(samples, samples + std::min(left, FADE) * 2), faded = 0;
         leave -= left;
         average -= (float)left;
         average = std::max(average, 0.0f);
         const size_t from = out.size();
         out.insert(out.end(), samples + left * 2, samples + count * 2);
         if (left < count && !tail.empty()) {    // what would have come goes over into what comes
-            const int n = std::min((int)tail.size() / 2, count - left);
+            const int all = (int)tail.size() / 2, n = std::min(all - faded, count - left);      // the rest of it with the next ones: a short one clicks
             for (int i = 0; i < n * 2; i++)
-                out[from + (size_t)i] = (int16_t)((tail[(size_t)i] * (n - i / 2) + out[from + (size_t)i] * (i / 2)) / n);
-            tail.clear();
+                out[from + (size_t)i] = (int16_t)((tail[(size_t)(faded * 2 + i)] * (all - faded - i / 2) + out[from + (size_t)i] * (faded + i / 2)) / all);
+            if ((faded += n) == all)
+                tail.clear();
         }
         speed = 1 + std::min(std::max((average - WANTED) / WANTED * 0.01f, -0.005f), 0.005f);
     }
 
 private:
-    static constexpr int FADE = 256;
+    static constexpr int FADE = 256, DRY = 16;  // so many are nothing: SDL keeps the last 7 back, which its filter needs beside what is yet to come
     void begin() { low = MOST * 2, low_before = 0, since = 0; }
     float average = WANTED;
     int low = MOST * 2, low_before = 0;         // the least that has waited in this second and in the one before
     int since = 0;                              // how much of the sound this second has had
     int leave = 0;                              // so many are still to be left out
     std::vector<int16_t> tail;                  // the first of those
+    int faded = 0;                              // so many of them have gone over already
 };

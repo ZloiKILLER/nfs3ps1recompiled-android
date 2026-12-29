@@ -46,7 +46,8 @@ SDL_Gamepad *g_pads[2] = {};            // by port
 std::string g_chosen[2];                // the pad the player has given to the port, by Android's descriptor of it; "" is any
 bool g_suspended = false;               // VRAM is put away, the game's clock stands
 bool g_context_lost = false;
-bool g_no_graphics = false;             // the new context cannot draw
+bool g_no_graphics = false;             // the new context cannot draw, or there is none
+bool g_ending = false;                  // the activity has been told so, and only its end is waited for
 bool g_redraw = false;                  // the window has lost its picture; while the game stands nothing else brings it back
 GpuQueue *g_queue = nullptr;            // draws on a second core (gpu_queue.h), for more than 30 pictures a second
 bool g_second_core = false;             // and it can be done
@@ -54,6 +55,7 @@ SDL_GLContext g_context = nullptr;      // while that thread has it
 int g_gone = 0;                         // calls of host_pad that still report the first player's pad as unplugged
 std::atomic<bool> g_paused{false};      // the pause's window is open, from Java's UI thread
 int g_back = 0;                         // calls of host_pad that still report Back
+std::atomic<bool> g_device_gone{false}; // Android has lost an input device, from Java's UI thread
 
 void say(const char *format, ...) __attribute__((format(printf, 1, 2)));
 void say(const char *format, ...)
@@ -517,7 +519,7 @@ private:
         int pictures = 0;
     } parts_[2];
     double played_ = 0, later_ = 0;
-    int put_off_ = 0, at_last_ = 0;
+    int put_off_ = 0, at_last_ = 0, emptied_ = 0, filled_ = 0;
     void parts(const GpuQueue::Picture &p, const Shows::Swaps &swaps)
     {
         const GpuTimes &t = gpu_gles_times;
@@ -529,6 +531,7 @@ private:
         to.swap_worked += swaps.worked, to.alone += t.alone, to.went_on += t.went_on, to.looked += t.looked, to.found += t.found;
         played_ += p.first && p.played_ms < 200 ? p.played_ms : 0;     // more than that was the loading
         put_off_ += swaps.put_off, at_last_ += swaps.at_last, later_ += swaps.later;
+        emptied_ += (int)t.emptied, filled_ = std::max(filled_, t.filled);
         if (parts_[0].pictures + parts_[1].pictures < 1000)
             return;
         const int core = sched_getcpu();
@@ -554,7 +557,8 @@ private:
             played_ / std::max(parts_[0].pictures, 1), g_queue ? g_queue->moving_ms : 0, core, khz / 1000);
         say("parts: %d of %d pictures were handed over while the next one was drawn, %d of them only before that went to the chip; all of them %.2f ms after they were drawn",
             put_off_, parts_[0].pictures + parts_[1].pictures, at_last_, later_ / (parts_[0].pictures + parts_[1].pictures));
-        parts_[0] = parts_[1] = Parts(), played_ = later_ = 0, put_off_ = at_last_ = 0;
+        say("parts: the smooth textures took up to %d of 1000 of their room, and were made anew %d times", filled_, emptied_);
+        parts_[0] = parts_[1] = Parts(), played_ = later_ = 0, put_off_ = at_last_ = emptied_ = filled_ = 0;
     }
 
     std::chrono::steady_clock::time_point last_;
@@ -692,7 +696,7 @@ bool SDLCALL lifecycle(void *, SDL_Event *event)
             if (!SDL_GL_GetCurrentContext() && !SDL_GL_MakeCurrent(g_window, g_context))       // the surface was gone before it could be taken back
                 g_context_lost = SDL_GL_CreateContext(g_window) != nullptr;
             SDL_GL_SetSwapInterval(1);
-            g_no_graphics = !gpu_gles_resume(g_context_lost);
+            g_no_graphics = !SDL_GL_GetCurrentContext() || !gpu_gles_resume(g_context_lost);
             g_redraw = true;
             window_size();
             port_resume();
@@ -760,8 +764,27 @@ void assign_pads()
     SDL_free(ids);
 }
 
+// SDL asks Android for its devices every three seconds only, and till then a lost pad steers on with what it held last. Not from the UI thread
+// that knows it: this asking takes the monitor of SDL's Java class, and SDL's own thread takes the joysticks' lock before that one.
+void look_for_lost_pads()
+{
+    JNIEnv *env = (JNIEnv *)SDL_GetAndroidJNIEnv();
+    if (!env)
+        return;
+    SDL_LockJoysticks();
+    if (jclass type = env->FindClass("org/libsdl/app/SDLControllerManager")) {
+        if (jmethodID id = env->GetStaticMethodID(type, "pollInputDevices", "()V"))
+            env->CallStaticVoidMethod(type, id);
+        env->DeleteLocalRef(type);
+    }
+    env->ExceptionClear();
+    SDL_UnlockJoysticks();
+}
+
 void events()
 {
+    if (g_device_gone.exchange(false))
+        look_for_lost_pads();           // it is among the events then
     SDL_Event event;
     while (SDL_PollEvent(&event)) {
         switch (event.type) {
@@ -821,8 +844,10 @@ void stay_paused()
 {
     say("paused");
     take_drawing();
-    g_redraw = false;
     port_pause();
+    if (g_sound)
+        SDL_PauseAudioStreamDevice(g_sound);    // or the phone would hear what waits to its end, and the sound break when it goes on
+    SDL_EnableScreenSaver();                    // the screen may go dark as ever: SDL keeps it lit while its window is there
     while (g_paused) {
         SDL_Delay(10);
         events();
@@ -834,6 +859,9 @@ void stay_paused()
             g_redraw = false;
         }
     }
+    SDL_DisableScreenSaver();
+    if (g_sound)
+        SDL_ResumeAudioStreamDevice(g_sound);
     port_resume();
     say("goes on");
 }
@@ -842,6 +870,8 @@ void pump()
 {
     static bool racing = false;
     events();
+    if (g_ending)
+        return;                         // or it would be stopped once more for want of graphics, with a second message
     if (racing != port_racing())
         tell_activity("setRacing", "(Z)V", racing = !racing);   // the buttons on the screen change their places
     if (g_no_graphics)
@@ -953,6 +983,7 @@ void open_sound()
 // Ends the activity, and with it the process. Leaving at once instead would make Android start the activity again.
 [[noreturn]] void end_game()
 {
+    g_ending = true;
     tell_activity("gameOver", "()V");
     // The activity's destruction arrives as a quit event, which pump() ends the process on.
     for (int i = 0; i < 300; i++) {
@@ -973,6 +1004,11 @@ extern "C" JNIEXPORT void JNICALL Java_dev_nfs3ps1_port_GameActivity_nativeSetBu
 extern "C" JNIEXPORT void JNICALL Java_dev_nfs3ps1_port_GameActivity_nativeSetPaused(JNIEnv *, jclass, jboolean paused)
 {
     g_paused = paused != 0;
+}
+
+extern "C" JNIEXPORT void JNICALL Java_dev_nfs3ps1_port_GameActivity_nativeDeviceGone(JNIEnv *, jclass)
+{
+    g_device_gone = true;
 }
 
 void host_log(const char *line) { journal_line(line); }

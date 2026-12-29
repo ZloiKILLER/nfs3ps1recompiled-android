@@ -1,12 +1,12 @@
 // The GPU backend on OpenGL ES 3.0. VRAM is there twice:
 //  - the picture side: RGBA8, 1024*scale x 512*scale, everything that was drawn. A 5-bit part c is stored as c*8, bit 15 in alpha.
-//  - the texture side: 1024x512 R16UI, the raw words, for texelFetch. What the GPU has drawn is not there yet; "dirty" blocks say where,
+//  - the texture side: 1024x512 R16UI, the raw words, for texelFetch. What the GPU has drawn is not there yet; "dirty" cells say where,
 //    and they are converted before anything looks at them.
 // Row 0 of either texture (and of the framebuffers) is line 0 of VRAM, so nothing is turned over except on the way to the window.
 //
 // Coverage does not rely on GL's rasterisation rules, which leave samples on an edge to the implementation. The geometry is only a cover
-// that is a little too big; the fragment shader decides with integer edge functions and the PS1's top-left rule, and interpolates colour
-// and texture coordinates from the same integers, rounded to the nearest as the software backend does. Pixel i of the picture stands for
+// that is a little too big; the fragment shader decides with edge functions of whole numbers and the PS1's top-left rule, and interpolates colour
+// and texture coordinates from the same numbers, rounded to the nearest as the software backend does. Pixel i of the picture stands for
 // the PS1 position i/scale, so at scale 1 the samples are the PS1's integer positions, and at any scale a rectangle covers exactly the
 // pixels that fill() and upload() write for it.
 //
@@ -33,10 +33,8 @@ static bool g_merge = true;
 
 namespace {
 
-constexpr int BLOCK = 64, BLOCKS_Y = VRAM_H / BLOCK;     // a row of blocks is 16: a bit each
-
 enum : uint8_t { F_TEXTURED = 1, F_RAW = 2, F_SEMI = 4, F_DITHER = 8, F_SET_MASK = 16, F_RECT = 32, F_EXACT = 64, F_FLAT = 128 };
-enum : uint8_t { M_SHARP = 4, M_HOLES = 8, M_GLOW = 16 };       // beside the depth
+enum : uint8_t { M_SHARP = 4, M_HOLES = 8, M_GLOW = 16, M_WHOLE = 32 };       // beside the depth
 
 struct Place {
     float at[4];                // of the cover, in pixels of the picture, and 1; of an exact triangle: its own point and w. Then Depth::at()
@@ -95,7 +93,8 @@ struct Batch {
 
 // Those for drawing get the version before them, and FULL, SOFT, EDGES, HAZE, SHARP and HOLES for what GpuBetter has on. Without these it is the PS1's own
 // arithmetic, whole numbers all the way. SOLID, with these and with READY: only triangles with exact points and a texture, without holes and with nothing
-// seen through them. The same arithmetic without any `discard`: with one many chips run the shader before they look at the depth.
+// seen through them; with WHOLE too such triangles with whole points, or what of them lies well inside (see core()). The same arithmetic without any
+// `discard`: with one many chips run the shader before they look at the depth.
 const char *const DRAW_VS = R"(
 #ifdef EDGES                // a pixel of which the triangle has only a part is not asked in its middle, which may be outside
 #define ACROSS centroid
@@ -126,8 +125,8 @@ flat out uvec4 v_c0;
 flat out uvec4 v_c1;
 flat out uvec4 v_c2;
 flat out uvec4 v_uv01;
-flat out uvec4 v_uv2page;
-flat out uvec4 v_window;
+flat out ivec4 v_uv2page;   // the page in pixels of VRAM
+flat out ivec4 v_window;    // the bits of u and v that stay, and what is put in place of the others
 ACROSS out vec3 v_colour;   // of exact triangles
 ACROSS out vec2 v_uv;
 invariant gl_Position;
@@ -140,8 +139,10 @@ void main()
     v_c1 = a_c1;
     v_c2 = a_c2;
     v_uv01 = a_uv01;
-    v_uv2page = a_uv2page;
-    v_window = a_window;
+    v_uv2page = ivec4(int(a_uv2page.x), int(a_uv2page.y), int(a_uv2page.z) * 64, int(a_uv2page.w) * 256);
+    int mask_x = int(a_window.x) * 8;
+    int mask_y = int(a_window.y) * 8;
+    v_window = ivec4(255 - mask_x, 255 - mask_y, (int(a_window.z) * 8) & mask_x, (int(a_window.w) * 8) & mask_y);
 #ifdef HAZE
     v_hazes = a_haze;
     v_haze = float(a_haze.x);
@@ -180,8 +181,8 @@ flat in uvec4 v_c0;
 flat in uvec4 v_c1;
 flat in uvec4 v_c2;
 flat in uvec4 v_uv01;
-flat in uvec4 v_uv2page;
-flat in uvec4 v_window;
+flat in ivec4 v_uv2page;
+flat in ivec4 v_window;
 ACROSS in vec3 v_colour;
 ACROSS in vec2 v_uv;
 #ifdef HAZE
@@ -199,15 +200,16 @@ int dither(ivec2 n)
     return ((x ^ y) & 1) * 4 + (y & 1) * 2 + (((x ^ y) >> 1) & 1) - 4;
 }
 
-int edge(ivec2 a, ivec2 b, ivec2 p)
+// Which side of an edge that runs `along` the point p is on: 0 on the edge. Whole numbers under 2^24, which a float has exactly: chips do more with those.
+float edge(vec2 along, vec2 p)
 {
-    return (b.x - a.x) * (p.y - a.y) - (b.y - a.y) * (p.x - a.x);
+    return along.x * p.y - along.y * p.x;
 }
 
 // Samples on a left or top edge are in, on the others they are out.
-int bias(ivec2 a, ivec2 b)
+float least(vec2 along)
 {
-    return b.y < a.y || (b.y == a.y && b.x > a.x) ? 0 : -1;
+    return along.y < 0.0 || (along.y == 0.0 && along.x > 0.0) ? 0.0 : 1.0;
 }
 
 #ifdef SOLID
@@ -218,20 +220,32 @@ int bias(ivec2 a, ivec2 b)
 #define LEAVE discard
 #endif
 
+// n / d, whole, of n >= d / 2; part: 1 / d. These chips do not divide whole numbers, and what the compiler makes of it is several times as long. The
+// float is right to a small part of a step: it is taken a little too small, so it is the whole number or the one below.
+uvec3 quotient(uvec3 n, uvec3 d, vec3 part)
+{
+    uvec3 q = uvec3(vec3(n) * part - 0.01);
+    return q + uvec3(greaterThanEqual(n - q * d, d));
+}
+
+// Which of the PS1's pixels that is
+ivec2 whole_pixels(ivec2 n)
+{
+    return ivec2(floor((vec2(n) + 0.5) / float(u_scale)));
+}
+
 uint word(int x, int y)
 {
-    return texelFetch(u_raw, ivec2(x & 1023, y & 511), 0).r;
+    return texelFetch(u_raw, ivec2(x & 1023, y), 0).r;
 }
 
 uint texel_at(ivec2 uv)
 {
-    int mask_x = int(v_window.x) * 8;
-    int mask_y = int(v_window.y) * 8;
-    uv.x = (uv.x & (255 - mask_x)) | ((int(v_window.z) * 8) & mask_x);
-    uv.y = (uv.y & (255 - mask_y)) | ((int(v_window.w) * 8) & mask_y);
+    uv.x = (uv.x & v_window.x) | v_window.z;
+    uv.y = (uv.y & v_window.y) | v_window.w;
     int depth = int(v_c1.a & 3u);
-    int page_x = int(v_uv2page.z) * 64;
-    int y = int(v_uv2page.w) * 256 + uv.y;
+    int page_x = v_uv2page.z;
+    int y = v_uv2page.w + uv.y;
     if (depth == 0) {
         uint w = word(page_x + (uv.x >> 2), y);
         int index = int((w >> uint((uv.x & 3) * 4)) & 15u);
@@ -253,13 +267,18 @@ ivec3 parts(uint texel)
 ivec2 g_least;              // the sprite's own texels
 ivec2 g_most;
 
-vec4 near(vec2 i, float none)
+#define TEXEL uint
+TEXEL near(vec2 i, float none)
 {
     ivec2 at = ivec2(i);
     ivec2 inside = clamp(at, g_least, g_most);
     if (none > 0.5 && (inside.x != at.x || inside.y != at.y))
-        return vec4(0.0);
-    uint texel = texel_at(inside);
+        return 0u;
+    return texel_at(inside);
+}
+
+vec4 even(TEXEL texel)
+{
     return texel == 0u ? vec4(0.0) : vec4(vec3(parts(texel)) / 31.875, (texel & 0x8000u) != 0u ? 1.0 : 0.5);
 }
 SHARP_HERE
@@ -297,57 +316,68 @@ void main()
     g_least = ivec2(0);
     g_most = ivec2(255);
 #endif
-#ifdef SOLID
+#if defined(SOLID) && !defined(WHOLE)
     colour = clamp(ivec3(floor(v_colour + 0.5)), 0, 255);
-    uv = clamp(ivec2(floor(v_uv + 0.5)), ivec2(v_uv01.zw), ivec2(v_uv2page.xy));
+    uv = clamp(ivec2(floor(v_uv + 0.5)), ivec2(v_uv01.zw), v_uv2page.xy);
 #ifdef HAZE
     haze = v_haze;
 #endif
 #else
+#ifndef WHOLE
     if ((flags & 32) != 0) {
         // the cover of a rectangle is the rectangle
         p = clamp(p, v_p01.xy * u_scale, v_p01.zw * u_scale - 1);
-        uv = (ivec2(v_uv01.xy) + (p - v_p01.xy * u_scale) / u_scale);
+        ivec2 inside = p - v_p01.xy * u_scale;
+        ivec2 pixel = whole_pixels(inside);
+        uv = ivec2(v_uv01.xy) + pixel;
         uv.x = uv.x & 255;
         uv.y = uv.y & 255;
         colour = ivec3(v_c0.rgb);
 #ifdef SHARP
-        in_texel = (vec2((p - v_p01.xy * u_scale) % u_scale) + 0.5) / float(u_scale);
+        in_texel = (vec2(inside - pixel * u_scale) + 0.5) / float(u_scale);
         g_least = ivec2(v_uv01.xy);
         g_most = min(g_least + v_p01.zw - v_p01.xy - 1, ivec2(255));
 #endif
     } else if ((flags & 64) != 0) {
         colour = clamp(ivec3(floor(v_colour + 0.5)), 0, 255);
-        uv = clamp(ivec2(floor(v_uv + 0.5)), ivec2(v_uv01.zw), ivec2(v_uv2page.xy));
+        uv = clamp(ivec2(floor(v_uv + 0.5)), ivec2(v_uv01.zw), v_uv2page.xy);
 #ifdef HAZE
         haze = v_haze;
 #endif
-    } else {
-        ivec2 a = v_p01.xy * u_scale;
-        ivec2 b = v_p01.zw * u_scale;
-        ivec2 c = v_p2clut.xy * u_scale;
-        int w0 = edge(b, c, p);
-        int w1 = edge(c, a, p);
-        int w2 = edge(a, b, p);
-        if (w0 + bias(b, c) < 0 || w1 + bias(c, a) < 0 || w2 + bias(a, b) < 0)
+    } else
+#endif
+    {
+        // All from the third corner; its two edges in the PS1's pixels, the point in the picture's. So all three shares and the area are smaller by
+        // u_scale than they are in the picture. A triangle is under 1024 x 512, so the sums below, 511 times the area at the most, stay under 2^32.
+        vec2 c = vec2(v_p2clut.xy);
+        vec2 a = vec2(v_p01.xy) - c;
+        vec2 b = vec2(v_p01.zw) - c;
+        float large = float(u_scale);
+        vec2 at = vec2(p) - c * large;
+#ifdef EDGES                    // what is inside the chip has said, for each sample: the pixel's own corner may lie outside by less than a pixel
+        at = clamp(at, min(vec2(0.0), min(a, b)) * large, max(vec2(0.0), max(a, b)) * large - 1.0);
+        p = ivec2(at + c * large);
+#endif
+        float w0 = edge(-b, at);
+        float w1 = edge(a, at);
+        float w2 = edge(a, b) * large - w0 - w1;
+#ifdef EDGES
+        w0 = max(w0, 0.0), w1 = max(w1, 0.0), w2 = max(w2, 0.0);
+#else
+        if (w0 < least(-b) || w1 < least(a) || w2 < least(b - a))
             LEAVE;
-        uint area = uint(w0 + w1 + w2);
+#endif
         uint s0 = uint(w0);
         uint s1 = uint(w1);
         uint s2 = uint(w2);
-        // The sums below are 511 times this at the most and have to stay under 2^32. What is beyond is larger than the game's screen is at
-        // the highest scale, and there a quarter of the steps is still finer than the colours and the texels.
-        if (area > 8405024u) {
-            s0 >>= 2u;
-            s1 >>= 2u;
-            s2 >>= 2u;
-            area = s0 + s1 + s2;
-        }
+        uint area = s0 + s1 + s2;
         // the exact linear value, rounded to the nearest, halves up
+        uvec3 twice = uvec3(2u * area);
+        vec3 part = vec3(0.5 / float(area));
 #ifdef HAZE
         haze = float(s0 * v_hazes.x + s1 * v_hazes.y + s2 * v_hazes.z) / float(area);
 #endif
-        colour = ivec3((2u * (s0 * v_c0.rgb + s1 * v_c1.rgb + s2 * v_c2.rgb) + area) / (2u * area));
+        colour = ivec3(quotient(2u * (s0 * v_c0.rgb + s1 * v_c1.rgb + s2 * v_c2.rgb) + area, twice, part));
         if ((flags & 128) != 0) {
             // A flat picture: u goes with x alone and v with y. Between the PS1's pixels the value may round to a texel the PS1 never comes
             // to: the last row and column would show what lies beside the picture in VRAM. So what is drawn texel for pixel has the texel
@@ -356,26 +386,34 @@ void main()
             ivec2 uv_from = ivec2(v_uv01.xy);
             bvec2 second = notEqual(v_p01.zw, from);
             ivec2 to = ivec2(second.x ? v_p01.z : v_p2clut.x, second.y ? v_p01.w : v_p2clut.y);
-            ivec2 uv_to = ivec2(second.x ? v_uv01.z : v_uv2page.x, second.y ? v_uv01.w : v_uv2page.y);
+            ivec2 uv_to = ivec2(second.x ? int(v_uv01.z) : v_uv2page.x, second.y ? int(v_uv01.w) : v_uv2page.y);
             ivec2 size = abs(to - from);
             ivec2 steps = (uv_to - uv_from) * sign(to - from);
+            ivec2 pixel = whole_pixels(p) * u_scale;
             ivec2 at = min(p, (max(from, to) - 1) * u_scale);
+            // A polygon of the world is flat only by chance, and most that are so are small and far: where the texture is made so much smaller
+            // that no pixel comes to the texel after the last one, it is drawn like those beside it.
+            if ((more & 32) != 0 && abs(steps.x) * 2 > size.x * u_scale)
+                at.x = p.x;
+            if ((more & 32) != 0 && abs(steps.y) * 2 > size.y * u_scale)
+                at.y = p.y;
             if (abs(steps.x) == size.x)
-                at.x = p.x / u_scale * u_scale;
+                at.x = pixel.x;
             if (abs(steps.y) == size.y)
-                at.y = p.y / u_scale * u_scale;
+                at.y = pixel.y;
             ivec2 whole = size * u_scale;
-            uv = (2 * (uv_from * whole + steps * (at - from * u_scale)) + whole) / (2 * whole);
+            uvec3 d = uvec3(2 * whole, 1);
+            uv = ivec2(quotient(uvec3(2 * (uv_from * whole + steps * (at - from * u_scale)) + whole, 1), d, 1.0 / vec3(d)).xy);
 #ifdef SHARP
             // a texel for each pixel, forwards or backwards; the last one is not drawn
             ivec2 back = ivec2(steps.x < 0 ? 1 : 0, steps.y < 0 ? 1 : 0);
-            in_texel = (vec2((p - min(from, to) * u_scale) % u_scale) + 0.5) / float(u_scale);
+            in_texel = (vec2(p - pixel) + 0.5) / large;
             in_texel = mix(in_texel, 1.0 - in_texel, vec2(back));
             g_least = min(uv_from, uv_to) + back;
             g_most = max(uv_from, uv_to) - 1 + back;
 #endif
         } else {
-            uv = ivec2((2u * (s0 * v_uv01.xy + s1 * v_uv01.zw + s2 * v_uv2page.xy) + area) / (2u * area));
+            uv = ivec2(quotient(uvec3(2u * (s0 * v_uv01.xy + s1 * v_uv01.zw + s2 * uvec2(v_uv2page.xy)) + area, area), twice, part).xy);
         }
     }
     if (u_check != 0 && texelFetch(u_snapshot, here, 0).a > 0.25)
@@ -424,17 +462,19 @@ void main()
             vec2 whole = floor(v_uv);
             vec2 f = v_uv - whole;
             // The polygon's own texels only: beside them in VRAM is something else.
-            ivec2 a = clamp(ivec2(whole), ivec2(v_uv01.zw), ivec2(v_uv2page.xy));
-            ivec2 b = clamp(ivec2(whole) + 1, ivec2(v_uv01.zw), ivec2(v_uv2page.xy));
+            ivec2 a = clamp(ivec2(whole), ivec2(v_uv01.zw), v_uv2page.xy);
+            ivec2 b = clamp(ivec2(whole) + 1, ivec2(v_uv01.zw), v_uv2page.xy);
             vec4 sum = vec4(0.0);
             float sum15 = 0.0;
             add(a.x, a.y, (1.0 - f.x) * (1.0 - f.y), sum, sum15);
             add(b.x, a.y, f.x * (1.0 - f.y), sum, sum15);
             add(a.x, b.y, (1.0 - f.x) * f.y, sum, sum15);
             add(b.x, b.y, f.x * f.y, sum, sum15);
+            t15 = sum15 * 2.0 >= sum.a ? 1u : 0u;
 #ifdef HOLES
-            if ((more & 8) != 0) {
-                drawn = clamp((sum.a - 0.5) * max(1.0 / max(max(step_uv.x, step_uv.y), 0.001), 1.0) + 0.5, 0.0, 1.0);
+            if ((more & 8) != 0) {      // The edge is a pixel wide. What is seen through, as smoke, has none: it goes as the texels do.
+                float steep = semi && t15 != 0u ? 1.0 : max(1.0 / max(max(step_uv.x, step_uv.y), 0.001), 1.0);
+                drawn = clamp((sum.a - 0.5) * steep + 0.5, 0.0, 1.0);
                 if (u_blend != 1)
                     drawn = step(u_blend == 0 ? 0.5 : 0.98, drawn);
             } else
@@ -443,7 +483,6 @@ void main()
             if (drawn <= 0.0)
                 LEAVE;
             t = sum.rgb / max(sum.a, 0.0001);
-            t15 = sum15 * 2.0 >= sum.a ? 1u : 0u;
 #ifndef SOFT
             uint own = texel_at(uv);        // elsewhere the texels are as they are
             if (own != 0u)
@@ -510,7 +549,7 @@ const char *const DRAW_END_FS = R"(
 #else
     if (shade) {
         if ((flags & 8) != 0)
-            value += dither(p / u_scale);
+            value += dither(ivec2(floor((vec2(p) + 0.5) / float(u_scale))));       // no chip divides whole numbers, see quotient()
         c5 = clamp(value, 0, 255) >> 3;
     }
     vec3 whole_colour = vec3(c5 * 8) / 255.0;
@@ -553,7 +592,8 @@ const char *const DRAW_END_FS = R"(
 )";
 
 // READY: triangles with exact points whose texture gles_fast.h has made ready, and those without one. The same result as from the shader above,
-// with one look at a texture in place of eight.
+// with one look at a texture in place of eight. DEPTH is for what only gives its depth and is not seen through: whether the pixel is wholly drawn is
+// all it finds out, and the compiler drops the rest.
 const char *const READY_VS = R"(
 #ifdef EDGES
 #define ACROSS centroid
@@ -641,8 +681,27 @@ int dither(ivec2 n)
     return ((x ^ y) & 1) * 4 + (y & 1) * 2 + (((x ^ y) >> 1) & 1) - 4;
 }
 
+highp vec2 over, down;      // from this pixel to the next ones, in the texture
+
+// The texture here, and `beside` it. A look mixes four texels. Where a pixel covers more than that, as on the road far away, it takes four looks all
+// over the pixel: with one it would show some of them only, and others in the next picture.
+vec4 looked(highp vec2 beside)
+{
+    highp vec2 a = over * u_ready_size, b = down * u_ready_size;
+    if (max(dot(a, a), dot(b, b)) > 1.44) {
+#define LOOK(x, y) texture(u_ready, clamp(v_uv + over * (x) + down * (y), v_box.xy, v_box.zw) + beside)
+        vec4 sum = LOOK(-0.125, -0.375);        // added to one by one: a sum of nothing but looks has 16 bits
+        sum += LOOK(0.375, -0.125);
+        sum += LOOK(0.125, 0.375);
+        sum += LOOK(-0.375, 0.125);
+        return sum * 0.25;
+    }
+    return texture(u_ready, clamp(v_uv, v_box.xy, v_box.zw) + beside);
+}
+
 void main()
 {
+    over = dFdx(v_uv), down = dFdy(v_uv);
     int flags = v_how.x;
     int more = v_how.y;
     int mode = v_how.z;
@@ -656,7 +715,11 @@ void main()
 #ifdef HOLES
     vec2 step_uv = fwidth(v_uv) * u_ready_size;
 #endif
+#if defined(SOLID) || defined(DEPTH)        // nothing is seen through it
+    const bool semi = false;
+#else
     bool semi = (flags & 4) != 0;
+#endif
     bool semi_pixel = semi;
     uint bit15 = (flags & 16) != 0 ? 1u : 0u;
     ivec3 c5;
@@ -670,30 +733,38 @@ void main()
     vec3 tint = clamp(floor(v_colour + 0.5), 0.0, 255.0);
 #endif
     vec3 level = tint;
-    if ((flags & 1) != 0) {
-        highp vec2 at = clamp(v_uv, v_box.xy, v_box.zw);
-        vec4 sum = texture(u_ready, at);
+#ifndef SOLID
+    if ((flags & 1) != 0)
+#endif
+    {
+        vec4 sum = looked(vec2(0.0));
+#ifdef SOLID
+        vec3 t = sum.rgb * 31.875;
+#else
         // The texels that are not drawn are 0 in all four: this is the colour by its share, and the share.
+        bool with15 = v_how.w == 1;
+        if (v_how.w == 2)
+            with15 = looked(vec2(v_second, 0.0)).a * 2.0 >= sum.a;
 #ifdef HOLES
-        if (more != 0) {
-            drawn = clamp((sum.a - 0.5) * max(1.0 / max(max(step_uv.x, step_uv.y), 0.001), 1.0) + 0.5, 0.0, 1.0);
+        if (more != 0) {        // The edge is a pixel wide. What is seen through, as smoke, has none: it goes as the texels do.
+            float steep = semi && with15 ? 1.0 : max(1.0 / max(max(step_uv.x, step_uv.y), 0.001), 1.0);
+            drawn = clamp((sum.a - 0.5) * steep + 0.5, 0.0, 1.0);
             if (u_blend != 1)
                 drawn = step(u_blend == 0 ? 0.5 : 0.98, drawn);
         } else
 #endif
             drawn = step(0.5, sum.a);
-        bool with15 = v_how.w == 1;
-#ifndef SOLID
         if (drawn <= 0.0)
             discard;
-        if (v_how.w == 2)
-            with15 = texture(u_ready, at + vec2(v_second, 0.0)).a * 2.0 >= sum.a;
-#endif
         vec3 t = sum.rgb * (31.875 / max(sum.a, 0.001));
         semi_pixel = semi && with15;
         bit15 |= with15 ? 1u : 0u;
         share15 = with15 ? 1.0 : 0.0;
+#endif
         level = (flags & 2) != 0 ? t * 8.0 : t * tint * 0.0625;
+#ifndef FULL
+        level += 0.125;         // a look has 16 bits, and may be a trifle below the whole step that it stands for
+#endif
     }
 #ifndef SOLID
     else if (more != 0) {       // a glow, see GLOW_RIM; without a texture the place in it begins at 0.5 0.5
@@ -707,6 +778,7 @@ void main()
 #endif
     value = ivec3(floor(level));
 )";
+const char *const DEPTH_END_FS = "    o_colour = vec4(0.0);\n}\n";      // in place of DRAW_END_FS
 
 // A quad over u_rect (x, y, w, h in pixels of the target, whose size is u_size), for the passes between the two sides.
 const char *const QUAD_VS = R"(#version 300 es
@@ -746,7 +818,7 @@ uniform int u_scale;
 out vec4 o_colour;
 void main()
 {
-    uint w = texelFetch(u_raw, ivec2(gl_FragCoord.xy) / u_scale, 0).r;
+    uint w = texelFetch(u_raw, ivec2(gl_FragCoord.xy / float(u_scale)), 0).r;       // the middle of a pixel is never on a border
     uvec3 c = uvec3(w & 31u, (w >> 5) & 31u, (w >> 10) & 31u);
     o_colour = vec4(vec3(c * 8u) / 255.0, float(w >> 15));
 }
@@ -771,18 +843,21 @@ void main()
 )";
 
 // Sharp bilinear: texels keep their size and only the window's pixel on a border between two is mixed. At whole multiples it is nearest.
+// MOVIE is for a picture of 24 bits, whose bytes it takes from VRAM. The other one is a single look, and runs for every pixel of the window.
 const char *const PRESENT_FS = R"(
 precision highp float;
 precision highp int;
 precision highp usampler2D;
 precision highp sampler2D;
-uniform sampler2D u_picture;
+#ifdef MOVIE
 uniform usampler2D u_raw;
 uniform ivec4 u_source;     // x, y, w, h: in VRAM, w in pixels of the display
-uniform vec2 u_output;      // the size in the window
-uniform int u_scale;
-uniform int u_rgb24;
-uniform vec4 u_target;      // where the picture's texture begins and how large it is, in pixels of VRAM
+#else
+uniform sampler2D u_picture;
+uniform vec4 u_source;      // x, y, w, h in the texture's pixels
+uniform vec2 u_size;        // of the texture
+#endif
+uniform vec2 u_sharp;       // pixels of the window for one of these, 1 at least
 in vec2 v_at;
 #ifdef TELEVISION
 uniform sampler2D u_waves;
@@ -791,6 +866,7 @@ in vec2 v_wave;
 #endif
 out vec4 o_colour;
 
+#ifdef MOVIE
 int byte_at(int column, int line)
 {
     uint w = texelFetch(u_raw, ivec2((u_source.x + (column >> 1)) & 1023, line & 511), 0).r;
@@ -804,43 +880,40 @@ vec3 pixel(ivec2 at)
     int line = u_source.y + i.y;
     return vec3(float(byte_at(column, line)), float(byte_at(column + 1, line)), float(byte_at(column + 2, line))) / 255.0;
 }
+#endif
 
 vec3 shown(vec2 place)
 {
-    vec2 size = vec2(u_source.zw) * (u_rgb24 != 0 ? 1.0 : float(u_scale));
-    vec2 p = clamp(place * size, vec2(0.5), size - 0.5) - 0.5;
+    vec2 size = vec2(u_source.zw);
+    vec2 p = clamp(place * size - 0.5, vec2(0.0), size - 1.0);
     vec2 i = floor(p);
-    vec2 sharp = max(u_output / size, vec2(1.0));
-    vec2 f = clamp((p - i - 0.5) * sharp + 0.5, 0.0, 1.0);
-    if (u_rgb24 != 0) {
-        ivec2 n = ivec2(i);
-        vec3 top = mix(pixel(n), pixel(n + ivec2(1, 0)), f.x);
-        vec3 bottom = mix(pixel(n + ivec2(0, 1)), pixel(n + ivec2(1, 1)), f.x);
-        return mix(top, bottom, f.y);
-    } else {
-        vec2 at = (vec2(u_source.xy) - u_target.xy) * float(u_scale) + i + 0.5 + f;
-        vec3 c = texture(u_picture, at / (u_target.zw * float(u_scale))).rgb;
-        // stored as c * 8: 31 is to be white
-        return min(c * (255.0 / 248.0), vec3(1.0));
-    }
+    vec2 f = clamp((p - i) * u_sharp + (0.5 - 0.5 * u_sharp), 0.0, 1.0);
+#ifdef MOVIE
+    ivec2 n = ivec2(i);
+    vec3 top = mix(pixel(n), pixel(n + ivec2(1, 0)), f.x);
+    vec3 bottom = mix(pixel(n + ivec2(0, 1)), pixel(n + ivec2(1, 1)), f.x);
+    return mix(top, bottom, f.y);
+#else
+    vec3 c = texture(u_picture, (i + (u_source.xy + 0.5) + f) / u_size).rgb;
+    return clamp(c * (255.0 / 248.0), 0.0, 1.0);        // stored as c * 8: 31 is to be white
+#endif
 }
 
 #ifdef TELEVISION
 // As shown() for red, green and blue, each at its own place. They are on one line: what is reckoned for that is reckoned once.
 vec3 three()
 {
-    if (u_rgb24 != 0) {
-        vec2 aside = vec2(u_shift, 0.0);
-        return vec3(shown(v_at + aside).r, shown(v_at).g, shown(v_at - aside).b);
-    }
-    vec4 size = vec4(u_source.zzzw) * float(u_scale);
-    vec4 p = clamp(vec4(v_at.x + u_shift, v_at.x, v_at.x - u_shift, v_at.y) * size, vec4(0.5), size - 0.5) - 0.5;
+#ifdef MOVIE
+    vec2 aside = vec2(u_shift, 0.0);
+    return vec3(shown(v_at + aside).r, shown(v_at).g, shown(v_at - aside).b);
+#else
+    vec4 p = clamp(vec4(v_at.x + u_shift, v_at.x, v_at.x - u_shift, v_at.y) * u_source.zzzw, vec4(0.5), u_source.zzzw - 0.5) - 0.5;
     vec4 i = floor(p);
-    vec4 sharp = max(u_output.xxxy / size, vec4(1.0));
-    vec4 f = clamp((p - i - 0.5) * sharp + 0.5, 0.0, 1.0);
-    vec4 at = ((vec4(u_source.xxxy) - u_target.xxxy) * float(u_scale) + i + 0.5 + f) / (u_target.zzzw * float(u_scale));
+    vec4 f = clamp((p - i) * u_sharp.xxxy + (0.5 - 0.5 * u_sharp.xxxy), 0.0, 1.0);
+    vec4 at = (i + (u_source.xxxy + 0.5) + f) / u_size.xxxy;
     vec3 c = vec3(texture(u_picture, at.xw).r, texture(u_picture, at.yw).g, texture(u_picture, at.zw).b);
-    return min(c * (255.0 / 248.0), vec3(1.0));
+    return clamp(c * (255.0 / 248.0), 0.0, 1.0);
+#endif
 }
 #endif
 
@@ -861,22 +934,40 @@ void main()
 
 struct GlBackend : FastGles {
     bool no_snapshot = false;       // it was tried and there is no room for it
-    bool clears_fail = false;       // glClear() does not always do its work: old PowerVR drivers, says Chromium's list of driver faults
 
     GLuint picture = 0, snapshot = 0, raw = 0;
     GLuint picture_fbo = 0, snapshot_fbo = 0, raw_fbo = 0;
+    // A program keeps its uniforms from picture to picture: what they are already is not sent again.
+    struct Uniform {
+        GLint at = -1;
+        float is[3] = {};
+        bool becomes(const float (&now)[3])
+        {
+            const bool other = at >= 0 && memcmp(is, now, sizeof is);
+            memcpy(is, now, sizeof is);
+            return other;
+        }
+        void set(int a) { if (becomes({float(a), 0, 0})) glUniform1i(at, a); }
+        void set(float a) { if (becomes({a, 0, 0})) glUniform1f(at, a); }
+        void set(float a, float b) { if (becomes({a, b, 0})) glUniform2f(at, a, b); }
+        void set(float a, float b, float c) { if (becomes({a, b, c})) glUniform3f(at, a, b, c); }
+    };
     struct Program {
         GLuint id = 0;
-        GLint blend = -1, pass = -1, check = -1, squeeze = -1, haze = -1, origin = -1, ready_size = -1, back = -1;
+        Uniform blend, pass, check, squeeze, haze, origin, ready_size, back;
     } programs[LOOKS], solid_programs[LOOKS];       // by Look; ANY has none
-    GLuint to_raw_program = 0, to_picture_program = 0, present_program = 0;
+    Program depth_program;                  // for what is READY and only gives its depth
+    GLuint to_raw_program = 0, to_picture_program = 0;
+    struct Present {
+        GLuint id = 0;
+        GLint source = -1, size = -1, sharp = -1, share = -1, shift = -1;
+    } presents[2];                          // 1: a movie
     // Taken in turn, a set for each submit(): the places, the numbers, and the corners that are not kept
     GLuint streams[3] = {}, orders[3] = {}, loose_buffers[3] = {}, quad_vao = 0, quad_buffer = 0;
     GLuint vaos[3][2] = {};                 // with the corners that are kept, and with the others
     unsigned stream_at = 0;
     GLint raw_rect = -1, raw_size = -1, raw_scale = -1;
     GLint pic_rect = -1, pic_size = -1, pic_scale = -1;
-    GLint out_source = -1, out_output = -1, out_scale = -1, out_rgb24 = -1, out_share = -1, out_shift = -1, out_target = -1;
 
     using Waiting = Pile<Batch>;             // only the numbers: the corners are in `kept` and `loose`
     Waiting rest, solids;                   // all in the game's order, and before them the solid ones, see Depth
@@ -919,6 +1010,7 @@ struct GlBackend : FastGles {
     int looks_at[3] = {-1, -1, -1};         // which of these vaos[n][0] has
     GpuMemo *pieces = nullptr;              // of a quad that is drawn as two triangles, and which one it is
     int piece = 0;
+    size_t half = 0;                        // so many corners are kept if the second one comes right after the first, else 0; see cover()
     // For again(): how a primitive went into the piles, for all that do so alike. GpuPlan::state is one's number.
     struct Way {
         State want;
@@ -932,10 +1024,18 @@ struct GlBackend : FastGles {
     bool era_merge = false;
     int going = -1;             // the way that is open, if the last primitive was one of those and nothing has come between
     std::vector<Box> boxes;         // of the primitives in an open SUB_TEXTURED batch: they must not overlap
-    uint16_t dirty[BLOCKS_Y] = {};  // a bit for each block of a row: the picture side is newer there
+    Cells dirty;                    // the picture side is newer there. As fine as `drawn`: the game may keep a CLUT right below a picture
     // What the game uploads stays in vram till somebody looks: it comes in hundreds of small pieces, and each would have the chip change its target.
     Cells missing;                  // the picture side has not got it yet
-    Cells raw_old;                  // nor has the texture side; never where nothing is missing
+    Cells raw_old;                  // nor has the texture side; where nothing is missing it is so only since create(), see there
+    uint32_t soiled = 0;            // goes up when `dirty` gets a cell more
+    // What clean_texture() found clean lately. It is so as long as vram has nothing new (`news`) and `dirty` nothing more.
+    struct Cleaned {
+        uint64_t key = 0;
+        uint32_t part = 0, news = 0, soiled = 0;
+    };
+    static constexpr size_t CLEANED = 1024;     // a power of 2
+    std::vector<Cleaned> cleaned = std::vector<Cleaned>(CLEANED);
 
     // ---- making and unmaking ----------------------------------------------------
     static GLuint texture(GLenum format, int w, int h, GLint filter)
@@ -975,8 +1075,7 @@ struct GlBackend : FastGles {
         while (scale > 1 && VRAM_W * scale > largest)
             scale--;
 
-        const char *chip = reinterpret_cast<const char *>(glGetString(GL_RENDERER)), *with = reinterpret_cast<const char *>(glGetString(GL_VERSION));
-        clears_fail = chip && with && strstr(chip, "PowerVR") && strstr(with, "OpenGL ES 3.0");
+        gles_clears.find();
         glActiveTexture(GL_TEXTURE0);
         picture = texture(GL_RGBA8, VRAM_W * scale, VRAM_H * scale, GL_LINEAR);
         raw = texture(GL_R16UI, VRAM_W, VRAM_H, GL_NEAREST);
@@ -996,7 +1095,7 @@ struct GlBackend : FastGles {
             smooth_fbo = 0;
         }
         find_hidden();
-        if (better.soft_textures)
+        if (better.soft_textures && g_true_depth)       // it is only for textures of the world with exact points
             make_readies(READY_SMALL);
         gpu_gles_is = {better.full_colour, better.soft_textures, smooth_fbo != 0};
         port_log("gpu_gles: scale %d%s%s%s%s", scale, better.full_colour ? ", full colour" : "", better.soft_textures ? ", smooth textures" : "",
@@ -1005,16 +1104,16 @@ struct GlBackend : FastGles {
                                  (smooth_fbo ? "#define EDGES\n" : "") + (better.haze ? "#define HAZE\n" : "") + (better.soft_holes ? "#define HOLES\n" : "");
         std::string draw_fs = std::string(DRAW_FS) + DRAW_END_FS;
         draw_fs.replace(draw_fs.find("SHARP_HERE"), strlen("SHARP_HERE"), SHARP_GLSL);
-        const auto draw_program = [&](Program &p, int look, bool solid) {
-            const std::string h = head + (solid ? "#define SOLID\n" : "");
-            p.id = look == READY ? gles_program((h + with_back(READY_VS)).c_str(), (h + READY_FS + DRAW_END_FS).c_str(), solid ? "solid, ready" : "draw what is ready")
+        const auto draw_program = [&](Program &p, int look, bool solid, bool depth = false) {
+            const std::string h = head + (depth ? "#define DEPTH\n" : !solid ? "" : g_true_depth ? "#define SOLID\n" : "#define SOLID\n#define WHOLE\n");
+            p.id = look == READY ? gles_program((h + with_back(READY_VS)).c_str(), (h + READY_FS + (depth ? DEPTH_END_FS : DRAW_END_FS)).c_str(), solid ? "solid, ready" : depth ? "depth" : "draw what is ready")
                                  : gles_program((h + with_back(DRAW_VS)).c_str(), (h + (look == SHARPENED ? "#define SHARP\n" : "") + draw_fs).c_str(), solid ? "solid" : "draw");
             if (!p.id)
                 return false;
             const auto uniform = [&](const char *name) { return glGetUniformLocation(p.id, name); };
             glUseProgram(p.id);
-            p.squeeze = uniform("u_squeeze"), p.origin = uniform("u_origin"), p.haze = uniform("u_haze"), p.ready_size = uniform("u_ready_size");
-            p.pass = uniform("u_pass"), p.check = uniform("u_check"), p.blend = uniform("u_blend"), p.back = uniform("u_back");
+            p.squeeze.at = uniform("u_squeeze"), p.origin.at = uniform("u_origin"), p.haze.at = uniform("u_haze"), p.ready_size.at = uniform("u_ready_size");
+            p.pass.at = uniform("u_pass"), p.check.at = uniform("u_check"), p.blend.at = uniform("u_blend"), p.back.at = uniform("u_back");
             glUniform1i(uniform("u_raw"), 0);
             glUniform1i(uniform("u_snapshot"), 1);
             glUniform1i(uniform("u_ready"), 2);
@@ -1028,13 +1127,14 @@ struct GlBackend : FastGles {
             if (!draw_program(programs[look], look, false))
                 return false;
         }
-        if (hidden.on && !draw_program(solid_programs[readies ? READY : PLAIN], readies ? READY : PLAIN, true))
+        const int solid_look = readies && g_true_depth ? READY : PLAIN;
+        if (hidden.on && !draw_program(solid_programs[solid_look], solid_look, true))
             hidden.on = false;              // all is painted then
+        if (hidden.on && readies && g_true_depth && !draw_program(depth_program, READY, false, true))
+            hidden.on = false;
         to_raw_program = gles_program(QUAD_VS, TO_RAW_FS, "to_raw");
         to_picture_program = gles_program(QUAD_VS, TO_PICTURE_FS, "to_picture");
-        const std::string present_head = std::string("#version 300 es\n") + (better.television ? "#define TELEVISION\n" : "");
-        present_program = gles_program((present_head + PRESENT_VS).c_str(), (present_head + PRESENT_FS).c_str(), "present");
-        if (!to_raw_program || !to_picture_program || !present_program)
+        if (!to_raw_program || !to_picture_program)
             return false;
 
         glUseProgram(to_raw_program);
@@ -1053,18 +1153,21 @@ struct GlBackend : FastGles {
         glUniform2f(pic_size, float(VRAM_W * scale), float(VRAM_H * scale));
         glUniform1i(pic_scale, scale);
 
-        glUseProgram(present_program);
-        out_source = glGetUniformLocation(present_program, "u_source");
-        out_output = glGetUniformLocation(present_program, "u_output");
-        out_scale = glGetUniformLocation(present_program, "u_scale");
-        out_rgb24 = glGetUniformLocation(present_program, "u_rgb24");
-        glUniform1i(glGetUniformLocation(present_program, "u_picture"), 0);
-        glUniform1i(glGetUniformLocation(present_program, "u_raw"), 1);
-        glUniform1i(glGetUniformLocation(present_program, "u_waves"), 2);
-        out_share = glGetUniformLocation(present_program, "u_share");
-        out_shift = glGetUniformLocation(present_program, "u_shift");
-        out_target = glGetUniformLocation(present_program, "u_target");
-        glUniform1i(out_scale, scale);
+        for (Present &p : presents) {
+            const std::string head = std::string("#version 300 es\n") + (better.television ? "#define TELEVISION\n" : "") + (&p == &presents[1] ? "#define MOVIE\n" : "");
+            p.id = gles_program((head + PRESENT_VS).c_str(), (head + PRESENT_FS).c_str(), "present");
+            if (!p.id)
+                return false;
+            glUseProgram(p.id);
+            p.source = glGetUniformLocation(p.id, "u_source");
+            p.size = glGetUniformLocation(p.id, "u_size");
+            p.sharp = glGetUniformLocation(p.id, "u_sharp");
+            p.share = glGetUniformLocation(p.id, "u_share");
+            p.shift = glGetUniformLocation(p.id, "u_shift");
+            glUniform1i(glGetUniformLocation(p.id, "u_picture"), 0);
+            glUniform1i(glGetUniformLocation(p.id, "u_raw"), 1);
+            glUniform1i(glGetUniformLocation(p.id, "u_waves"), 2);
+        }
 
         glGenVertexArrays(1, &quad_vao);
         glGenBuffers(1, &quad_buffer);
@@ -1096,15 +1199,17 @@ struct GlBackend : FastGles {
         // Everything black, on both sides.
         common();
         glBindFramebuffer(GL_FRAMEBUFFER, picture_fbo);
+        glViewport(0, 0, VRAM_W * scale, VRAM_H * scale);
         glClearColor(0, 0, 0, 0);
-        glClear(GL_COLOR_BUFFER_BIT);
+        gles_clears(GL_COLOR_BUFFER_BIT);
         glBindFramebuffer(GL_FRAMEBUFFER, raw_fbo);
         const GLuint zero[4] = {0, 0, 0, 0};
         glClearBufferuiv(GL_COLOR, 0, zero);
-        memset(dirty, 0, sizeof dirty);
+        dirty = Cells();
         start_anew();
         missing = raw_old = Cells();
-        no_stages = clears_fail;            // they begin with one
+        if (gles_clears.program)            // all of it comes from vram
+            memset(raw_old.line, 0xFF, sizeof raw_old.line);
         rest.clear(), solids.clear(), fronts.clear();
         loose.clear(), loose_places.clear();
         forget_corners();
@@ -1143,6 +1248,7 @@ struct GlBackend : FastGles {
             glDeleteBuffers(3, orders);
             glDeleteBuffers(3, loose_buffers);
             glDeleteBuffers(3, kept_buffers);
+            glDeleteProgram(depth_program.id);
             for (const Program &p : solid_programs)
                 glDeleteProgram(p.id);
             glDeleteBuffers(1, &quad_buffer);
@@ -1150,7 +1256,8 @@ struct GlBackend : FastGles {
                 glDeleteProgram(p.id);
             glDeleteProgram(to_raw_program);
             glDeleteProgram(to_picture_program);
-            glDeleteProgram(present_program);
+            for (const Present &p : presents)
+                glDeleteProgram(p.id);
         }
         television.destroy(context_alive);
         enlarged.destroy(context_alive);
@@ -1160,13 +1267,16 @@ struct GlBackend : FastGles {
         picture = snapshot = raw = smooth_fbo = picture_fbo = snapshot_fbo = raw_fbo = 0;
         for (Program &p : programs)
             p = Program();
-        to_raw_program = to_picture_program = present_program = 0;
+        for (Present &p : presents)
+            p = Present();
+        to_raw_program = to_picture_program = 0;
         quad_vao = quad_buffer = 0;
         memset(vaos, 0, sizeof vaos);
         memset(streams, 0, sizeof streams);
         memset(orders, 0, sizeof orders);
         memset(loose_buffers, 0, sizeof loose_buffers);
         memset(kept_buffers, 0, sizeof kept_buffers);
+        depth_program = Program();
         for (Program &p : solid_programs)
             p = Program();
     }
@@ -1210,6 +1320,10 @@ struct GlBackend : FastGles {
             raw_old.line[y] &= ~touched(b.x0, b.x1);
         }
         mark_dirty(b);
+        // A picture begins, and nothing waits. Later what is new could only get there after all that waits is drawn, and the depths of the view would be lost.
+        // The polygons whose textures are made ready do not look there.
+        if (!readies || !g_true_depth)
+            want_raw({0, 0, VRAM_W, VRAM_H});
     }
     bool fetch(const Box &b, bool) override { return !drawn.any(b); }       // what was drawn stays on the chip, and the shader that mixes for itself looks at it there
     void from_stage(const Stage &s) override { blit(s.fbo, 0, 0, picture_fbo, s.area.x0, s.area.y0, s.area); }
@@ -1271,8 +1385,10 @@ struct GlBackend : FastGles {
             }
             glEnable(GL_SCISSOR_TEST);
         };
+        GLuint used = 0;                // the program and the scissor that are set
+        Box cut_to = {0, 0, 0, 0};
         // The target and the clip; false if nothing of the batch can be seen.
-        const auto clip_to = [&](const State &s, GLuint program, GLint squeeze) {
+        const auto clip_to = [&](const State &s, GLuint program, Uniform &squeeze) {
             target(s);
             const Box &c = s.clip;
             const Box all = on >= 0 ? stages[on].area : Box{0, 0, VRAM_W, VRAM_H};
@@ -1281,23 +1397,25 @@ struct GlBackend : FastGles {
                                  c.y1 * scale}.cut({all.x0 * scale, all.y0 * scale, all.x1 * scale, all.y1 * scale});
             if (clip.empty())
                 return false;
-            glScissor(clip.x0 - all.x0 * scale, clip.y0 - all.y0 * scale, clip.x1 - clip.x0, clip.y1 - clip.y0);
-            glUseProgram(program);
-            glUniform2f(squeeze, s.width, left);
+            const Box place = {clip.x0 - all.x0 * scale, clip.y0 - all.y0 * scale, clip.x1 - clip.x0, clip.y1 - clip.y0};
+            if (!same(place, cut_to))
+                cut_to = place, glScissor(place.x0, place.y0, place.x1, place.y1);
+            if (program != used)
+                glUseProgram(used = program);
+            squeeze.set(s.width, left);
             return true;
         };
-        const auto cover = [&](const State &s) { return clip_to(s, cover_program, cover_squeeze); };
-        const auto ready_for = [&](const State &s) -> const Program * {
-            const Program &p = s.solid ? solid_programs[s.look] : programs[s.look != ANY ? s.look : readies ? READY : PLAIN];
+        Uniform cover_place = {cover_squeeze, {}};
+        const auto cover = [&](const State &s) { return clip_to(s, cover_program, cover_place); };
+        const auto ready_for = [&](const State &s, bool depth = false) -> Program * {
+            Program &p = depth && s.look == READY ? depth_program : s.solid ? solid_programs[s.look] : programs[s.look != ANY ? s.look : readies && g_true_depth ? READY : PLAIN];
             if (!clip_to(s, p.id, p.squeeze))
                 return nullptr;
             const Box all = on >= 0 ? stages[on].area : Box{0, 0, VRAM_W, VRAM_H};
-            glUniform2f(p.origin, float(all.x0 * scale), float(all.y0 * scale));
-            glUniform1i(p.check, s.check);
-            if (p.ready_size >= 0)
-                glUniform1f(p.ready_size, float(ready_size));
-            if (better.haze)
-                glUniform3f(p.haze, float(s.haze >> 16 & 255), float(s.haze >> 8 & 255), float(s.haze & 255));
+            p.origin.set(float(all.x0 * scale), float(all.y0 * scale));
+            p.check.set(int(s.check));
+            p.ready_size.set(float(ready_size));
+            p.haze.set(float(s.haze >> 16 & 255), float(s.haze >> 8 & 255), float(s.haze & 255));
             return &p;
         };
         int bound = -1;
@@ -1317,10 +1435,9 @@ struct GlBackend : FastGles {
         draw_layers(solids, rest, fronts, target, ready_for, cover, draw,
             [&](const Batch &b, size_t first) {
                 const State &s = b.state;
-                if (const Program *p = ready_for(s))
+                if (Program *p = ready_for(s))
                     draw_kind(s.kind, s.mask_pass, [&](int pass, bool blended) {
-                        glUniform1i(p->pass, pass);
-                        glUniform1i(p->blend, blended);
+                        p->pass.set(pass), p->blend.set(int(blended));
                         draw(first, b.count);
                     });
             },
@@ -1328,12 +1445,10 @@ struct GlBackend : FastGles {
                 if (b.state.look == ANY) {
                     if (cover(b.state))
                         draw(first, b.count);
-                } else if (const Program *p = ready_for(b.state)) {
-                    glUniform1i(p->pass, 0);
-                    glUniform1i(p->blend, 2);
-                    glUniform1f(p->back, hidden.front());
+                } else if (Program *p = ready_for(b.state, true)) {
+                    p->pass.set(0), p->blend.set(2), p->back.set(hidden.front());
                     draw(first, b.count);
-                    glUniform1f(p->back, 0);
+                    p->back.set(0.0f);
                 }
             });
         if (on >= 0)
@@ -1474,37 +1589,19 @@ struct GlBackend : FastGles {
     }
 
     // ---- the two sides --------------------------------------------------------------
-    static Box blocks_of(const Box &b)
-    {
-        return {b.x0 / BLOCK, b.y0 / BLOCK, (b.x1 + BLOCK - 1) / BLOCK, (b.y1 + BLOCK - 1) / BLOCK};
-    }
-
     void mark_dirty(const Box &b)
     {
-        Box k = blocks_of(b);
-        for (int y = k.y0; y < k.y1; y++)
-            for (int x = k.x0; x < k.x1; x++)
-                dirty[y] |= uint16_t(1u << x);
-    }
-
-    // The texture side has just been written over all of b: blocks wholly inside it are up to date.
-    void mark_clean(const Box &b)
-    {
-        for (int y = (b.y0 + BLOCK - 1) / BLOCK; y < b.y1 / BLOCK; y++)
-            for (int x = (b.x0 + BLOCK - 1) / BLOCK; x < b.x1 / BLOCK; x++)
-                dirty[y] &= uint16_t(~(1u << x));
+        const uint64_t all = touched(b.x0, b.x1);
+        uint64_t more = 0;
+        for (int y = b.y0; y < b.y1; y++)
+            more |= all & ~dirty.line[y], dirty.line[y] |= all;
+        soiled += more != 0;
     }
 
     bool is_dirty(int x, int y, int w, int h) const
     {
         bool found = false;
-        wrapped(x, y, w, h, [&](int px, int py, int pw, int ph, int, int) {
-            Box k = blocks_of({px, py, px + pw, py + ph});
-            for (int by = k.y0; by < k.y1; by++)
-                for (int bx = k.x0; bx < k.x1; bx++)
-                    if (dirty[by] >> bx & 1)
-                        found = true;
-        });
+        wrapped(x, y, w, h, [&](int px, int py, int pw, int ph, int, int) { found = found || dirty.any({px, py, px + pw, py + ph}); });
         return found;
     }
 
@@ -1573,11 +1670,12 @@ struct GlBackend : FastGles {
         if (!is_dirty(x, y, w, h))
             return;
         gpu_gles_work.turns++;
+        std::vector<Box> all;
         wrapped(x, y, w, h, [&](int px, int py, int pw, int ph, int, int) {
-            const Box k = blocks_of({px, py, px + pw, py + ph});
-            const Box blocks = {k.x0 * BLOCK, k.y0 * BLOCK, k.x1 * BLOCK, k.y1 * BLOCK};    // they are converted whole
-            land_at(blocks);
-            into_picture(blocks);
+            const Box cells = {px & ~15, py, (px + pw + 15) & ~15, py + ph};        // they are converted whole
+            land_at(cells);
+            into_picture(cells);
+            dirty.take(cells, [&](const Box &part) { all.push_back(part); });
         });
         submit();
         common();
@@ -1586,23 +1684,10 @@ struct GlBackend : FastGles {
         glUseProgram(to_raw_program);
         bind(0, picture);
         glBindVertexArray(quad_vao);
-        wrapped(x, y, w, h, [&](int px, int py, int pw, int ph, int, int) {
-            Box k = blocks_of({px, py, px + pw, py + ph});
-            for (int by = k.y0; by < k.y1; by++) {
-                for (int bx = k.x0; bx < k.x1; bx++) {
-                    if (!(dirty[by] >> bx & 1))
-                        continue;
-                    int end = bx + 1;           // a run of dirty blocks in one quad
-                    while (end < k.x1 && (dirty[by] >> end & 1))
-                        end++;
-                    glUniform4f(raw_rect, float(bx * BLOCK), float(by * BLOCK), float((end - bx) * BLOCK), float(BLOCK));
-                    glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
-                    for (int i = bx; i < end; i++)
-                        dirty[by] &= uint16_t(~(1u << i));
-                    bx = end - 1;
-                }
-            }
-        });
+        for (const Box &b : all) {
+            glUniform4f(raw_rect, float(b.x0), float(b.y0), float(b.x1 - b.x0), float(b.y1 - b.y0));
+            glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+        }
     }
 
     void take_snapshot(const Box &b)
@@ -1626,12 +1711,13 @@ struct GlBackend : FastGles {
             return;
         State s = rest.batches.back().state;
         s.look = front_look;
-        const bool fits = fronts.is_open && fronts.batches.back().state.look == s.look;
-        if (!fronts.is_open || !fits) {
+        // Those of all parts of a view are drawn before anything of it is painted: they go on from one part to the next.
+        const bool fits = fronts.batches.size() > layers.back().fronts && fronts.batches.back().state.look == s.look;
+        if (!fits) {
             fronts.close();
             fronts.batches.push_back({s, fronts.order.size(), 0});
-            fronts.is_open = true;
         }
+        fronts.is_open = true;
         memcpy(fronts.order.more(n), rest.order.at + front_from, n * sizeof *rest.order.at);
     }
 
@@ -1710,7 +1796,7 @@ struct GlBackend : FastGles {
         if (deep)
             want.solid = into_layer(s, exact, want.solid, want.clip, want.width, want.still, solids, rest, fronts, [&] { close(), solids.close(), fronts.close(); });
         pile = want.solid ? &solids : &rest;
-        if (want.solid && !in_view())
+        if (want.solid && !in_view() && !(halved() && way_now.solid))
             number++;
         depth_now = deep ? depth_without(s.sky, want.solid) : 0;
         front_open = real && !s.semi && !want.solid, front_look = solid ? ANY : look, front_from = rest.order.size();
@@ -1896,6 +1982,18 @@ struct GlBackend : FastGles {
     // Converts what a textured primitive looks at: the texels u0..u1 x v0..v1 (inclusive) and the CLUT.
     void clean_texture(const GpuStyle &s, int u0, int v0, int u1, int v1)
     {
+        if ((u0 | v0 | u1 | v1) & ~255)
+            return clean_texels(s, u0, v0, u1, v1);
+        const uint64_t key = look_key(s);
+        const uint32_t part = uint32_t(u0) | uint32_t(v0) << 8 | uint32_t(u1) << 16 | uint32_t(v1) << 24;
+        Cleaned &c = cleaned[size_t(((key ^ key >> 31) * 0x9E3779B97F4A7C15ull ^ uint64_t(part) * 0xD6E8FEB86659FD93ull) >> 48) & (CLEANED - 1)];
+        if (c.key == key && c.part == part && c.news == news && c.soiled == soiled)
+            return;
+        clean_texels(s, u0, v0, u1, v1);
+        c = {key, part, news, soiled};
+    }
+    void clean_texels(const GpuStyle &s, int u0, int v0, int u1, int v1)
+    {
         if (s.window_mask_x)
             u0 = 0, u1 = 255;
         if (s.window_mask_y)
@@ -1914,7 +2012,7 @@ struct GlBackend : FastGles {
         Vertex o = {};
         o.c0[3] = uint8_t((s.textured ? F_TEXTURED : 0) | (s.raw_texture ? F_RAW : 0) | (s.semi ? F_SEMI : 0) | (s.dither ? F_DITHER : 0) |
                           (s.set_mask ? F_SET_MASK : 0));
-        o.c1[3] = uint8_t(s.depth | (s.sharp ? M_SHARP : 0) | (s.holes ? M_HOLES : 0) | (s.glow ? M_GLOW : 0));
+        o.c1[3] = uint8_t(s.depth | (s.sharp ? M_SHARP : 0) | (s.holes ? M_HOLES : 0) | (s.glow ? M_GLOW : 0) | (s.whole ? M_WHOLE : 0));
         o.c2[3] = s.blend;
         o.p2clut[2] = int16_t(s.clut_x);
         o.p2clut[3] = int16_t(s.clut_y);
@@ -1932,9 +2030,11 @@ struct GlBackend : FastGles {
     // Corners of the same colours, texels and all else, for the shader to work out what is inside
     void corners(const Vertex &model, int count, const float *x, const float *y)
     {
+        GpuMemo *const memo = memory.place ? memory.place : pieces;
+        const bool are_new = keeps_new(memo, count);
         Vertex made[4];
-        std::fill_n(made, count, model);
-        Place *to = put(made, count);
+        std::fill_n(are_new ? new_ones(count) : made, count, model);
+        Place *to = are_new ? keep_new(memo, count) : put(made, count);
         for (int i = 0; i < count; i++)
             to[i] = {{x[i], y[i], 1, depth_now}};
     }
@@ -1967,13 +2067,13 @@ struct GlBackend : FastGles {
                 return;
         }
         Vertex m;
-        bool solid;
+        bool solid, semi = s.semi;
         Look look = READY;
         bool plain = !s.textured;           // nothing about its texture has to be found out again
         const bool held = remembers(), known = held && !memory.check;
         if (known) {
             memcpy(&m, memory.place->model, sizeof m);
-            solid = hidden.on && memory.place->solid;
+            solid = hidden.on && memory.place->solid, semi = memory.place->semi;
             plain = true;
             memory.known++;
         } else {
@@ -1981,10 +2081,10 @@ struct GlBackend : FastGles {
             const Sought piece_of = sought(s, shown);
             if (const Found *before = find(piece_of)) {
                 memcpy(&m, before->model, sizeof m);
-                solid = hidden.on && before->solid;
+                solid = hidden.on && before->solid, semi = before->semi;
                 plain = true;
                 if (memory.place)
-                    remember_now(&m, sizeof m, before->semi, solid);
+                    remember_now(&m, sizeof m, semi, solid);
             } else {
                 const Ready *ready = s.textured && readies && !s.check_mask ? make_ready(s, shown) : nullptr;
                 plain = plain || (ready && !ready->partly);
@@ -1993,8 +2093,8 @@ struct GlBackend : FastGles {
                         return;
                     clean_texture(s, shown.u0, shown.v0, shown.u1, shown.v1);
                 }
-                const bool semi = s.semi && !(ready && !ready->all15 && !ready->some15);        // only texels with bit 15 are semi-transparent
-                solid = hidden.on && s.textured && !semi && !s.set_mask && !s.check_mask && !s.sharp && bool(ready) == bool(readies) && all_drawn(s, shown);
+                semi = s.semi && (ready ? ready->all15 || ready->some15 : !s.textured || !without15(s, shown));     // only texels with bit 15 are semi-transparent
+                solid = hidden.on && g_true_depth && s.textured && !semi && !s.set_mask && !s.check_mask && !s.sharp && solid_programs[ready ? READY : PLAIN].id && all_drawn(s, shown);
                 m = common_vertex(s);
                 if (ready) {
                     m.p01[2] = int16_t(ready->x - ready->u0), m.p01[3] = int16_t(ready->y - ready->v0);
@@ -2036,13 +2136,15 @@ struct GlBackend : FastGles {
             keep(made, count);
             return;
         }
+        GpuStyle style = s;
+        style.semi = semi;
         depths_of(v, count);
         const uint32_t haze = better.haze ? haze_of(s, v, count) : 0;
-        const int way = plain ? way_for(s, clip, look, haze, solid) : -1;
+        const int way = plain ? way_for(style, clip, look, haze, solid) : -1;
         gpu_gles_times.alone++;
         if (way >= 0)
-            go(s, way, solid);
-        else if (!begin(s, box, look, haze, solid, true))
+            go(style, way, solid);
+        else if (!begin(style, box, look, haze, solid, true))
             return;
         GpuMemo *const memo = memory.place ? memory.place : pieces;
         Place *to;
@@ -2070,7 +2172,7 @@ struct GlBackend : FastGles {
             return;
         }
         if (plain)
-            note_plan(s, count);
+            note_plan(style, count);
         end(s);
     }
 
@@ -2078,16 +2180,19 @@ struct GlBackend : FastGles {
     {
         if (v[0].exact.z > 0 && !memory.check && remembers())       // only one that was drawn in one piece is remembered
             return exact_polygon(s, v, 4);
-        const GpuTexels shown(v, s.flat), other(v + 1, s.flat);
-        if (v[0].exact.z > 0 && !s.check_mask && shown.u0 == other.u0 && shown.v0 == other.v0 && shown.u1 == other.u1 && shown.v1 == other.v1)
-            return exact_polygon(s, v, 4, &shown);
+        if (v[0].exact.z > 0 && !s.check_mask) {
+            const GpuTexels shown(v, s.flat), other(v + 1, s.flat);
+            if (shown.u0 == other.u0 && shown.v0 == other.v0 && shown.u1 == other.u1 && shown.v1 == other.v1)
+                return exact_polygon(s, v, 4, &shown);
+        }
         if (memory.check && remembers())
             mistaken("it is in two pieces");
         pieces = memory.place, memory.place = nullptr;
+        const size_t before = kept.corners.size();
         triangle(s, v);
-        piece = 1;
+        piece = 1, half = smooth_fbo && !kept.show && kept.corners.size() == before + 3 ? before + 3 : 0;
         triangle(s, v + 1);
-        pieces = nullptr, piece = 0;
+        pieces = nullptr, piece = 0, half = 0;
     }
 
     void triangle(const GpuStyle &s, const GpuVertex in[3]) override
@@ -2111,10 +2216,17 @@ struct GlBackend : FastGles {
         if (s.textured)
             clean_texture(s, std::min({v[0].u, v[1].u, v[2].u}), std::min({v[0].v, v[1].v, v[2].v}),
                           std::max({v[0].u, v[1].u, v[2].u}), std::max({v[0].v, v[1].v, v[2].v}));
-        if (!begin(s, box, look_of(s), better.haze ? haze_of(s, v) : 0))
+        float x[3], y[3];
+        const GpuTexels shown(v);
+        GpuStyle style = s;
+        style.semi = s.semi && !(s.textured && without15(s, shown));        // as in exact_polygon()
+        const bool solid = hidden.on && !g_true_depth && s.textured && !style.semi && !s.set_mask && !s.check_mask && !(better.sharp && s.sharp) &&
+                           (smooth_fbo || (!memory.place && !pieces && core(v, x, y))) && all_drawn(s, shown);      // what is remembered has only one lot of corners
+        const uint32_t haze = better.haze ? haze_of(s, v) : 0;
+        if (!begin(style, box, look_of(s), haze, solid && smooth_fbo))
             return;
 
-        Vertex m = common_vertex(s);
+        Vertex m = common_vertex(style);
         if (s.textured && is_flat(v))
             m.c0[3] |= F_FLAT;
         uint8_t *colours[3] = {m.c0, m.c1, m.c2};
@@ -2128,15 +2240,57 @@ struct GlBackend : FastGles {
         m.p2clut[0] = v[2].x, m.p2clut[1] = v[2].y;
         m.uv01[0] = v[0].u, m.uv01[1] = v[0].v, m.uv01[2] = v[1].u, m.uv01[3] = v[1].v;
         m.uv2page[0] = v[2].u, m.uv2page[1] = v[2].v;
-        cover(m, v);
+        cover(m, v, in[2]);
+        if (solid && !smooth_fbo && begin(style, box, look_of(s), haze, true) && pile == &solids)     // without depths it would only be painted twice
+            corners(m, 3, x, y);
         end(s);
     }
 
-    // Geometry that holds every sample of the triangle well inside: its edges moved out by a pixel of the picture, or, where a sharp corner
-    // would run far away, the box around it. The vertices of the triangle are at the centres of their samples.
-    void cover(const Vertex &m, const GpuVertex v[3])
+    // What of a triangle is a pixel of the picture away from its edges, or more: there the shader has no need to ask what is outside, and it hides what is
+    // behind it before any shader runs. The rest of the triangle was drawn just before. false: it is too narrow for that to pay.
+    bool core(const GpuVertex v[3], float x[3], float y[3]) const
     {
+        const float large = float(scale);
+        float side[3], round = 0;       // the one across from each corner
+        for (int i = 0; i < 3; i++) {
+            const float dx = float(v[(i + 1) % 3].x - v[(i + 2) % 3].x) * large, dy = float(v[(i + 1) % 3].y - v[(i + 2) % 3].y) * large;
+            round += side[i] = __builtin_sqrtf(dx * dx + dy * dy);
+        }
+        const float twice = float((v[1].x - v[0].x) * (v[2].y - v[0].y) - (v[1].y - v[0].y) * (v[2].x - v[0].x)) * large * large;
+        const float radius = twice / round;     // of the circle within
+        if (radius < 4)
+            return false;
+        float middle_x = 0, middle_y = 0;
+        for (int i = 0; i < 3; i++)
+            middle_x += float(v[i].x) * large * side[i] / round, middle_y += float(v[i].y) * large * side[i] / round;
+        for (int i = 0; i < 3; i++) {
+            x[i] = middle_x + (float(v[i].x) * large - middle_x) * (1 - 1 / radius) + 0.5f;
+            y[i] = middle_y + (float(v[i].y) * large - middle_y) * (1 - 1 / radius) + 0.5f;
+        }
+        return true;
+    }
+
+    bool halved() const { return half && half == kept.corners.size(); }
+
+    // Geometry that holds every sample of the triangle well inside: its edges moved out by a pixel of the picture, or, where a sharp corner
+    // would run far away, the box around it. The vertices of the triangle are at the centres of their samples. With smooth edges it is the triangle
+    // itself, its edges between the pixels, and the second one of a quad takes two corners from the first: all but the places is flat, and GLES 3 has what
+    // is flat from a triangle's last corner. That is `last`.
+    void cover(const Vertex &m, const GpuVertex v[3], const GpuVertex &last)
+    {
+        if (halved() && kept.places.at[half - 1].at[3] == depth_now) {
+            *kept.corners.more(1) = m;
+            *kept.places.more(1) = {{float(last.x * scale), float(last.y * scale), 1, depth_now}};
+            kept.high = half + 1;
+            gpu_gles_times.made++;
+            return pile->numbers(uint32_t(kept.from + half - 2), 3);
+        }
         float x[3], y[3], nx[3], ny[3];
+        if (smooth_fbo) {
+            for (int i = 0; i < 3; i++)
+                x[i] = float(v[i].x * scale), y[i] = float(v[i].y * scale);
+            return corners(m, 3, x, y);
+        }
         for (int i = 0; i < 3; i++) {
             x[i] = float(v[i].x * scale) + 0.5f;
             y[i] = float(v[i].y * scale) + 0.5f;
@@ -2221,21 +2375,6 @@ struct GlBackend : FastGles {
             return;
         if (begin_picture({x, y, x + w, y + h}, float(colour & 31), float(colour >> 5 & 31), float(colour >> 10 & 31), colour >> 15))
             return;
-        if (clears_fail) {
-            const float narrowed = width;
-            width = 1;
-            GpuStyle s = {};
-            s.clip_x1 = VRAM_W - 1, s.clip_y1 = VRAM_H - 1;
-            s.set_mask = colour >> 15;
-            wrapped(x, y, w, h, [&](int px, int py, int pw, int ph, int, int) {
-                GpuVertex c = {};
-                c.x = int16_t(px), c.y = int16_t(py);
-                c.r = uint8_t((colour & 31) * 8), c.g = uint8_t((colour >> 5 & 31) * 8), c.b = uint8_t((colour >> 10 & 31) * 8);
-                rect(s, c, pw, ph);
-            });
-            width = narrowed;
-            return;
-        }
         submit();
         common();
         const float r = float((colour & 31) * 8) / 255.0f, g = float((colour >> 5 & 31) * 8) / 255.0f;
@@ -2250,11 +2389,11 @@ struct GlBackend : FastGles {
             if (on >= 0)
                 to_stage(stages[on]);
             else
-                to_picture();
+                to_picture(), glViewport(0, 0, VRAM_W * scale, VRAM_H * scale);
             glEnable(GL_SCISSOR_TEST);
             glScissor((px - from.x0) * scale, (py - from.y0) * scale, pw * scale, ph * scale);
             glClearColor(r, g, b, a);
-            glClear(GL_COLOR_BUFFER_BIT);
+            gles_clears(GL_COLOR_BUFFER_BIT);
             if (on >= 0)
                 return leave_stage(stages[on]);
             mark_dirty(all);
@@ -2286,9 +2425,9 @@ struct GlBackend : FastGles {
                 drawn.line[line] &= ~full;
                 const uint64_t later = m & ~drawn.line[line];
                 missing.line[line] |= later, raw_old.line[line] |= later;
+                dirty.line[line] &= ~later;         // vram has all of these cells
             }
             written(b);
-            mark_clean(b);
             if (!mixed)
                 return;
             // Those cells at once, only the part that is new.
@@ -2438,26 +2577,31 @@ struct GlBackend : FastGles {
         const double worked = gpu_gles_thread_ms();
         glViewport(0, 0, window_w, window_h);
         glClearColor(0, 0, 0, 1);
-        glClear(GL_COLOR_BUFFER_BIT);
+        gles_clears(GL_COLOR_BUFFER_BIT);
         if (shown) {
             int w = 0, h = 0;
             place(d, w, h);
             glViewport((window_w - w) / 2, (window_h - h) / 2, w, h);
-            glUseProgram(present_program);
-            glUniform4i(out_source, curves ? 0 : d.x, curves ? 0 : d.y, d.w, d.h);
-            glUniform2f(out_output, float(w), float(h));
-            glUniform1i(out_scale, curves ? enlarged.times : scale);
-            glUniform1i(out_rgb24, d.rgb24 && !curves);
+            const bool movie = d.rgb24 && !curves;
+            const Present &p = presents[movie];
+            const int fine = movie ? 1 : curves ? enlarged.times : scale;
+            glUseProgram(p.id);
+            glUniform2f(p.sharp, std::max(float(w) / float(d.w * fine), 1.0f), std::max(float(h) / float(d.h * fine), 1.0f));
             if (better.television) {
                 float share[2];
                 television.use(2, w, h, share, true);
-                glUniform2fv(out_share, 1, share);
-                glUniform1f(out_shift, Television::SHIFT * float(h) / float(w));
+                glUniform2fv(p.share, 1, share);
+                glUniform1f(p.shift, Television::SHIFT * float(h) / float(w));
             }
-            bind(1, raw);
-            const Box all = curves ? Box{0, 0, d.w, d.h} : on >= 0 ? stages[on].area : Box{0, 0, VRAM_W, VRAM_H};
-            glUniform4f(out_target, float(all.x0), float(all.y0), float(all.x1 - all.x0), float(all.y1 - all.y0));
-            bind(0, curves ? enlarged.large : on >= 0 ? stages[on].texture : picture);
+            if (movie) {
+                bind(1, raw);
+                glUniform4i(p.source, d.x, d.y, d.w, d.h);
+            } else {
+                const Box all = curves ? Box{d.x, d.y, d.x + d.w, d.y + d.h} : on >= 0 ? stages[on].area : Box{0, 0, VRAM_W, VRAM_H};
+                bind(0, curves ? enlarged.large : on >= 0 ? stages[on].texture : picture);
+                glUniform4f(p.source, float((d.x - all.x0) * fine), float((d.y - all.y0) * fine), float(d.w * fine), float(d.h * fine));
+                glUniform2f(p.size, float((all.x1 - all.x0) * fine), float((all.y1 - all.y0) * fine));
+            }
             glBindVertexArray(quad_vao);
             glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
         }

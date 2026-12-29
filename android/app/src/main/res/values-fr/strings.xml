@@ -8,6 +8,7 @@
     <string name="language_label">Langue</string>
     <string name="help">Aide</string>
     <string name="advanced">Avancé</string>
+    <string name="back">Retour</string>
 
     <string name="images_title">Images disque</string>
     <string name="image_none">Pour jouer, ajoutez une image disque de Need for Speed III sur PS1 : américaine (SLUS-00620), européenne (SLES-01154) ou japonaise (SLPS-01593).</string>
@@ -90,6 +91,7 @@
 
     <string name="display_note">Les changements s’appliquent au prochain lancement du jeu.</string>
     <string name="resolution">Résolution</string>
+    <string name="resolution_auto">Choisie selon votre écran et votre appareil. Plus le chiffre est élevé, plus l’image est nette, mais il faut un appareil puissant.</string>
     <string name="resolution_ps1">Comme sur PS1.</string>
     <string name="resolution_times">Résolution PS1 × %1$d. Plus le chiffre est élevé, plus l’image est nette, mais il faut un appareil puissant.</string>
     <string name="steady">Polygones stables</string>
@@ -190,6 +192,7 @@
     <string name="update_none">Vous avez la dernière version.</string>
     <string name="skip_hidden">Ignorer les pixels cachés</string>
     <string name="skip_hidden_note">EXPÉRIMENTAL. Ce qui est caché par d\'autres objets n\'est pas dessiné. L\'image reste la même et la puce graphique travaille moins. Si l\'image s\'abîme, désactivez cette option. Prend effet au prochain lancement du jeu.</string>
+    <string name="skip_hidden_steady">Avec « %1$s », ce qui est caché n\'est jamais dessiné en course. Cette option n\'agit alors que dans les menus.</string>
     <string name="show_fps">Afficher les FPS</string>
     <string name="show_fps_note">Affiche en haut de l\'écran le nombre d\'images par seconde. Prend effet au prochain lancement du jeu.</string>
     <string name="debug">Mode débogage</string>
@@ -222,7 +225,7 @@
     <string name="help_two">Vous pouvez faire la course à deux en écran partagé. Choisissez deux joueurs dans le premier menu du jeu. Le joueur 1 peut utiliser les boutons à l’écran, le joueur 2 a besoin d’une manette. Si vous n’en avez qu’une, attribuez-la au joueur 2 dans <b>Commandes</b> → <b>Manettes</b>.</string>
     <string name="help_controls"><b>Commandes tactiles</b> – affichez ou masquez les boutons à l’écran, réglez leur taille et leur opacité, placez-les où vous voulez. Les courses et les menus ont chacun leur disposition. C’est aussi possible depuis le menu pause.\n<b>Manettes</b> – choisissez qui joue avec quelle manette.</string>
     <string name="help_controls_tv"><b>Manettes</b> – choisissez qui joue avec quelle manette.\n\nVous pouvez aussi jouer avec la télécommande de la télé : les flèches servent de croix directionnelle et le bouton central correspond à ✕.</string>
-    <string name="help_display"><b>Résolution</b> – plus elle est haute, plus c’est net, mais plus c’est lourd.\n<b>Format d’image</b> – 4:3 d’origine, écran large ou étiré.\n<b>Images par seconde en course</b> – 30, 60 ou 120. La vitesse du jeu ne change pas.\n<b>Rendu</b> – OpenGL ES 2 est plus rapide, OpenGL ES 3 plus précis.\n<b>Sans vidéos d\'intro</b> – pour arriver plus vite au menu.</string>
+    <string name="help_display"><b>Résolution</b> – plus elle est haute, plus c’est net, mais plus c’est lourd.\n<b>Format d’image</b> – 4:3 d’origine, écran large ou étiré.\n<b>Images par seconde en course</b> – 30, 60, 120 ou autant que votre écran peut en afficher (Max). La vitesse du jeu ne change pas.\n<b>Rendu</b> – OpenGL ES 2 est plus rapide, OpenGL ES 3 plus précis.\n<b>Sans vidéos d\'intro</b> – pour arriver plus vite au menu.</string>
     <string name="help_better_title">De plus beaux graphismes</string>
     <string name="help_better"><b>Polygones stables</b> – les modèles ne tremblent plus, les textures ne se déforment plus, les clôtures et les arbres ont des bords nets.\n<b>Couleurs 24 bits</b> – des dégradés lisses, sans bandes.\n<b>Filtrage des textures</b> – plus de gros pixels de près, dans les menus et dans les vidéos.\n<b>Anticrénelage</b> – plus de bords en escalier.\n<b>HUD lissé</b> – des contours nets pour le compteur, les chronos et la carte.\n<b>Ombres et lumières douces</b> – ombres et halos sans bords durs.\n<b>Brume au loin</b> – la route et les collines s\'estompent doucement au loin.\n<b>Filtre CRT</b> – des lignes et des franges de couleur, comme sur une vieille télé.\n<b>Détails au maximum</b> – les voitures et le décor sont aussi beaux au loin que de près.\n<b>Distance d’affichage</b> – voyez la piste deux ou quatre fois plus loin.\n\n<b>Revenir au rendu PS1</b> désactive tout ça.</string>
     <string name="help_data"><b>Images disque</b> – ajoutez, choisissez, renommez ou supprimez vos images.\n<b>Sauvegardes</b> – importez des sauvegardes d’un émulateur ou mettez les vôtres à l’abri.\n<b>Logs</b> – à envoyer au développeur en cas de problème.\n\nSi vous désinstallez l’application, vos images et vos sauvegardes seront supprimées avec elle. Exportez d’abord vos sauvegardes.</string>

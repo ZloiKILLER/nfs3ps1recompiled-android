@@ -282,7 +282,7 @@ template <int shift, bool lm> struct Unit {
     }
 
     // Before the camera, from the uncut matrix and place if they are known, and how many units 1/64 m has there. 0: they are not known.
-    static float fine_place(const Gte &g, const Vector &v, float *to)
+    ALWAYS static float fine_place(const Gte &g, const Vector &v, float *to)
     {
         if (gte_stale)
             look_up(g);

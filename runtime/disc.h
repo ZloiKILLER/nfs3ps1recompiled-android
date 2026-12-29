@@ -25,7 +25,10 @@ bool disc_find(Disc *d, const char *path, uint32_t &lba, uint32_t &size);
 // The whole of a file, from the 2048-byte data of its sectors.
 bool disc_read_file(Disc *d, const char *path, std::string &out);
 
+// "SLUS-00620", "" if the disc does not say; by its SYSTEM.CNF alone, so at once. false: it cannot be read.
+bool disc_serial(Disc *d, std::string &serial);
 // Which game and edition it is, by the disc's SYSTEM.CNF and the program itself.
 enum class Edition { RIGHT, CHANGED, OTHER, DAMAGED };
 // `why` says it in words for the player if it is not the one the port is made of; `serial` is as on the disc's cover, "SLUS-00620", if there is one.
-Edition disc_edition(Disc *d, std::string &serial, std::string &why);
+// `program`: that file of a right one, as it has been read and checked.
+Edition disc_edition(Disc *d, std::string &serial, std::string &why, std::string *program = nullptr);

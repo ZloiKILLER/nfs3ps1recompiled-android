@@ -100,17 +100,21 @@ template <class F> void draw_kind(Kind kind, bool mask_pass, F draw)
 
 // ---- instruments -------------------------------------------------------------------------
 // The second level of the xBR filter (Hyllian, 2011): it looks at the 21 texels around a place for edges that go aslant in steps, and draws
-// them straight. For both backends' shaders. They have before it: vec4 near(vec2 i, float none), texel i of the sprite, its alpha 0 where nothing
-// is drawn, a half, or 1 with bit 15; beside the sprite nothing if `none` is 1, else what is at its edge.
+// them straight. For both backends' shaders. They have before it: TEXEL near(vec2 i, float none), texel i of the sprite; beside the sprite nothing if
+// `none` is 1, else what is at its edge. And vec4 even(TEXEL), its colour, its alpha 0 where nothing is drawn, a half, or 1 with bit 15.
+// A Mali has room for 64 numbers a pixel. What is more it puts into memory and fetches again, and that cost more than all the rest. So a texel is
+// kept as what takes the least room, and the order is one in which few numbers wait for others.
 constexpr const char *SHARP_GLSL = R"(
-float light(vec4 c)
+float light(TEXEL texel)
 {
+    vec4 c = even(texel);
     return c.a < 0.25 ? 408.0 : dot(c.rgb, vec3(76.245, 149.685, 29.07));     // what is not drawn is a colour of its own
 }
 
-vec4 lights(vec4 a, vec4 b, vec4 c, vec4 d)
+// Of four texels around i, each one number before the next is looked at
+vec4 lights(vec2 i, vec4 x, vec4 y, float none)
 {
-    return vec4(light(a), light(b), light(c), light(d));
+    return vec4(light(near(i + vec2(x.x, y.x), none)), light(near(i + vec2(x.y, y.y), none)), light(near(i + vec2(x.z, y.z), none)), light(near(i + vec2(x.w, y.w), none)));
 }
 
 vec4 differ(vec4 a, vec4 b)
@@ -138,30 +142,32 @@ vec4 sharp_texel(vec2 at, float size, out vec2 rest)
 {
     vec2 i = floor(at);
     vec2 p = at - i;
-    vec4 E = near(i, 0.0);
-    float none = 1.0 - step(0.25, E.a);
-    vec4 B = near(i + vec2(0.0, -1.0), none);
-    vec4 D = near(i + vec2(-1.0, 0.0), none);
-    vec4 F = near(i + vec2(1.0, 0.0), none);
-    vec4 H = near(i + vec2(0.0, 1.0), none);
+    TEXEL E = near(i, 0.0);
+    float none = 1.0 - step(0.25, even(E).a);
+    TEXEL B = near(i + vec2(0.0, -1.0), none);
+    TEXEL D = near(i + vec2(-1.0, 0.0), none);
+    TEXEL F = near(i + vec2(1.0, 0.0), none);
+    TEXEL H = near(i + vec2(0.0, 1.0), none);
     vec4 e = vec4(light(E));
-    vec4 b = lights(B, D, H, F);
-    vec4 q = E;
+    vec4 b = vec4(light(B), light(D), light(H), light(F));
+    TEXEL q = E;
     float w = 0.0;
     vec4 corner = differ(e, b.wxyz) * differ(e, b.zwxy);
     if (dot(corner, vec4(1.0)) > 0.0) {
-        vec4 c = lights(near(i + vec2(1.0, -1.0), none), near(i + vec2(-1.0, -1.0), none), near(i + vec2(-1.0, 1.0), none), near(i + vec2(1.0, 1.0), none));
-        vec4 i4 = lights(near(i + vec2(2.0, 1.0), none), near(i + vec2(1.0, -2.0), none), near(i + vec2(-2.0, -1.0), none), near(i + vec2(-1.0, 2.0), none));
-        vec4 i5 = lights(near(i + vec2(1.0, 2.0), none), near(i + vec2(2.0, -1.0), none), near(i + vec2(-1.0, -2.0), none), near(i + vec2(-2.0, 1.0), none));
-        vec4 h5 = lights(near(i + vec2(0.0, 2.0), none), near(i + vec2(2.0, 0.0), none), near(i + vec2(0.0, -2.0), none), near(i + vec2(-2.0, 0.0), none));
+        vec4 i5 = lights(i, vec4(1.0, 2.0, -1.0, -2.0), vec4(2.0, -1.0, -2.0, 1.0), none);
+        vec4 i4 = lights(i, vec4(2.0, 1.0, -2.0, -1.0), vec4(1.0, -2.0, -1.0, 2.0), none);
+        vec4 h5 = lights(i, vec4(0.0, 2.0, 0.0, -2.0), vec4(2.0, 0.0, -2.0, 0.0), none);
+        vec4 c = lights(i, vec4(1.0, -1.0, -1.0, 1.0), vec4(-1.0, -1.0, 1.0, 1.0), none);
         vec4 d = b.yzwx;
         vec4 f = b.wxyz;
         vec4 g = c.zwxy;
         vec4 h = b.zwxy;
         vec4 k = c.wxyz;
         vec4 f4 = h5.yzwx;
-        vec4 some = max(max(unlike(f, b, c), unlike(h, d, g)), max(alike(e, k) * max(unlike(f, f4, i4), unlike(h, h5, i5)), max(alike(e, g), alike(e, c))));
-        vec4 edge = corner * some * vec4(lessThan(apart(e, c, g, k, h5, f4, h, f), apart(h, d, i5, f, i4, b, e, k)));
+        vec4 along = apart(e, c, g, k, h5, f4, h, f);
+        vec4 some = alike(e, k) * max(unlike(f, f4, i4), unlike(h, h5, i5));
+        vec4 edge = corner * vec4(lessThan(along, apart(h, d, i5, f, i4, b, e, k)));
+        edge *= max(some, max(max(unlike(f, b, c), unlike(h, d, g)), max(alike(e, g), alike(e, c))));
         vec4 flatter = step(2.0 * abs(f - g), abs(h - c)) * differ(e, g) * differ(d, g);
         vec4 steeper = step(2.0 * abs(h - c), abs(f - g)) * differ(e, c) * differ(b, c);
         vec4 y = vec4(1.0, -1.0, -1.0, 1.0) * p.y;
@@ -185,8 +191,10 @@ vec4 sharp_texel(vec2 at, float size, out vec2 rest)
             q = nearer.w > 0.5 ? H : D;
         }
     }
-    vec4 sum = vec4(E.rgb, 1.0) * ((1.0 - none) * (1.0 - w)) + vec4(q.rgb, 1.0) * (step(0.25, q.a) * w);
-    float of15 = step(0.75, E.a) * (1.0 - w) + step(0.75, q.a) * w;
+    vec4 own = even(E);
+    vec4 other = even(q);
+    vec4 sum = vec4(own.rgb, 1.0) * ((1.0 - none) * (1.0 - w)) + vec4(other.rgb, 1.0) * (step(0.25, other.a) * w);
+    float of15 = step(0.75, own.a) * (1.0 - w) + step(0.75, other.a) * w;
     float all = max(sum.a, 0.0001);
     rest = vec2(sum.a, of15 / all);
     return vec4(sum.rgb / all, 1.0);
@@ -650,6 +658,100 @@ inline GLuint gles_framebuffer(GLuint t)
     return f;
 }
 
+// glClear() of what is bound, that always does its work. That of PowerVR's drivers for ES 3.0 does not, says Chromium's list of driver faults, and with a
+// context of ES 2 such a one may call itself 2.0: there a quad is drawn as well, over all of the viewport, which has to hold the target.
+struct Clears {
+    GLuint program = 0, quad = 0;       // 0 where glClear() is enough
+    GLint colour = -1;
+
+    void find()                         // in create()
+    {
+        *this = Clears();
+        const char *const chip = reinterpret_cast<const char *>(glGetString(GL_RENDERER)), *const with = reinterpret_cast<const char *>(glGetString(GL_VERSION));
+        if (!chip || !with || !strstr(chip, "PowerVR") || !(strstr(with, "OpenGL ES 2.") || strstr(with, "OpenGL ES 3.0")))
+            return;
+        const char *const name[] = {"a_pos", nullptr};
+        program = gles_program("attribute vec2 a_pos; void main() { gl_Position = vec4(a_pos, 0.0, 1.0); }",
+                               "precision mediump float; uniform vec4 u_colour; void main() { gl_FragColor = u_colour; }", "clear", name);
+        colour = glGetUniformLocation(program, "u_colour");
+        const float corners[8] = {-1, -1, 1, -1, -1, 1, 1, 1};
+        glGenBuffers(1, &quad);
+        glBindBuffer(GL_ARRAY_BUFFER, quad);
+        glBufferData(GL_ARRAY_BUFFER, sizeof corners, corners, GL_STATIC_DRAW);
+        glBindBuffer(GL_ARRAY_BUFFER, 0);
+        port_log("gpu_gles: the driver's clearing is not to be relied on, what is cleared is drawn as well");
+    }
+    void destroy(bool context_alive)
+    {
+        if (context_alive)
+            glDeleteProgram(program), glDeleteBuffers(1, &quad);
+        *this = Clears();
+    }
+
+    void operator()(GLbitfield what) const
+    {
+        glClear(what);
+        if (program)
+            draw(what);
+    }
+    // All is left as it was: the callers know of a glClear() only. That this asks the driver so much counts for nothing on these few.
+    void draw(GLbitfield what) const
+    {
+        GLint was_program, was_buffer, was_func, most, one[5];
+        GLboolean mask[4];
+        GLfloat of[4], far;
+        void *at;
+        glGetIntegerv(GL_CURRENT_PROGRAM, &was_program), glGetIntegerv(GL_ARRAY_BUFFER_BINDING, &was_buffer), glGetIntegerv(GL_DEPTH_FUNC, &was_func);
+        glGetIntegerv(GL_MAX_VERTEX_ATTRIBS, &most);
+        glGetBooleanv(GL_COLOR_WRITEMASK, mask);
+        glGetFloatv(GL_COLOR_CLEAR_VALUE, of), glGetFloatv(GL_DEPTH_CLEAR_VALUE, &far);
+        const GLboolean blends = glIsEnabled(GL_BLEND), deep = glIsEnabled(GL_DEPTH_TEST);
+        const GLenum parts[5] = {GL_VERTEX_ATTRIB_ARRAY_SIZE, GL_VERTEX_ATTRIB_ARRAY_TYPE, GL_VERTEX_ATTRIB_ARRAY_NORMALIZED, GL_VERTEX_ATTRIB_ARRAY_STRIDE, GL_VERTEX_ATTRIB_ARRAY_BUFFER_BINDING};
+        for (int i = 0; i < 5; i++)
+            glGetVertexAttribiv(0, parts[i], &one[i]);
+        glGetVertexAttribPointerv(0, GL_VERTEX_ATTRIB_ARRAY_POINTER, &at);
+        uint32_t arrays = 0;
+        for (GLuint i = 0; i < GLuint(std::min(most, 32)); i++) {
+            GLint on = 0;
+            glGetVertexAttribiv(i, GL_VERTEX_ATTRIB_ARRAY_ENABLED, &on);
+            if (on)
+                arrays |= 1u << i, glDisableVertexAttribArray(i);
+        }
+
+        glUseProgram(program);
+        glUniform4fv(colour, 1, of);
+        glBindBuffer(GL_ARRAY_BUFFER, quad);
+        glEnableVertexAttribArray(0);
+        glVertexAttribPointer(0, 2, GL_FLOAT, GL_FALSE, 0, nullptr);
+        glDisable(GL_BLEND);
+        if (!(what & GL_COLOR_BUFFER_BIT))
+            glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+        if (what & GL_DEPTH_BUFFER_BIT)
+            glEnable(GL_DEPTH_TEST), glDepthFunc(GL_ALWAYS), glDepthRangef(far, far);
+        else
+            glDisable(GL_DEPTH_TEST);
+        glDrawArrays(GL_TRIANGLE_STRIP, 0, 4);
+
+        glDepthRangef(0, 1);
+        glDepthFunc(GLenum(was_func));
+        (deep ? glEnable : glDisable)(GL_DEPTH_TEST);
+        glColorMask(mask[0], mask[1], mask[2], mask[3]);
+        if (blends)
+            glEnable(GL_BLEND);
+        glDisableVertexAttribArray(0);
+        for (GLuint i = 0; i < 32; i++)
+            if (arrays >> i & 1)
+                glEnableVertexAttribArray(i);
+        if (one[4]) {
+            glBindBuffer(GL_ARRAY_BUFFER, GLuint(one[4]));
+            glVertexAttribPointer(0, one[0], GLenum(one[1]), GLboolean(one[2]), one[3], at);
+        }
+        glBindBuffer(GL_ARRAY_BUFFER, GLuint(was_buffer));
+        glUseProgram(glIsProgram(GLuint(was_program)) ? GLuint(was_program) : 0);     // a deleted one lasts as long as it is in use
+    }
+};
+inline Clears gles_clears;
+
 // ---- smooth edges -----------------------------------------------------------------------
 // GL_EXT_multisampled_render_to_texture: the chip draws with several samples for a pixel in the small memory it has for a tile, and what comes
 // out into the texture is their average. No memory for the samples is needed, and what the texture had before stays where nothing is drawn.
@@ -713,7 +815,7 @@ struct Multisample {
             glViewport(0, 0, SIZE, SIZE);
             glBindFramebuffer(GL_FRAMEBUFFER, plain);
             glClearColor(0, 0, 1, 1);
-            glClear(GL_COLOR_BUFFER_BIT);
+            gles_clears(GL_COLOR_BUFFER_BIT);
             glBindFramebuffer(GL_FRAMEBUFFER, smooth);
             const float corners[6] = {-1, -1, 0.9f, -1, -1, 0.7f};
             glUseProgram(program);
@@ -730,7 +832,7 @@ struct Multisample {
             glEnable(GL_SCISSOR_TEST);
             glScissor(48, 48, 16, 16);
             glClearColor(1, 0, 0, 1);
-            glClear(GL_COLOR_BUFFER_BIT);
+            gles_clears(GL_COLOR_BUFFER_BIT);
             glDisable(GL_SCISSOR_TEST);
             glBindFramebuffer(GL_FRAMEBUFFER, plain);
             glReadPixels(0, 0, SIZE, SIZE, GL_RGBA, GL_UNSIGNED_BYTE, pixels);

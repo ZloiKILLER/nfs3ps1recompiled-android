@@ -3,6 +3,7 @@ package dev.nfs3ps1.port;
 import android.app.AlertDialog;
 import android.content.Context;
 import android.hardware.display.DisplayManager;
+import android.hardware.input.InputManager;
 import android.os.Build;
 import android.os.Bundle;
 import android.os.Handler;
@@ -31,6 +32,8 @@ public final class GameActivity extends SDLActivity
     static native void nativeSetButtons(int mask);
     /** The game stands while the pause's window is open. */
     private static native void nativeSetPaused(boolean paused);
+    /** Android has lost an input device: SDL looks at once whether it was a gamepad. */
+    private static native void nativeDeviceGone();
 
     private static final int START = 0x0008, CROSS = 0x4000, TRIANGLE = 0x1000;
 
@@ -42,10 +45,14 @@ public final class GameActivity extends SDLActivity
     /** The settings of the buttons on the screen, over the standing game; opened from the pause. */
     private TouchEditor editor;
     private boolean racing;
+    /** SDL's window with a message is up: the game cannot go on and has nothing left to pause. */
+    private boolean stopped;
     /** The buttons held on the screen and on a TV's remote. */
     private int touched, remote;
     /** SELECT and START of a gamepad, held together for a second, open the pause: a TV has no button on its screen for it. */
     private boolean selectHeld, startHeld;
+    /** The game does not get to know of the START that is held now. */
+    private boolean startKept;
     private final Handler handler = new Handler(Looper.getMainLooper());
     private final Runnable openPause = () -> openPause(false);
 
@@ -55,13 +62,18 @@ public final class GameActivity extends SDLActivity
         super.attachBaseContext(Language.wrap(context));
     }
 
-    /** Each edition of the game is a program of its own, so a library of its own: CMakeLists.txt. */
+    /** Each edition of the game is a program of its own, so a library of its own: CMakeLists.txt. SDL asks twice. */
     @Override
     protected String[] getLibraries()
     {
-        String serial = GameImage.serial(this);
-        return new String[] {"SDL3", serial.equals("SLES-01154") ? "main_europe" : serial.equals("SLPS-01593") ? "main_japan" : "main"};
+        if (libraries == null)
+        {
+            String serial = GameImage.serial(this);
+            libraries = new String[] {"SDL3", serial.equals("SLES-01154") ? "main_europe" : serial.equals("SLPS-01593") ? "main_japan" : "main"};
+        }
+        return libraries;
     }
+    private String[] libraries;
 
     @Override
     protected String[] getArguments()
@@ -111,6 +123,19 @@ public final class GameActivity extends SDLActivity
         @Override public void onDisplayAdded(int id) {}
         @Override public void onDisplayRemoved(int id) {}
         @Override public void onDisplayChanged(int id) { readRefresh(); }
+    };
+
+    /* Only those that go: SDL reads a pad once, and one that has just come may not have all its parts yet. */
+    private final InputManager.InputDeviceListener devices = new InputManager.InputDeviceListener()
+    {
+        @Override public void onInputDeviceAdded(int id) {}
+        @Override public void onInputDeviceChanged(int id) {}
+        @Override public void onInputDeviceRemoved(int id)
+        {
+            selectHeld = startHeld = false;     // it may be too late to tell whose keys Android lets go, and the menus would get no START from then on
+            if (!mBrokenLibraries)
+                nativeDeviceGone();
+        }
     };
 
     @SuppressWarnings("deprecation")    // the newer way asks for Android 11
@@ -204,6 +229,7 @@ public final class GameActivity extends SDLActivity
     {
         super.onStart();
         getSystemService(DisplayManager.class).registerDisplayListener(screens, handler);
+        getSystemService(InputManager.class).registerInputDeviceListener(devices, handler);
         readRefresh();
     }
 
@@ -211,6 +237,7 @@ public final class GameActivity extends SDLActivity
     protected void onStop()
     {
         getSystemService(DisplayManager.class).unregisterDisplayListener(screens);
+        getSystemService(InputManager.class).unregisterInputDeviceListener(devices);
         super.onStop();
     }
 
@@ -245,6 +272,16 @@ public final class GameActivity extends SDLActivity
         if (Build.VERSION.SDK_INT >= 26)
             surface.setDefaultFocusHighlightEnabled(false);
         return surface;
+    }
+
+    /* Android holds back a stick's movement till the next refresh, up to 16 ms, unless it is asked not to. Asked any sooner than here, the window
+     * itself would not get to know of it. */
+    @Override
+    public void onAttachedToWindow()
+    {
+        super.onAttachedToWindow();
+        if (Build.VERSION.SDK_INT >= 30 && mSurface != null)
+            mSurface.requestUnbufferedDispatch(InputDevice.SOURCE_CLASS_JOYSTICK);
     }
 
     /* SDL's surface has a protected constructor. */
@@ -299,12 +336,29 @@ public final class GameActivity extends SDLActivity
         boolean dpad = key >= KeyEvent.KEYCODE_DPAD_UP && key <= KeyEvent.KEYCODE_DPAD_CENTER;
         if (touchPad != null && (dpad || KeyEvent.isGamepadButton(key)) && gamepad)
             touchPad.hideForGamepad();
+        // START after SELECT is meant for the pause, and the menus would go on by it. In a race the game may have it: its own pause stops the car
+        // while both thumbs are on these two.
+        if (gamepad && key == KeyEvent.KEYCODE_BUTTON_START && (startKept || down && selectHeld && !racing))
+        {
+            startKept = down;       // its repeats too, and the letting go
+            return true;
+        }
         return super.dispatchKeyEvent(event);
     }
 
     @Override
     public boolean dispatchGenericMotionEvent(MotionEvent event)
     {
+        if (event.isFromSource(InputDevice.SOURCE_JOYSTICK) && event.getActionMasked() == MotionEvent.ACTION_CANCEL)
+        {
+            // Another window takes the focus and Android tells no more of the stick. SDL listens to moves only and would keep the stick and the
+            // triggers where they are till the pad has news, also after they were let go: to SDL it is a move to their rest.
+            MotionEvent rest = MotionEvent.obtain(event.getDownTime(), event.getEventTime(), MotionEvent.ACTION_MOVE, 0, 0, 0, 0, 0, 1, 1, event.getDeviceId(), 0);
+            rest.setSource(event.getSource());
+            boolean taken = super.dispatchGenericMotionEvent(rest);
+            rest.recycle();
+            return taken;
+        }
         if (touchPad != null && event.isFromSource(InputDevice.SOURCE_JOYSTICK) && GamepadSlots.isGamepad(event.getDevice()) && pushed(event))
             touchPad.hideForGamepad();
         return super.dispatchGenericMotionEvent(event);
@@ -335,7 +389,7 @@ public final class GameActivity extends SDLActivity
     private void releaseAll()
     {
         remote = 0;
-        selectHeld = startHeld = false;
+        selectHeld = startHeld = startKept = false;
         handler.removeCallbacks(openPause);
         if (touchPad != null)
             touchPad.releaseAll();
@@ -346,7 +400,7 @@ public final class GameActivity extends SDLActivity
     /* A remote has one button to go back with, and it opens this: so the way back in the game's own menus is in here too. */
     private void openPause(boolean byRemote)
     {
-        if (pause != null || editor != null || isFinishing() || touchPad == null)
+        if (pause != null || editor != null || stopped || isFinishing() || touchPad == null)
             return;
         releaseAll();
         nativeSetPaused(true);
@@ -405,12 +459,26 @@ public final class GameActivity extends SDLActivity
         return false;
     }
 
+    /* Another window is in front, or the game is left: nobody steers now, so a race waits. SDL itself stops the game only once it is out of sight,
+     * and lets it run on in the moment it is back. */
     @Override
     public void onWindowFocusChanged(boolean focus)
     {
         if (!focus && touchPad != null)
+        {
             releaseAll();
+            if (racing)
+                openPause(false);
+        }
         super.onWindowFocusChanged(focus);
+    }
+
+    /* The message is a window too, and no pause belongs over it. */
+    @Override
+    protected void messageboxCreateAndShow(Bundle args)
+    {
+        stopped = true;
+        super.messageboxCreateAndShow(args);
     }
 
     @Override
@@ -430,6 +498,8 @@ public final class GameActivity extends SDLActivity
             this.racing = racing;
             if (touchPad != null)
                 touchPad.setRacing(racing);
+            if (racing && !hasWindowFocus())        // it has begun under another window
+                openPause(false);
         });
     }
 

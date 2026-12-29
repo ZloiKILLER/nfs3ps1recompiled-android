@@ -20,13 +20,30 @@ static void take_texts(JNIEnv *env, jobjectArray texts)
     }
 }
 
+static std::string path_of(JNIEnv *env, jbyteArray name)
+{
+    std::string path((size_t)env->GetArrayLength(name), '\0');
+    env->GetByteArrayRegion(name, 0, (jsize)path.size(), (jbyte *)&path[0]);
+    return path;
+}
+
+// The path is in UTF-8. The disc's serial alone, "" if there is none.
+extern "C" JNIEXPORT jstring JNICALL Java_dev_nfs3ps1_port_GameImage_nativeSerial(JNIEnv *env, jclass, jbyteArray name)
+{
+    std::string serial, why;
+    if (Disc *disc = disc_open(path_of(env, name).c_str(), why)) {
+        disc_serial(disc, serial);
+        disc_close(disc);
+    }
+    return env->NewStringUTF(serial.c_str());
+}
+
 // The path is in UTF-8, the texts may be null. Gives the edition's number, its serial, the reason if it cannot be played, "1" if the sound of the movies is there.
 extern "C" JNIEXPORT jobjectArray JNICALL Java_dev_nfs3ps1_port_GameImage_nativeCheck(JNIEnv *env, jclass, jbyteArray name, jobjectArray texts)
 {
     static std::mutex one_by_one;
     std::lock_guard<std::mutex> lock(one_by_one);
-    std::string path((size_t)env->GetArrayLength(name), '\0'), serial, why;
-    env->GetByteArrayRegion(name, 0, (jsize)path.size(), (jbyte *)&path[0]);
+    std::string path = path_of(env, name), serial, why;
     take_texts(env, texts);
     Edition edition = Edition::DAMAGED;
     bool whole = false;

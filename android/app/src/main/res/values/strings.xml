@@ -14,6 +14,7 @@
     <string name="language_label">Language</string>
     <string name="help">Help</string>
     <string name="advanced">Advanced</string>
+    <string name="back">Back</string>
 
     <!-- Disc images -->
     <string name="images_title">Disc images</string>
@@ -101,6 +102,7 @@
     <!-- Display -->
     <string name="display_note">Changes take effect the next time you start the game.</string>
     <string name="resolution">Resolution</string>
+    <string name="resolution_auto">Chosen to suit your screen and device. Higher is sharper but needs a faster device.</string>
     <string name="resolution_ps1">Same as on the PS1.</string>
     <string name="resolution_times">%1$d times the original. Higher is sharper but needs a faster device.</string>
     <string name="steady">No polygon jitter</string>
@@ -204,6 +206,7 @@
     <string name="update_none">You have the latest version.</string>
     <string name="skip_hidden">Skip hidden pixels</string>
     <string name="skip_hidden_note">EXPERIMENTAL. What other objects cover up isn\'t drawn. The picture stays the same, and the graphics chip has less work to do. If the picture breaks, turn it off. Takes effect the next time you start the game.</string>
+    <string name="skip_hidden_steady">With “%1$s” on, races never draw what is covered up. This switch then only affects the menus.</string>
     <string name="show_fps">Show FPS</string>
     <string name="show_fps_note">Shows how many frames per second reach your screen, at the top of the picture. Takes effect the next time you start the game.</string>
     <string name="debug">Debug mode</string>
@@ -238,7 +241,7 @@
     <string name="help_two">You can race together in split screen. Choose two players in the first menu of the game. Player 1 can use the on-screen buttons, player 2 needs a gamepad. If you only have one, assign it to player 2 in <b>Controls</b> → <b>Gamepads</b>.</string>
     <string name="help_controls"><b>Touch controls</b> – turn the on-screen buttons on or off, change their size and opacity, and move them where you like. Races and menus have separate layouts. You can also change them from the pause menu.\n<b>Gamepads</b> – choose which player uses which gamepad.</string>
     <string name="help_controls_tv"><b>Gamepads</b> – choose which player uses which gamepad.\n\nYou can also play with the TV remote: the arrows work as the D-pad and the center button is ✕.</string>
-    <string name="help_display"><b>Resolution</b> – higher is sharper but slower.\n<b>Aspect ratio</b> – the original 4:3, widescreen or stretched.\n<b>Frame rate in races</b> – 30, 60 or 120 fps. The game speed stays the same.\n<b>Graphics</b> – OpenGL ES 2 is faster, OpenGL ES 3 is more accurate.\n<b>No Intro Movies</b> – get to the menu faster.</string>
+    <string name="help_display"><b>Resolution</b> – higher is sharper but slower.\n<b>Aspect ratio</b> – the original 4:3, widescreen or stretched.\n<b>Frame rate in races</b> – 30, 60 or 120 fps, or as many as your screen can show (Max). The game speed stays the same.\n<b>Graphics</b> – OpenGL ES 2 is faster, OpenGL ES 3 is more accurate.\n<b>No Intro Movies</b> – get to the menu faster.</string>
     <string name="help_better_title">Better graphics</string>
     <string name="help_better"><b>No polygon jitter</b> – models don\'t shake, textures don\'t warp, and fences and trees have clean outlines.\n<b>True color</b> – smooth shading without banding.\n<b>Texture filtering</b> – no big pixels up close, in the menus or in the videos.\n<b>Anti-aliasing</b> – no jagged edges.\n<b>Smooth HUD</b> – clean outlines on the speedometer, timers and map.\n<b>Soft shadows and lights</b> – no hard edges on car shadows and light glow.\n<b>Distance haze</b> – the road and hills fade softly into the distance.\n<b>CRT Filter</b> – scan lines and color fringing, like on an old tube TV.\n<b>Maximum detail</b> – distant cars and scenery look as good as nearby ones.\n<b>Draw distance</b> – see the track two or four times farther ahead.\n\n<b>Make it look like the PS1</b> turns all of this off.</string>
     <string name="help_data"><b>Disc images</b> – add, select, rename or delete images.\n<b>Saves</b> – import saves from an emulator or back up your own.\n<b>Logs</b> – send them to the developer if something goes wrong.\n\nIf you uninstall the app, your images and saves will be deleted too. Back up your saves first.</string>

@@ -126,3 +126,26 @@ def test_it_comes_back():
     """A hot minute, and then there is time again."""
     seconds = kept(120, 60, 6, 60, 11, 300, 6)
     assert set(seconds[:58]) == {1} and seconds[100] == 2 and set(seconds[-120:]) == {1}
+
+
+def again(hertz, every=1, work=3, late=0, drift=-3000, places=4, told=1, waits=1):
+    """How many refreshes each picture that is drawn for its refresh stayed."""
+    out = subprocess.run([str(BUILD / "pace_run.exe"), "again", *map(str, (hertz, every, work, late, drift, places, told, waits))], stdin=subprocess.DEVNULL,
+                         capture_output=True, text=True, timeout=30, check=True)
+    return [int(n) for n in out.stdout.splitlines()[0].split()]
+
+
+@pytest.mark.parametrize("waits", [0, 1])
+@pytest.mark.parametrize("late", [0, -1])
+@pytest.mark.parametrize("hertz,places", [(60, 4), (90, 4), (90, 5), (120, 4), (120, 5), (144, 4), (144, 5), (165, 4), (165, 5)])
+def test_a_short_queue_does_not_halve_the_rate(hertz, places, late, waits):
+    """Three buffers, or four. Five long pictures in a row, or the rate alone, made the lead longer than such a queue holds: then every second refresh had no
+    picture of its own till the end of the race, though the phone had time for all."""
+    stays = again(hertz, late=late, places=places, waits=waits)
+    assert sum(n != 1 for n in stays[-3000:]) == 0
+
+
+@pytest.mark.parametrize("hertz,places", [(120, 5), (144, 5), (165, 5)])
+def test_a_long_one_now_and_then_stays_alone(hertz, places):
+    stays = again(hertz, late=300, places=places)
+    assert sum(n != 1 for n in stays[-3000:]) <= 3000 / 300 * 2

@@ -70,62 +70,71 @@ void psx_rfe(Ctx &c);
 
 // ---- memory ------------------------------------------------------------------
 // RAM is there in KUSEG, KSEG0 and KSEG1. The console has it four times over in the first 8 MB of each; the game only uses the first.
-// nullptr: a device. An address that is nothing at all is not noticed, but for the checks (PSX_STRICT): there it stops the game.
-inline u8 *psx_host(u32 a)
+// Whether an address is a device; p are its low 24 bits, its place in g_memory. An address that is nothing at all is not noticed, but for the
+// checks (PSX_STRICT): there it stops the game.
+inline bool psx_device(u32 a, u32 p)
 {
 #ifdef PSX_STRICT
     const u32 q = a & 0x1FFFFFFF;
     if (q >= RAM_SIZE && q - 0x1F800000 >= 0x400 && q - (EXTRA_RAM & 0x1FFFFFFF) >= EXTRA_SIZE)
-        return nullptr;                         // psx_io_read() and psx_io_write() know the devices, and stop at the rest
+        return true;                            // psx_io_read() and psx_io_write() know the devices, and stop at the rest
 #endif
+    (void)a;
+    return p - 0x801000 < (EXTRA_RAM & 0xFFFFFF) - 0x801000;
+}
+// nullptr: a device
+inline u8 *psx_host(u32 a)
+{
     const u32 p = a & 0xFFFFFF;
-    if (__builtin_expect(p - 0x801000 < (EXTRA_RAM & 0xFFFFFF) - 0x801000, 0))
-        return nullptr;
-    return g_memory + p;
+    return __builtin_expect(psx_device(a, p), 0) ? nullptr : g_memory + p;
 }
 
+// These do not go by psx_host(): with -fwrapv the compiler does not take for granted that g_memory + p is no nullptr, and would look a second time.
 inline u32 LB(u32 a)
 {
-    const u8 *h = psx_host(a);
-    return h ? *h : psx_io_read(a, 1) & 0xFF;
+    const u32 p = a & 0xFFFFFF;
+    if (__builtin_expect(!psx_device(a, p), 1))
+        return g_memory[p];
+    return psx_io_read(a, 1) & 0xFF;
 }
 inline u32 LH(u32 a)
 {
-    const u8 *h = psx_host(a & ~1u);
-    if (!h)
-        return psx_io_read(a, 2) & 0xFFFF;
+    const u32 p = a & 0xFFFFFE;
     u16 v;
-    memcpy(&v, h, 2);
-    return v;
+    if (__builtin_expect(!psx_device(a, p), 1))
+        return memcpy(&v, g_memory + p, 2), v;
+    return psx_io_read(a, 2) & 0xFFFF;
 }
 inline u32 LW(u32 a)
 {
-    const u8 *h = psx_host(a & ~3u);
-    if (!h)
-        return psx_io_read(a, 4);
+    const u32 p = a & 0xFFFFFC;
     u32 v;
-    memcpy(&v, h, 4);
-    return v;
+    if (__builtin_expect(!psx_device(a, p), 1))
+        return memcpy(&v, g_memory + p, 4), v;
+    return psx_io_read(a, 4);
 }
 inline void SB(u32 a, u32 v)
 {
-    if (u8 *h = psx_host(a))
-        *h = (u8)v;
+    const u32 p = a & 0xFFFFFF;
+    if (__builtin_expect(!psx_device(a, p), 1))
+        g_memory[p] = (u8)v;
     else
         psx_io_write(a, v & 0xFF, 1);
 }
 inline void SH(u32 a, u32 v)
 {
+    const u32 p = a & 0xFFFFFE;
     u16 x = (u16)v;
-    if (u8 *h = psx_host(a & ~1u))
-        memcpy(h, &x, 2);
+    if (__builtin_expect(!psx_device(a, p), 1))
+        memcpy(g_memory + p, &x, 2);
     else
         psx_io_write(a, x, 2);
 }
 inline void SW(u32 a, u32 v)
 {
-    if (u8 *h = psx_host(a & ~3u))
-        memcpy(h, &v, 4);
+    const u32 p = a & 0xFFFFFC;
+    if (__builtin_expect(!psx_device(a, p), 1))
+        memcpy(g_memory + p, &v, 4);
     else
         psx_io_write(a, v, 4);
 }
@@ -134,7 +143,9 @@ inline void SW(u32 a, u32 v)
 // Where the game has put a point that the GTE projected (it always does that by SWC2): the exact point, by address. It holds as long as
 // the word there is still the same. The drawing takes it from here, see gpu_exact() in gpu.h.
 struct ScreenPoint { u32 word; Exact exact; };
-inline ScreenPoint g_points[(RAM_SIZE + 0x400 + EXTRA_SIZE) / 4];
+// Of bytes, as those are zero without a program: else the members of Exact that have a value make one that writes to all 50 MB of it at the start.
+alignas(ScreenPoint) inline u8 g_point_bytes[(RAM_SIZE + 0x400 + EXTRA_SIZE) / 4 * sizeof(ScreenPoint)];
+inline auto &g_points = reinterpret_cast<ScreenPoint (&)[sizeof g_point_bytes / sizeof(ScreenPoint)]>(g_point_bytes);
 inline u32 psx_word_index(const u8 *host)       // of a word in RAM, in the scratchpad, which comes after it, or in the port's own memory
 {
     const uintptr_t r = (uintptr_t)host - (uintptr_t)g_ram, s = (uintptr_t)host - (uintptr_t)g_scratch;

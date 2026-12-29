@@ -19,6 +19,7 @@
 //   --queue  the backend is told everything through gpu_queue.h and draws on a thread of its own; between the commands the context comes back
 //   --draw-hidden  what is covered up is drawn as well, as the launcher's switch has it; without this and with --merge it is left out
 //   --deep   a file with exact points is drawn by its true depth, as a race with them is; what differs from the console's order is meant to
+//            With --soft and --merge the smooth textures are then taken from those that are made ready beforehand, which is not done without it
 //   --again  a file with exact points is drawn as a race is above 30 pictures a second (redraw.h): once, once more where it is, which has to come
 //            to the same but for a pixel or two, and then with the camera further on, turned and rolled
 //   --window write the picture as a window of 1440x1080 shows it
@@ -1123,8 +1124,8 @@ bool built_in(int scale, bool poor)
         send();
         if (gpu_gles_is.full_colour)
             slack = g.exact ? A_STEP : NOT_COMPARED;
-        if (gpu_gles_is.soft_edges && g.run != g_rectangles && g.run != g_areas && (gles2 || g.run == g_exact_mesh))
-            slack = NOT_COMPARED;           // there even triangles with whole coordinates have smooth edges
+        if (gpu_gles_is.soft_edges && g.run != g_rectangles && g.run != g_areas)
+            slack = NOT_COMPARED;           // even triangles with whole coordinates have smooth edges
         ok &= check(g.name, g.exact);
         slack = AS_PS1;
     }

@@ -1,6 +1,8 @@
 // Every edition has a program of its own, and only the translated ones can be played: see TECHNICAL.md.
 #include <cstring>
 
+#include <miniz.h>
+
 #include "disc.h"
 #include "texts.h"
 
@@ -28,17 +30,6 @@ struct Known {
 };
 constexpr size_t PROGRAM_SIZE = 1144832;        // of each
 
-uint32_t crc32(const std::string &data)
-{
-    uint32_t crc = ~0u;
-    for (unsigned char b : data) {
-        crc ^= b;
-        for (int i = 0; i < 8; i++)
-            crc = crc >> 1 ^ (crc & 1 ? 0xEDB88320 : 0);
-    }
-    return ~crc;
-}
-
 // "BOOT = cdrom:\SLUS_006.20;1" gives SLUS-00620
 std::string serial_of(const std::string &config)
 {
@@ -56,7 +47,20 @@ std::string serial_of(const std::string &config)
 }
 }
 
-Edition disc_edition(Disc *d, std::string &serial, std::string &why)
+bool disc_serial(Disc *d, std::string &serial)
+{
+    std::string config;
+    uint32_t lba, size;
+    serial.clear();
+    if (!disc_find(d, "SYSTEM.CNF", lba, size) || size >= 65536)
+        return true;
+    if (!disc_read_file(d, "SYSTEM.CNF", config))
+        return false;
+    serial = serial_of(config);
+    return true;
+}
+
+Edition disc_edition(Disc *d, std::string &serial, std::string &why, std::string *program)
 {
     std::string needed;
     const Known *known = nullptr;
@@ -67,12 +71,9 @@ Edition disc_edition(Disc *d, std::string &serial, std::string &why)
     const char *damaged = words(Text::image_damaged);
     std::string data;
     uint32_t lba, size;
-    serial.clear(), why.clear();
-    if (disc_find(d, "SYSTEM.CNF", lba, size) && size < 65536) {
-        if (!disc_read_file(d, "SYSTEM.CNF", data))
-            return why = damaged, Edition::DAMAGED;
-        serial = serial_of(data);
-    }
+    why.clear();
+    if (!disc_serial(d, serial))
+        return why = damaged, Edition::DAMAGED;
     for (const Known &k : KNOWN)
         if (serial == k.serial)
             known = &k;
@@ -86,8 +87,10 @@ Edition disc_edition(Disc *d, std::string &serial, std::string &why)
             return why = words(Text::image_other, {needed}), Edition::OTHER;
         if (!disc_read_file(d, file.name, data))
             return why = damaged, Edition::DAMAGED;
-        if ((file.size && data.size() != file.size) || crc32(data) != file.crc)
+        if ((file.size && data.size() != file.size) || mz_crc32(MZ_CRC32_INIT, (const unsigned char *)data.data(), data.size()) != file.crc)
             return why = words(Text::image_changed), Edition::CHANGED;
+        if (program && &file == files)
+            program->swap(data);
     }
     return Edition::RIGHT;
 }

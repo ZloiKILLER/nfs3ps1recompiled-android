@@ -2,7 +2,10 @@ package dev.nfs3ps1.port;
 
 import android.content.Context;
 import android.content.SharedPreferences;
+import android.content.pm.PackageInfo;
+import android.content.pm.PackageManager;
 
+import java.io.File;
 import java.util.ArrayList;
 import java.util.List;
 
@@ -14,8 +17,9 @@ final class GamePreferences
     static final String IMAGE = "image";
     /** With an image's name after it: what the player calls it. */
     static final String IMAGE_TITLE = "image_title:";
-    /** Pixels of the picture for one of the PS1's, each way: 1 to MAX_SCALE. */
+    /** Pixels of the picture for one of the PS1's, each way: 1 to MAX_SCALE, or what suits the device (Device.scale). */
     static final String SCALE = "scale";
+    static final int SCALE_AUTO = 0;
     /** Polygons with exact points, which neither jump nor bend (gpu_exact in runtime/gpu.h). */
     static final String STEADY = "steady_polygons";
     /** The picture's shape: one of the three. */
@@ -76,6 +80,28 @@ final class GamePreferences
         return context.getSharedPreferences("game", Context.MODE_MULTI_PROCESS);
     }
 
+    /** Before anything else is written. A new installation begins with a good picture. Whoever has played before keeps what he had: he too may have
+     * no settings yet, but he has updated the application, and there is an image, a memory card or a log. */
+    static void begin(Context context)
+    {
+        SharedPreferences preferences = get(context);
+        File folder = context.getExternalFilesDir(null);
+        String[] files = folder == null ? null : folder.list();
+        if (files == null || !preferences.getAll().isEmpty())
+            return;
+        boolean fresh = files.length == 0;
+        try
+        {
+            PackageInfo info = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
+            fresh |= info.firstInstallTime == info.lastUpdateTime;
+        }
+        catch (PackageManager.NameNotFoundException e)
+        {
+            // this app is always there
+        }
+        preferences.edit().putInt(SCALE, fresh ? SCALE_AUTO : 1).putBoolean(STEADY, fresh).commit();
+    }
+
     static int distance(SharedPreferences preferences)
     {
         // version 0.01 had a switch for twice
@@ -85,7 +111,14 @@ final class GamePreferences
 
     static int scale(SharedPreferences preferences)
     {
-        return Math.max(1, Math.min(MAX_SCALE, preferences.getInt(SCALE, 1)));
+        return Math.max(SCALE_AUTO, Math.min(MAX_SCALE, preferences.getInt(SCALE, 1)));
+    }
+
+    /** What the game is started with; suits: Device.scale. Widescreen squeezes the instruments: with 240 lines whole strokes of their small letters
+     * are lost, so that is never chosen for the player. Whoever chooses it himself gets it: a slow device may need it. */
+    static int scale(int chosen, int format, int suits)
+    {
+        return chosen != SCALE_AUTO ? chosen : Math.max(format == FORMAT_WIDE ? 2 : 1, suits);
     }
 
     static int format(SharedPreferences preferences)
@@ -137,7 +170,8 @@ final class GamePreferences
             list.add(pad);
         }
         list.add("--scale");
-        list.add(Integer.toString(scale(preferences)));
+        int scale = scale(preferences);
+        list.add(Integer.toString(scale(scale, format(preferences), scale == SCALE_AUTO ? Device.scale(context) : 0)));
         if (preferences.getBoolean(STEADY, false))
         {
             list.add("--exact");

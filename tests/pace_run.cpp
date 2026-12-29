@@ -5,8 +5,9 @@
 //   with all of them taken the game waits. The period that Android tells wavers by 1.5 percent, more than on the S20+.
 // Prints how many refreshes each picture stayed, and the mean time from its beat to the screen in ms.
 // pace_run keep HERTZ SECONDS MS [SECONDS MS]...: Keeping, with pictures that take so many ms for so many seconds. Prints every() of each second.
-// pace_run again HERTZ EVERY WORK LATE DRIFT PLACES TOLD: Rhythm, a picture for every EVERYth refresh; each is WORK ms at being drawn, every LATEth 9 ms more. TOLD
-// 0: Android says nothing of when pictures came. Prints how many refreshes each stayed, and on the second line by how many refreshes it came
+// pace_run again HERTZ EVERY WORK LATE DRIFT PLACES TOLD WAITS: Rhythm, a picture for every EVERYth refresh; each is WORK ms at being drawn, every LATEth 9 ms more,
+// and with LATE below 0 only five in a row are, by 25 ms, near the beginning. TOLD 0: Android says nothing of when pictures came. WAITS: with all places taken it
+// is the swap that waits (0) or the drawing (1). Prints how many refreshes each stayed, and on the second line by how many refreshes it came
 // after the time it was drawn for.
 #include <cstdio>
 #include <cstdlib>
@@ -43,11 +44,15 @@ static int again(char **argv)
     const double refresh = 1e9 / atof(argv[2]) * (1 + atof(argv[6]) / 1e6), work = atof(argv[4]) * 1e6;
     const unsigned every = (unsigned)atoi(argv[3]);
     const int late = atoi(argv[5]), places = atoi(argv[7]);
+    const bool draws_wait = atoi(argv[9]);
     std::mt19937 random(1), other(2);
     std::uniform_real_distribution<double> some(0, 1);
     struct Shown { int64_t at, wanted; };
     std::deque<Shown> shown;
     std::vector<long long> shown_at;
+    const auto room = [&](double now) {         // the queue may be full
+        return (int)shown_at.size() >= places - 2 ? std::fmax(now, (double)shown_at[shown_at.size() - (size_t)(places - 2)] * refresh) : now;
+    };
     std::vector<double> off;
     Rhythm rhythm;
     Keeping keeping;
@@ -61,7 +66,12 @@ static int again(char **argv)
         const Rhythm::Turn turn = rhythm.next((int64_t)now, every * keeping.every());
         keeping.picture(turn.went, atof(argv[2]) / every);
         now = std::fmax(now, (double)turn.start) + some(random) * 0.3e6;
-        const double ready = now + work + some(random) * 1e6 + (late && i % late == late - 1 ? 9e6 : 0);
+        if (draws_wait) {
+            const double begun = now;
+            now = room(now);
+            rhythm.waited(now - begun);
+        }
+        const double ready = now + work + some(random) * 1e6 + (late > 0 && i % late == late - 1 ? 9e6 : late < 0 && i / 5 == 200 ? 25e6 : 0);
         long long at = (long long)std::ceil(std::fmax(ready, (double)turn.wanted) / refresh);
         at = at > last ? at : last + 1;
         shown.push_back({(int64_t)((double)at * refresh + (some(random) - 0.5) * 0.2e6), turn.wanted});
@@ -70,9 +80,8 @@ static int again(char **argv)
             printf("%lld ", at - last);
         last = at;
         shown_at.push_back(at);
-        // half of the work is the graphics chip's; and the queue may be full
-        const double drawn = now + work / 2;
-        now = (int)shown_at.size() >= places - 2 ? std::fmax(drawn, (double)shown_at[shown_at.size() - (size_t)(places - 2)] * refresh) : drawn;
+        const double drawn = now + work / 2;            // half of the work is the graphics chip's
+        now = draws_wait ? drawn : room(drawn);
         rhythm.handed(now - drawn);
     }
     printf("\n");
@@ -84,7 +93,7 @@ static int again(char **argv)
 
 int main(int argc, char **argv)
 {
-    if (argc == 9 && !strcmp(argv[1], "again"))
+    if (argc == 10 && !strcmp(argv[1], "again"))
         return again(argv);
     if (argc > 4 && !strcmp(argv[1], "keep"))
         return keep(argc, argv);

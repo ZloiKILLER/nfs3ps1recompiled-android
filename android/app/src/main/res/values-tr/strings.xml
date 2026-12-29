@@ -8,6 +8,7 @@
     <string name="language_label">Dil</string>
     <string name="help">Yardım</string>
     <string name="advanced">Gelişmiş</string>
+    <string name="back">Geri</string>
 
     <string name="images_title">Disk imajları</string>
     <string name="image_none">Oynamak için Need for Speed III\'ün PS1 disk imajını ekle: ABD (SLUS-00620), Avrupa (SLES-01154) veya Japonya (SLPS-01593) sürümü.</string>
@@ -90,6 +91,7 @@
 
     <string name="display_note">Değişiklikler oyunu bir sonraki açışında geçerli olur.</string>
     <string name="resolution">Çözünürlük</string>
+    <string name="resolution_auto">Ekranına ve cihazına göre seçilir. Yükselttikçe görüntü netleşir ama daha güçlü bir cihaz gerekir.</string>
     <string name="resolution_ps1">PS1\'dekiyle aynı.</string>
     <string name="resolution_times">PS1 çözünürlüğü × %1$d. Yükselttikçe görüntü netleşir ama daha güçlü bir cihaz gerekir.</string>
     <string name="steady">Poligon titremesini önle</string>
@@ -190,6 +192,7 @@
     <string name="update_none">En son sürümü kullanıyorsun.</string>
     <string name="skip_hidden">Gizli pikselleri atla</string>
     <string name="skip_hidden_note">DENEYSEL. Başka nesnelerin arkasında kalan yerler çizilmez. Görüntü aynı kalır, grafik çipine daha az iş düşer. Görüntü bozulursa kapat. Oyunu bir sonraki açışında devreye girer.</string>
+    <string name="skip_hidden_steady">“%1$s” açıkken yarışlarda arkada kalan yerler hiç çizilmez. Bu ayar o zaman yalnızca menüleri etkiler.</string>
     <string name="show_fps">FPS göster</string>
     <string name="show_fps_note">Ekrana saniyede kaç kare geldiğini görüntünün üst kısmında gösterir. Oyunu bir sonraki açışında devreye girer.</string>
     <string name="debug">Hata ayıklama modu</string>
@@ -222,7 +225,7 @@
     <string name="help_two">Bölünmüş ekranda karşılıklı yarışabilirsiniz. Oyunun ilk menüsünde iki oyunculu modu seçin. 1. oyuncu ekran tuşlarıyla oynayabilir, 2. oyuncuya ise oyun kolu gerekir. Tek kolunuz varsa onu 2. oyuncuya atayın: <b>Kontroller</b> → <b>Oyun kolları</b>.</string>
     <string name="help_controls"><b>Dokunmatik kontroller</b> – ekran tuşlarını aç veya kapat, boyutunu ve opaklığını ayarla, istediğin yere taşı. Yarış ve menü yerleşimleri ayrıdır. Bunları duraklatma menüsünden de değiştirebilirsin.\n<b>Oyun kolları</b> – hangi oyuncunun hangi kolu kullanacağını seç.</string>
     <string name="help_controls_tv"><b>Oyun kolları</b> – hangi oyuncunun hangi kolu kullanacağını seç.\n\nTV kumandasıyla da oynayabilirsin: ok tuşları yön tuşu, ortadaki tuş ise ✕ yerine geçer.</string>
-    <string name="help_display"><b>Çözünürlük</b> – yükseldikçe görüntü netleşir, oyun ağırlaşır.\n<b>En-boy oranı</b> – orijinal 4:3, geniş ekran veya uzatılmış.\n<b>Yarışlarda kare hızı</b> – 30, 60 veya 120 FPS. Oyunun hızı değişmez.\n<b>Grafik</b> – OpenGL ES 2 daha hızlı, OpenGL ES 3 daha doğrudur.\n<b>Giriş videolarını atla</b> – menüye daha çabuk girmek için.</string>
+    <string name="help_display"><b>Çözünürlük</b> – yükseldikçe görüntü netleşir, oyun ağırlaşır.\n<b>En-boy oranı</b> – orijinal 4:3, geniş ekran veya uzatılmış.\n<b>Yarışlarda kare hızı</b> – 30, 60, 120 FPS ya da ekranının gösterebildiği kadar (Max). Oyunun hızı değişmez.\n<b>Grafik</b> – OpenGL ES 2 daha hızlı, OpenGL ES 3 daha doğrudur.\n<b>Giriş videolarını atla</b> – menüye daha çabuk girmek için.</string>
     <string name="help_better_title">Daha iyi grafikler</string>
     <string name="help_better"><b>Poligon titremesini önle</b> – modeller titremez, dokular eğilip bükülmez, çitlerin ve ağaçların kenarları pürüzsüz olur.\n<b>Gerçek renk</b> – bantlanma olmadan yumuşak geçişler.\n<b>Doku filtreleme</b> – yakından bakınca, menülerde ve videolarda iri pikseller görünmez.\n<b>Kenar yumuşatma</b> – tırtıklı kenarlar kaybolur.\n<b>Pürüzsüz HUD</b> – hız göstergesi, süreler ve harita temiz hatlarla.\n<b>Yumuşak gölge ve ışıklar</b> – gölgelerde ve ışıklarda keskin kenar yok.\n<b>Uzakta hafif pus</b> – yol ve tepeler uzakta yavaşça silikleşir.\n<b>CRT filtresi</b> – eski tüplü televizyonlardaki gibi çizgiler ve renk saçakları.\n<b>Maksimum detay</b> – uzaktaki arabalar ve manzara da yakındakiler kadar güzel görünür.\n<b>Görüş mesafesi</b> – pistin iki ya da dört kat ilerisini görürsün.\n\n<b>PS1\'deki gibi görünsün</b> bunların hepsini kapatır.</string>
     <string name="help_data"><b>Disk imajları</b> – imaj ekle, seç, yeniden adlandır veya sil.\n<b>Kayıtlar</b> – emülatördeki kayıtlarını aktar ya da kendi kayıtlarını yedekle.\n<b>Loglar</b> – bir sorun çıkarsa geliştiriciye gönder.\n\nUygulamayı kaldırırsan imajların ve kayıtların da silinir. Önce kayıtlarını yedekle.</string>

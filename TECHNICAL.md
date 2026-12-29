@@ -85,7 +85,10 @@ imports `.gme`, `.vgs` and `.mem`.
 These are the switches in Display, and **Make it look like the PS1** turns the
 picture back.
 
-- **Resolution:** 1 to 6 times the original.
+- **Resolution:** 1 to 6 times the original. **Automatic** takes the screen's height
+  divided by 240, at most 3, and at most 2 on televisions, on devices with less than
+  3 GB of memory and with slow graphics chips. A new installation starts with it and
+  with **No polygon jitter** on; an update changes neither.
 - **No polygon jitter:** the GTE rounds points to whole pixels and textures ignore
   depth. The runtime keeps the exact point beside each rounded one. The game itself
   still gets the rounded numbers. With it the edges inside a texture with holes, such
@@ -93,7 +96,9 @@ picture back.
   points give each pixel a depth, so a far part no longer shows in front of a near
   one. The PS1 has no depth buffer: it paints whole polygons from the far to the near.
 - **Widescreen:** the camera's matrix is squeezed, not the finished picture, so the
-  game also keeps what is at the sides. The HUD stays at its edges.
+  game also keeps what is at the sides. The HUD stays at its edges. Squeezed into 240
+  lines its small letters lose whole strokes, so **Automatic** takes at least twice the
+  original resolution here.
 - **Draw distance:** 680 m or 1360 m, with every block of the track to the sides.
   It also applies to both halves of the split screen. At the longest setting a replay
   with one player shows 2848 m, as its cameras look much farther along the track.

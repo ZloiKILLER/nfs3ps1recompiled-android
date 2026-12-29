@@ -69,6 +69,16 @@ final class TouchPadView extends View
         race.read(preferences);
         menu.read(preferences);
         place();
+        setWillNotDraw(hidden || !enabled);
+    }
+
+    /* With nothing up, the whole window has nothing to show, and Android need not lay it over the game's picture at each refresh. But it only leaves
+       it out if the view says that it does not draw. */
+    private void hide(boolean hide)
+    {
+        hidden = hide;
+        setWillNotDraw(hidden || !enabled);
+        invalidate();
     }
 
     void setRacing(boolean racing)
@@ -85,8 +95,7 @@ final class TouchPadView extends View
         if (hidden || !enabled)
             return;
         releaseAll();
-        hidden = true;
-        invalidate();
+        hide(true);
     }
 
     void releaseAll()
@@ -228,16 +237,16 @@ final class TouchPadView extends View
         {
             // The first touch only brings the buttons back.
             if (action == MotionEvent.ACTION_DOWN)
-            {
-                hidden = false;
-                invalidate();
-            }
+                hide(false);
             return true;
         }
         if (action == MotionEvent.ACTION_DOWN || action == MotionEvent.ACTION_POINTER_DOWN)
         {
             if (action == MotionEvent.ACTION_DOWN)
+            {
                 fingers.clear();
+                requestUnbufferedDispatch(event);       // a slide on the D-pad at once, not with the next refresh
+            }
             TouchLayout.Control on = layout.at(event.getX(index), event.getY(index), false, REACH);
             fingers.put(event.getPointerId(index), on == layout.dpad ? ON_DPAD : on == layout.pause ? ON_PAUSE : ON_BUTTONS);
         }

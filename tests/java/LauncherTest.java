@@ -22,10 +22,12 @@ final class LauncherTest
         System.out.println(what + ": wanted " + wanted + ", got " + got);
     }
 
-    private static byte[] zip(Object... files) throws IOException
+    private static byte[] zip(Object... files) throws IOException { return zip(java.nio.charset.StandardCharsets.UTF_8, files); }
+
+    private static byte[] zip(java.nio.charset.Charset names, Object... files) throws IOException
     {
         ByteArrayOutputStream out = new ByteArrayOutputStream();
-        try (ZipOutputStream zip = new ZipOutputStream(out))
+        try (ZipOutputStream zip = new ZipOutputStream(out, names))
         {
             for (int i = 0; i < files.length; i += 2)
             {
@@ -86,6 +88,41 @@ final class LauncherTest
         same("no PowerKeeper", 0, XiaomiScreen.rate(false, 144));
     }
 
+    /** Settings as they were kept: names and what stands there. */
+    private static android.content.SharedPreferences kept(Object... all)
+    {
+        return (android.content.SharedPreferences) java.lang.reflect.Proxy.newProxyInstance(LauncherTest.class.getClassLoader(),
+            new Class<?>[] { android.content.SharedPreferences.class }, (self, method, args) ->
+            {
+                for (int i = 0; i < all.length; i += 2)
+                    if (all[i].equals(args[0]))
+                        return all[i + 1];
+                return args[1];
+            });
+    }
+
+    private static void settings()
+    {
+        same("nothing kept", "1 0 60 2 2", GamePreferences.scale(kept()) + " " + GamePreferences.format(kept()) + " " + GamePreferences.rate(kept()) + " "
+            + GamePreferences.distance(kept()) + " " + GamePreferences.gles(kept()));
+        same("version 0.01's switches", "2 30 1", GamePreferences.format(kept("stretch", true)) + " " + GamePreferences.rate(kept("half_rate", true)) + " "
+            + GamePreferences.distance(kept("far_view", false)));
+        same("what no version writes", "6 2 60 2 2", GamePreferences.scale(kept("scale", 99)) + " " + GamePreferences.format(kept("format", 7)) + " "
+            + GamePreferences.rate(kept("picture_rate", 75)) + " " + GamePreferences.distance(kept("distance", 3)) + " " + GamePreferences.gles(kept("gles", 1)));
+        int auto = GamePreferences.SCALE_AUTO, wide = GamePreferences.FORMAT_WIDE;
+        same("widescreen needs two pixels, unless the player wants one", "1 1 1 3 2", GamePreferences.scale(1, GamePreferences.FORMAT_4_3, 3) + " " + GamePreferences.scale(1, wide, 3) + " "
+            + GamePreferences.scale(1, GamePreferences.FORMAT_STRETCHED, 3) + " " + GamePreferences.scale(3, wide, 1) + " " + GamePreferences.scale(auto, wide, 1));
+        same("the device's own", "3 0", GamePreferences.scale(auto, GamePreferences.FORMAT_4_3, 3) + " " + GamePreferences.scale(kept("scale", auto)));
+
+        same("lines of the screen", "3 3 3 2 1", Device.scale(1440, false) + " " + Device.scale(1080, false) + " " + Device.scale(720, false) + " " + Device.scale(480, false) + " " + Device.scale(320, false));
+        same("a slow chip", "2 2 1", Device.scale(1440, true) + " " + Device.scale(540, true) + " " + Device.scale(320, true));
+        for (String name : new String[] { "Mali-400 MP", "Mali-T830", "Mali-G31", "PowerVR Rogue GE8320", "Adreno (TM) 308", "Adreno (TM) 430", "Adreno (TM) 505" })
+            same(name, true, Device.weakChip(0x30002, name));
+        for (String name : new String[] { "", "Mali-G310", "Mali-G52", "Mali-G77 MC9", "PowerVR Rogue GM9446", "Adreno (TM) 506", "Adreno (TM) 610", "Adreno (TM) 750", "Xclipse 940" })
+            same(name, false, Device.weakChip(0x30002, name));
+        same("no OpenGL ES 3.1", true, Device.weakChip(0x30000, "Adreno (TM) 610"));
+    }
+
     private static void images() throws IOException
     {
         byte[] image = new byte[300000], text = "FILE \"a.bin\"".getBytes();
@@ -94,6 +131,10 @@ final class LauncherTest
         same("no ending", "bin same", opened(image, "document", image));
         same("unknown ending", "bin same", opened(image, "x.dat", image));
         same("zip", "img same", opened(zip("Disc/", new byte[0], "Disc/a.cue", text, "Disc/a.IMG", image, "b.txt", text), "x.zip", image));
+        // An old archiver's names, bytes that are no UTF-8. Here it is Android 6's way: android.jar calls itself version 0.
+        String old = "\u0084\u00A8\u00E1\u00AA ";
+        same("zip with names in an old code page", "img same", opened(zip(java.nio.charset.StandardCharsets.ISO_8859_1, old + "/", new byte[0], old + "/" + old + ".txt", text, old + "/" + old + ".IMG", image, "b.txt", text), "x.zip", image));
+        same("zip with names in UTF-8", "bin same", opened(zip("\u0414\u0438\u0441\u043A/\u0447\u0438\u0442\u0430\u0439.txt", text, "\u0414\u0438\u0441\u043A/\u0418\u0433\u0440\u0430.bin", image), "x.zip", image));
         same("zip with a folder that has a dot", "EMPTY_ZIP", opened(zip("a.bin/readme", text), "x.zip", image));
         same("zip without an image", "EMPTY_ZIP", opened(zip("a.txt", text), "x.zip", image));
         same("rar", "ARCHIVE", opened("Rar!\032\7\0.....".getBytes("ISO-8859-1"), "x.bin", image));
@@ -197,6 +238,7 @@ final class LauncherTest
     {
         images();
         screens();
+        settings();
         places();
         cards();
         gamepads();

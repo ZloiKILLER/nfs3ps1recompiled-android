@@ -8,6 +8,7 @@
     <string name="language_label">Jazyk</string>
     <string name="help">Nápověda</string>
     <string name="advanced">Pokročilé</string>
+    <string name="back">Zpět</string>
 
     <string name="images_title">Obrazy disků</string>
     <string name="image_none">Než začnete hrát, přidejte obraz disku Need for Speed III pro PS1: americký (SLUS-00620), evropský (SLES-01154) nebo japonský (SLPS-01593).</string>
@@ -90,6 +91,7 @@
 
     <string name="display_note">Změny se projeví po příštím spuštění hry.</string>
     <string name="resolution">Rozlišení</string>
+    <string name="resolution_auto">Zvoleno podle vašeho displeje a zařízení. Čím vyšší, tím ostřejší obraz, ale chce to výkonnější zařízení.</string>
     <string name="resolution_ps1">Stejné jako na PS1.</string>
     <string name="resolution_times">Rozlišení z PS1 × %1$d. Čím vyšší, tím ostřejší obraz, ale chce to výkonnější zařízení.</string>
     <string name="steady">Bez chvění polygonů</string>
@@ -190,6 +192,7 @@
     <string name="update_none">Máte nejnovější verzi.</string>
     <string name="skip_hidden">Nekreslit zakrytá místa</string>
     <string name="skip_hidden_note">EXPERIMENTÁLNÍ. Co zakrývají jiné objekty, to se nekreslí. Obraz zůstane stejný a grafický čip má méně práce. Pokud se obraz kazí, vypněte to. Projeví se po příštím spuštění hry.</string>
+    <string name="skip_hidden_steady">S volbou „%1$s“ se v závodech zakrytá místa nekreslí nikdy. Tento přepínač pak ovlivní jen menu.</string>
     <string name="show_fps">Zobrazit FPS</string>
     <string name="show_fps_note">Nahoře na obrazovce ukazuje, kolik snímků za sekundu se právě zobrazuje. Projeví se po příštím spuštění hry.</string>
     <string name="debug">Režim ladění</string>
@@ -222,7 +225,7 @@
     <string name="help_two">Můžete závodit proti sobě na rozdělené obrazovce. V prvním menu hry zvolte dva hráče. První může hrát na tlačítkách na obrazovce, druhý potřebuje gamepad. Máte-li jen jeden, přiřaďte ho druhému hráči v <b>Ovládání</b> → <b>Gamepady</b>.</string>
     <string name="help_controls"><b>Dotykové ovládání</b> – zapnutí a vypnutí tlačítek na obrazovce, jejich velikost, krytí a umístění. Závody a menu mají každé své rozložení. Dostanete se k němu i z pauzy.\n<b>Gamepady</b> – který hráč hraje na kterém gamepadu.</string>
     <string name="help_controls_tv"><b>Gamepady</b> – který hráč hraje na kterém gamepadu.\n\nHrát se dá i na ovladači od televize: šipky fungují jako směrový kříž a prostřední tlačítko jako ✕.</string>
-    <string name="help_display"><b>Rozlišení</b> – vyšší je ostřejší, ale pomalejší.\n<b>Poměr stran</b> – původní 4:3, širokoúhlý, nebo roztažený.\n<b>FPS v závodech</b> – 30, 60 nebo 120. Rychlost hry se nemění.\n<b>Grafika</b> – OpenGL ES 2 je rychlejší, OpenGL ES 3 přesnější.\n<b>Bez úvodních videí</b> – do menu se dostanete rychleji.</string>
+    <string name="help_display"><b>Rozlišení</b> – vyšší je ostřejší, ale pomalejší.\n<b>Poměr stran</b> – původní 4:3, širokoúhlý, nebo roztažený.\n<b>FPS v závodech</b> – 30, 60, 120 nebo tolik, kolik ukáže váš displej (Max). Rychlost hry se nemění.\n<b>Grafika</b> – OpenGL ES 2 je rychlejší, OpenGL ES 3 přesnější.\n<b>Bez úvodních videí</b> – do menu se dostanete rychleji.</string>
     <string name="help_better_title">Lepší grafika</string>
     <string name="help_better"><b>Bez chvění polygonů</b> – modely se netřesou, textury se nevlní a ploty i stromy mají hladké okraje.\n<b>True Color</b> – plynulé stínování bez pruhů.\n<b>Filtrování textur</b> – žádné kostičky zblízka, v menu ani ve videích.\n<b>Vyhlazování hran</b> – žádné zubaté okraje.\n<b>Hladký HUD</b> – hladké obrysy tachometru, časomíry a mapy.\n<b>Měkké stíny a světla</b> – stíny a záře světel bez ostrých okrajů.\n<b>Opar v dálce</b> – silnice a kopce se v dálce zvolna ztrácejí.\n<b>CRT filtr</b> – řádky a barevné okraje jako na staré televizi.\n<b>Maximální detaily</b> – vzdálená auta a okolí vypadají stejně dobře jako blízké.\n<b>Dohlednost</b> – trať vidíte dvakrát nebo čtyřikrát dál.\n\n<b>Vzhled jako na PS1</b> tohle všechno vypne.</string>
     <string name="help_data"><b>Obrazy disků</b> – přidávání, výběr, přejmenování a mazání.\n<b>Uložené pozice</b> – nahrání pozic z emulátoru nebo záloha vlastních.\n<b>Logy</b> – když něco nefunguje, pošlete je vývojáři.\n\nOdinstalováním aplikace se smažou i obrazy a uložené pozice. Pozice si předtím zálohujte.</string>

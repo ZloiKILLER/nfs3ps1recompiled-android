@@ -73,13 +73,14 @@
             android:screenOrientation="sensorLandscape"
             android:configChanges="orientation|screenSize|smallestScreenSize|screenLayout|density|uiMode|keyboard|keyboardHidden|navigation" />
 
-        <!-- In a process of its own: SDL and the game cannot start twice in one, and the launcher stays when it ends. -->
+        <!-- In a process of its own: SDL and the game cannot start twice in one, and the launcher stays when it ends. For a change of the configuration
+             that is not listed Android makes the activity anew, and the race is gone. -->
         <activity android:name=".GameActivity"
             android:process=":game"
             android:exported="false"
             android:alwaysRetainTaskState="true"
             android:screenOrientation="sensorLandscape"
-            android:configChanges="layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|density|keyboard|keyboardHidden|navigation"
+            android:configChanges="layoutDirection|locale|grammaticalGender|fontScale|fontWeightAdjustment|orientation|uiMode|screenLayout|screenSize|smallestScreenSize|density|keyboard|keyboardHidden|navigation|touchscreen|colorMode|mcc|mnc"
             android:preferMinimalPostProcessing="true" />
 
         <!-- The installer's answer to an update (AppUpdater.install). -->

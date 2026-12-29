@@ -8,6 +8,7 @@
     <string name="language_label">Limbă</string>
     <string name="help">Ajutor</string>
     <string name="advanced">Avansat</string>
+    <string name="back">Înapoi</string>
 
     <string name="images_title">Imagini de disc</string>
     <string name="image_none">Ca să joci, adaugă o imagine de disc cu Need for Speed III pentru PS1: americană (SLUS-00620), europeană (SLES-01154) sau japoneză (SLPS-01593).</string>
@@ -90,6 +91,7 @@
 
     <string name="display_note">Modificările se aplică la următoarea pornire a jocului.</string>
     <string name="resolution">Rezoluție</string>
+    <string name="resolution_auto">Aleasă în funcție de ecranul și dispozitivul tău. Cu cât e mai mare, cu atât imaginea e mai clară, dar ai nevoie de un dispozitiv mai puternic.</string>
     <string name="resolution_ps1">Ca pe PS1.</string>
     <string name="resolution_times">Rezoluția PS1 × %1$d. Cu cât e mai mare, cu atât imaginea e mai clară, dar ai nevoie de un dispozitiv mai puternic.</string>
     <string name="steady">Poligoane stabile</string>
@@ -190,6 +192,7 @@
     <string name="update_none">Ai cea mai nouă versiune.</string>
     <string name="skip_hidden">Omite pixelii ascunși</string>
     <string name="skip_hidden_note">EXPERIMENTAL. Ce e acoperit de alte obiecte nu se mai desenează. Imaginea rămâne la fel, iar cipul grafic are mai puțin de lucru. Dacă imaginea se strică, oprește opțiunea. Se aplică la următoarea pornire a jocului.</string>
+    <string name="skip_hidden_steady">Cu „%1$s”, ce e acoperit nu se desenează niciodată în curse. Opțiunea are atunci efect doar în meniuri.</string>
     <string name="show_fps">Afișează FPS</string>
     <string name="show_fps_note">Arată în partea de sus a ecranului câte cadre pe secundă se afișează. Se aplică la următoarea pornire a jocului.</string>
     <string name="debug">Mod depanare</string>
@@ -222,7 +225,7 @@
     <string name="help_two">Vă puteți întrece în doi, pe ecran împărțit. Alege doi jucători în primul meniu al jocului. Jucătorul 1 poate folosi butoanele de pe ecran, iar jucătorul 2 are nevoie de un gamepad. Dacă ai unul singur, dă-l jucătorului 2 din <b>Comenzi</b> → <b>Gamepaduri</b>.</string>
     <string name="help_controls"><b>Comenzi tactile</b> – activezi sau dezactivezi butoanele de pe ecran, le schimbi mărimea și opacitatea și le muți unde vrei. Cursele și meniurile au aranjări separate. Le poți modifica și din meniul de pauză.\n<b>Gamepaduri</b> – alegi ce jucător folosește fiecare gamepad.</string>
     <string name="help_controls_tv"><b>Gamepaduri</b> – alegi ce jucător folosește fiecare gamepad.\n\nPoți juca și cu telecomanda televizorului: săgețile țin loc de D-pad, iar butonul din mijloc este ✕.</string>
-    <string name="help_display"><b>Rezoluție</b> – mai mare înseamnă mai clar, dar și mai lent.\n<b>Format imagine</b> – 4:3 ca în original, ecran lat sau întins.\n<b>Cadre pe secundă în curse</b> – 30, 60 sau 120 fps. Viteza jocului rămâne aceeași.\n<b>Randare</b> – OpenGL ES 2 e mai rapid, OpenGL ES 3 mai exact.\n<b>Fără videoclipuri introductive</b> – ca să ajungi mai repede în meniu.</string>
+    <string name="help_display"><b>Rezoluție</b> – mai mare înseamnă mai clar, dar și mai lent.\n<b>Format imagine</b> – 4:3 ca în original, ecran lat sau întins.\n<b>Cadre pe secundă în curse</b> – 30, 60 sau 120 fps ori cât poate afișa ecranul tău (Max). Viteza jocului rămâne aceeași.\n<b>Randare</b> – OpenGL ES 2 e mai rapid, OpenGL ES 3 mai exact.\n<b>Fără videoclipuri introductive</b> – ca să ajungi mai repede în meniu.</string>
     <string name="help_better_title">Grafică mai frumoasă</string>
     <string name="help_better"><b>Poligoane stabile</b> – modelele nu mai tremură, texturile nu se mai strâmbă, iar gardurile și copacii au margini netede.\n<b>Culori pe 24 de biți</b> – treceri line, fără benzi.\n<b>Filtrarea texturilor</b> – fără pixeli mari de aproape, în meniuri și în videoclipuri.\n<b>Anti-aliasing</b> – fără margini zimțate.\n<b>HUD neted</b> – contururi curate la vitezometru, cronometre și hartă.\n<b>Umbre și lumini difuze</b> – umbre și halouri fără margini dure.\n<b>Ceață în depărtare</b> – drumul și dealurile se pierd treptat în zare.\n<b>Filtru CRT</b> – linii și margini colorate, ca pe un televizor vechi.\n<b>Detalii maxime</b> – mașinile și peisajul din depărtare arată la fel de bine ca de aproape.\n<b>Distanța de randare</b> – vezi traseul de două sau de patru ori mai departe.\n\n<b>Arată ca pe PS1</b> le dezactivează pe toate.</string>
     <string name="help_data"><b>Imagini de disc</b> – adaugi, alegi, redenumești sau ștergi imagini.\n<b>Salvări</b> – imporți salvări dintr-un emulator sau faci o copie alor tale.\n<b>Loguri</b> – le trimiți dezvoltatorului dacă apare o problemă.\n\nDacă dezinstalezi aplicația, se șterg și imaginile și salvările. Fă mai întâi o copie a salvărilor.</string>

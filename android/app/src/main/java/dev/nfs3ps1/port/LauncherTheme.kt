@@ -3,11 +3,6 @@ package dev.nfs3ps1.port
 // From the launcher of nfs3recompiled, so that the two look alike: the parts that this one uses.
 import android.provider.Settings
 import androidx.compose.animation.core.Animatable
-import androidx.compose.animation.core.LinearEasing
-import androidx.compose.animation.core.RepeatMode
-import androidx.compose.animation.core.animateFloat
-import androidx.compose.animation.core.infiniteRepeatable
-import androidx.compose.animation.core.rememberInfiniteTransition
 import androidx.compose.animation.core.tween
 import androidx.compose.foundation.BorderStroke
 import androidx.compose.foundation.ScrollState
@@ -60,9 +55,11 @@ import androidx.compose.runtime.CompositionLocalProvider
 import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.produceState
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
+import androidx.compose.runtime.withFrameMillis
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
@@ -79,6 +76,7 @@ import androidx.compose.ui.geometry.Size
 import androidx.compose.ui.graphics.Brush
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.Shape
+import androidx.compose.ui.graphics.graphicsLayer
 import androidx.compose.ui.input.InputMode
 import androidx.compose.ui.input.key.Key
 import androidx.compose.ui.input.key.KeyEventType
@@ -89,7 +87,11 @@ import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.platform.LocalFocusManager
 import androidx.compose.ui.platform.LocalInputModeManager
+import androidx.compose.ui.res.stringResource
 import androidx.compose.ui.semantics.Role
+import androidx.compose.ui.semantics.contentDescription
+import androidx.compose.ui.semantics.semantics
+import androidx.compose.ui.semantics.stateDescription
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Density
@@ -205,7 +207,9 @@ fun GameTheme(content: @Composable () -> Unit) {
             val scale = if (shortSide > 0f && shortSide < DESIGN_SHORT_SIDE_DP) shortSide / DESIGN_SHORT_SIDE_DP else 1f
             val density = Density(system.density * scale, minOf(system.fontScale, MAX_FONT_SCALE))
             CompositionLocalProvider(LocalDensity provides density) {
-                Box(Modifier.fillMaxSize().movingBackground()) {
+                Box(Modifier.fillMaxSize()) {
+                    // in a layer of its own: what lies over it is not recorded anew with it
+                    Spacer(Modifier.fillMaxSize().graphicsLayer().movingBackground())
                     content()
                 }
             }
@@ -215,9 +219,11 @@ fun GameTheme(content: @Composable () -> Unit) {
 
 /* The background: royal blue at the top to night at the bottom, the deep blue
  * between them slowly rising and falling -- from a quarter of the way down to
- * three quarters and back, once in about eight seconds.  Read in the draw
+ * three quarters and back, once in about eight seconds.  No place of it
+ * changes by more than 19 steps of colour in a second, so 20 pictures a second
+ * show each of them, whatever the screen's rate is.  Read in the draw
  * phase only, so it redraws the background and recomposes nothing.  With the
- * system's animations off it stands still at the middle; Android draws no
+ * system's animations off it stands still at the middle; Android gives no
  * frames for it while the launcher is out of sight. */
 @Composable
 private fun Modifier.movingBackground(): Modifier {
@@ -227,12 +233,13 @@ private fun Modifier.movingBackground(): Modifier {
     }
     if (!moving)
         return background(backgroundBrush(0.5f))
-    val phase by rememberInfiniteTransition(label = "background").animateFloat(
-        initialValue = 0f,
-        targetValue = (2 * PI).toFloat(),
-        animationSpec = infiniteRepeatable(tween(BACKGROUND_CYCLE_MS, easing = LinearEasing), RepeatMode.Restart),
-        label = "phase",
-    )
+    val phase by produceState(0f) {
+        val start = withFrameMillis { it }
+        while (true) {
+            delay(BACKGROUND_REST_MS)
+            withFrameMillis { value = ((it - start) % BACKGROUND_CYCLE_MS * 2 * PI / BACKGROUND_CYCLE_MS).toFloat() }
+        }
+    }
     return drawBehind { drawRect(backgroundBrush(0.5f + 0.25f * sin(phase))) }
 }
 
@@ -242,8 +249,9 @@ private fun backgroundBrush(middle: Float): Brush = Brush.verticalGradient(
     1f to GameColors.Night,
 )
 
-/* One rise and fall of the deep blue. */
+/* One rise and fall of the deep blue, and the pause between two pictures of it, which come with the screen's next refresh. */
 private const val BACKGROUND_CYCLE_MS = 7854
+private const val BACKGROUND_REST_MS = 40L
 
 /** A list that scrolls shows where it is: a thin bar just right of it, in the
  *  frame's margin, its length the part of the list in view.  As in today's
@@ -311,7 +319,7 @@ fun ScreenFrame(
     ) {
         Row(verticalAlignment = Alignment.CenterVertically) {
             IconButton(onClick = onBack, modifier = Modifier.firstFocus().focusRim(PillShape), enabled = backEnabled) {
-                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = null, tint = GameColors.MenuBlue)
+                Icon(Icons.AutoMirrored.Filled.ArrowBack, contentDescription = stringResource(R.string.back), tint = GameColors.MenuBlue)
             }
             Text(
                 capitals(title),
@@ -464,8 +472,8 @@ fun SliderRow(
             onValueChange = { onChange(it.toInt().coerceIn(range)) },
             valueRange = range.first.toFloat()..range.last.toFloat(),
             steps = 0,
-            // With keys: left and right change it, up and down leave it.
-            modifier = Modifier.focusRim(RoundedCornerShape(8.dp)).onPreviewKeyEvent {
+            // For a screen reader: the text above is no part of it. With keys: left and right change it, up and down leave it.
+            modifier = Modifier.semantics { contentDescription = text; stateDescription = format(value) }.focusRim(RoundedCornerShape(8.dp)).onPreviewKeyEvent {
                 val way = when (it.key) {
                     Key.DirectionLeft -> -1
                     Key.DirectionRight -> 1

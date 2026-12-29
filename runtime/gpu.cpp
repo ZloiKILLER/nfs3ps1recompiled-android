@@ -185,15 +185,17 @@ void set_haze(GpuStyle &s, GpuVertex *v, const Exact *place, int count, bool sky
 
 // ---- soft shadows and lights -----------------------------------------------------
 struct Corner { Exact at; int r, g, b, haze; };
+GpuVertex vertex_of(const Corner &from)
+{
+    GpuVertex v = {};
+    v.exact = from.at;
+    v.x = (int16_t)std::clamp(from.at.x, -2048.0f, 2048.0f), v.y = (int16_t)std::clamp(from.at.y, -2048.0f, 2048.0f);
+    v.r = (uint8_t)from.r, v.g = (uint8_t)from.g, v.b = (uint8_t)from.b, v.haze = (uint8_t)from.haze;
+    return v;
+}
 void mesh_triangle(const GpuStyle &s, const Corner &a, const Corner &b, const Corner &c)
 {
-    GpuVertex v[3] = {};
-    const Corner *from[3] = {&a, &b, &c};
-    for (int i = 0; i < 3; i++) {
-        v[i].exact = from[i]->at;
-        v[i].x = (int16_t)std::clamp(from[i]->at.x, -2048.0f, 2048.0f), v[i].y = (int16_t)std::clamp(from[i]->at.y, -2048.0f, 2048.0f);
-        v[i].r = (uint8_t)from[i]->r, v[i].g = (uint8_t)from[i]->g, v[i].b = (uint8_t)from[i]->b, v[i].haze = (uint8_t)from[i]->haze;
-    }
+    const GpuVertex v[3] = {vertex_of(a), vertex_of(b), vertex_of(c)};
     backend->triangle(s, v);
 }
 
@@ -204,7 +206,7 @@ bool soft_shadow(GpuStyle s, const GpuVertex *v, const Exact *place)
     constexpr int ACROSS = 13;
     constexpr float WIDTH = 32, LENGTH = 64, ROUND = 9, OUT = 5, IN = 7;
     static const float at[ACROSS] = {-OUT, -2.5f, 0, 2.5f, 5, 8, 0, -8, -5, -2.5f, 0, 2.5f, OUT};       // from one side, the middle, from the other
-    Corner net[ACROSS][ACROSS];
+    GpuVertex net[ACROSS][ACROSS];
     const auto line = [](int i, float size) { return at[i] + (i < ACROSS / 2 ? 0 : i == ACROSS / 2 ? size / 2 : size); };
     for (int j = 0; j < ACROSS; j++)
         for (int i = 0; i < ACROSS; i++) {
@@ -218,16 +220,24 @@ bool soft_shadow(GpuStyle s, const GpuVertex *v, const Exact *place)
             const float side = std::fabs(u - 0.5f) * WIDTH - (WIDTH / 2 - ROUND), end = std::fabs(w - 0.5f) * LENGTH - (LENGTH / 2 - ROUND);
             const float beyond = std::hypot(std::max(side, 0.0f), std::max(end, 0.0f)) + std::min(std::max(side, end), 0.0f) - ROUND;
             const float t = std::clamp((OUT - beyond) / (OUT + IN), 0.0f, 1.0f), dark = t * t * (3 - 2 * t) * 10 / 16;        // the texture's field is 10 of 31
-            net[j][i] = {{x / z, y / z, z, 0, 0, place[0].owner}, (int)((float)v[0].r * dark), (int)((float)v[0].g * dark), (int)((float)v[0].b * dark), std::clamp((int)hidden, 0, 255)};
+            net[j][i] = vertex_of({{x / z, y / z, z, 0, 0, place[0].owner}, (int)((float)v[0].r * dark), (int)((float)v[0].g * dark), (int)((float)v[0].b * dark), std::clamp((int)hidden, 0, 255)});
         }
     s.textured = s.raw_texture = false;
+    // With true depth a shadow is taken for so much nearer than it is as its pieces are large, from 0.4 m on (Depth::SHADOW, slack_of()). Those that come near
+    // to that stay in two halves, each with a size of its own.
+    const auto small = [](const GpuVertex *p) {
+        const auto x = std::minmax({p[0].exact.x, p[1].exact.x, p[2].exact.x, p[3].exact.x}), y = std::minmax({p[0].exact.y, p[1].exact.y, p[2].exact.y, p[3].exact.y});
+        return std::max(x.second - x.first, y.second - y.first) * p[0].exact.z / 256 < 22;
+    };
     for (int j = 0; j + 1 < ACROSS; j++)
         for (int i = 0; i + 1 < ACROSS; i++) {
-            const Corner &a = net[j][i], &b = net[j][i + 1], &c = net[j + 1][i], &d = net[j + 1][i + 1];
-            if (a.r + a.g + a.b + b.r + b.g + b.b + c.r + c.g + c.b + d.r + d.g + d.b == 0)
+            const GpuVertex cell[4] = {net[j][i], net[j][i + 1], net[j + 1][i], net[j + 1][i + 1]}, other[3] = {cell[2], cell[1], cell[3]};
+            if (std::none_of(cell, cell + 4, [](const GpuVertex &p) { return p.r | p.g | p.b; }))
                 continue;
-            mesh_triangle(s, a, b, c);
-            mesh_triangle(s, c, b, d);
+            if (!use_exact || small(cell))
+                backend->quad(s, cell);
+            else
+                backend->triangle(s, cell), backend->triangle(s, other);
         }
     return true;
 }
@@ -373,7 +383,18 @@ void draw(const GpuStyle &s, const GpuVertex *v, int count, bool moves)
         bool before = true;
         for (int i = 0; i < count; i++)
             before = before && v[i].exact.z > 0;
-        return count == 4 && before && !folded(v) ? backend->quad(s, v) : count == 4 ? (backend->triangle(s, v), backend->triangle(s, v + 1)) : backend->triangle(s, v);
+        if (count == 3 || (before && !folded(v)))
+            return count == 3 ? backend->triangle(s, v) : backend->quad(s, v);
+        // Which side of a piece of ground is seen is a matter of all four corners (FACE_PLUS). Of a folded one a side always is, so its halves are not asked;
+        // of one that is turned away they are, and the second then has to go round the same way as the whole.
+        GpuVertex half[2][3] = {{v[0], v[1], v[2]}, {v[1], v[3], v[2]}};
+        for (GpuVertex (&one)[3] : half) {
+            for (GpuVertex &p : one)
+                if ((p.exact.spare & (FACE_PLUS | FACE_MINUS)) && !(p.exact.spare & FACE_AWAY))
+                    p.exact.spare = 0;
+            backend->triangle(s, one);
+        }
+        return;
     }
     if (count == 4 && !too_large(v[0], v[1]) && !too_large(v[1], v[2]) && !too_large(v[0], v[2]) && !too_large(v[2], v[3]) && !too_large(v[1], v[3]) &&
         !folded(v))
@@ -476,18 +497,23 @@ size_t line_length(const uint32_t *w, size_t n)
     return 0;
 }
 
-// A line as wide as a pixel, but not made of pixels
-bool fine_line(const GpuStyle &s, const GpuVertex &a, const GpuVertex &b)
+// A line as wide as a pixel, but not made of pixels. It is in front of the world, as all other lines: with a depth of its own it would be behind all of it.
+bool fine_line(GpuStyle s, const GpuVertex &a, const GpuVertex &b)
 {
+    s.flat = true;
     const float dx = (float)(b.x - a.x), dy = (float)(b.y - a.y), length = std::hypot(dx, dy);
     if (length == 0)
         return false;
-    const float nx = -dy / length / 2, ny = dx / length / 2;
-    const auto corner = [&](const GpuVertex &p, float side) {
-        return Corner{{(float)p.x + 0.5f + nx * side, (float)p.y + 0.5f + ny * side, 65536}, p.r, p.g, p.b, 0};
+    // The PS1's line has the pixels of both ends, and a slanted one no more pixels than a straight one. A drop, which may be no longer than one or two,
+    // gets as much light as that. The parts of the map's line would show where they meet.
+    const bool drop = s.blend != 0;
+    const float half = drop ? (std::max(std::fabs(dx), std::fabs(dy)) + 1) / (length + 1) / 2 : 0.5f, beyond = drop ? 0.5f : 0;
+    const float ux = dx / length, uy = dy / length;
+    const auto corner = [&](const GpuVertex &p, float side, float on) {
+        return vertex_of({{(float)p.x + 0.5f - uy * side + ux * on, (float)p.y + 0.5f + ux * side + uy * on, 65536}, p.r, p.g, p.b, 0});
     };
-    mesh_triangle(s, corner(a, -1), corner(a, 1), corner(b, -1));
-    mesh_triangle(s, corner(b, -1), corner(a, 1), corner(b, 1));
+    const GpuVertex v[4] = {corner(a, -half, -beyond), corner(a, half, -beyond), corner(b, -half, beyond), corner(b, half, beyond)};
+    backend->quad(s, v);
     return true;
 }
 
@@ -502,11 +528,12 @@ void lines(const uint32_t *w, size_t length)
     set_colour(a, command);
     set_position(a, w[1]);
     size_t end = poly ? length - 1 : length;
-    const bool map = extras.sharp && racing && s.semi && s.blend == 0;      // the way of the track; rain is of another mode
+    // The way of the track on the map, and rain and snow, which are of other modes: these where the world is not made of the PS1's pixels either.
+    const bool fine = racing && s.semi && (s.blend == 0 ? extras.sharp : use_exact);
     for (size_t at = 2; at < end;) {
         set_colour(b, gouraud ? w[at++] : command);
         set_position(b, w[at++]);
-        if (!too_large(a, b) && !(map && fine_line(s, a, b)))
+        if (!too_large(a, b) && !(fine && fine_line(s, a, b)))
             backend->line(s, a, b);
         a = b;
     }

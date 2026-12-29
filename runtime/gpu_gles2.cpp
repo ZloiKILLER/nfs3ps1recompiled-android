@@ -88,8 +88,10 @@ varying vec3 v_dither;
 #ifdef FINE
 attribute vec4 a_bounds;
 attribute vec2 a_origin;
-varying vec4 v_bounds;
-varying vec4 v_window;      // the origin, and the size after which the texture begins again
+uniform vec2 u_texel;
+varying vec4 v_bounds;      // a quarter of a texel inside the least and the greatest one, so that what a chip makes of it is still that texel
+varying vec2 v_again;       // the size after which the texture begins again
+varying vec2 v_from;        // where uv 0 0 is in the texture, 0 to 1
 varying float v_soft;
 #endif
 #ifdef READY
@@ -112,8 +114,9 @@ void main()
     v_box = vec4(a_origin + 0.5, a_origin + a_bounds.zw + 0.5) / u_texels.xyxy;
 #endif
 #ifdef FINE
-    v_bounds = a_bounds;
-    v_window = vec4(a_origin, a_clut.zw + 1.0);
+    v_bounds = a_bounds + vec4(0.25, 0.25, 0.75, 0.75);
+    v_again = a_clut.zw + 1.0;
+    v_from = a_origin * u_texel;
     v_soft = a_colour.a;
 #endif
     v_uv = a_uv;
@@ -126,10 +129,11 @@ void main()
 }
 )";
 
-// Fragment shaders get their precision and perhaps PRECISE, INDEXED, DIRECT or READY, and DITHER before them. EDGES is READY with smooth edges:
-// there the middle of a pixel may lie beside the polygon, and with it the place in the texture beside the polygon's own.
+// Fragment shaders get their precision and perhaps PRECISE, INDEXED, DIRECT or READY, and DITHER before them. EDGES is READY with smooth edges or
+// with several looks for a pixel: there a place in the texture may lie beside the polygon's own.
 // SOLID is for a polygon that has a texture, no hole and nothing seen through it: what is left then of the arithmetic, with the same result. And no
 // `discard`, with which many chips run the shader before they look at the depth.
+// DEPTH is READY for what only gives its depth and is not seen through: whether the pixel is wholly drawn is all it finds out, and the compiler drops the rest.
 const char *const DRAW_FS = R"(
 uniform mediump sampler2D u_texture;
 uniform mediump sampler2D u_cluts;
@@ -154,25 +158,33 @@ varying STRAIGHT vec4 v_box;
 #endif
 #ifdef FINE
 varying vec4 v_bounds;
-varying vec4 v_window;
-varying float v_soft;
-uniform vec2 u_texels;      // the size of the texture
+varying mediump vec2 v_again;
+varying vec2 v_from;
+varying mediump float v_soft;
+uniform vec2 u_texel;       // the size of one, of the texture's
 uniform float u_scale;
 
-vec4 texel_at(vec2 at)
+vec4 look_at(vec2 i)        // whole numbers
 {
-    vec2 size = floor(v_window.zw + 0.5);
-    vec2 i = clamp(at, floor(v_bounds.xy + 0.5), floor(v_bounds.zw + 0.5));
-    i = floor(i - size * floor((i + 0.5) / size) + 0.5);
-    vec2 uv = (floor(v_window.xy + 0.5) + i + 0.5) / u_texels;
+    vec2 again = floor(v_again + 0.5);      // whole, whatever a chip makes of it on the way from the corners
+    vec2 uv = fract(clamp(i + 0.5, v_bounds.xy, v_bounds.zw) / again) * again * u_texel + v_from;
 #ifdef INDEXED
     float index = texture2D(u_texture, uv).r;
-    vec4 texel = texture2D(u_cluts, vec2(index * 0.99609375 + v_clut.x, v_clut.y));
+    return texture2D(u_cluts, vec2(index * 0.99609375 + v_clut.x, v_clut.y));
 #else
-    vec4 texel = texture2D(u_texture, uv);
+    return texture2D(u_texture, uv);
 #endif
-    // The chip may give no more than 10 bits. These are the 31 steps, whole, as the PS1's arithmetic wants them.
+}
+
+// The chip may give no more than 10 bits. These are the 31 steps, whole, as the PS1's arithmetic wants them.
+vec4 even(vec4 texel)
+{
     return vec4(floor(texel.rgb * 31.875 + 0.5) / 31.875, texel.a);
+}
+
+vec4 texel_at(vec2 i)
+{
+    return even(look_at(i));
 }
 
 // Of what is drawn at all: the colour by its share, and the share
@@ -181,10 +193,13 @@ vec4 part(vec4 texel, float share)
     return vec4(texel.rgb, 1.0) * (share * step(0.25, texel.a));
 }
 
-vec4 near(vec2 i, float none)
+#define TEXEL mediump vec4
+TEXEL near(vec2 i, float none)
 {
-    vec2 inside = step(floor(v_bounds.xy + 0.5), i) * step(i, floor(v_bounds.zw + 0.5));
-    return texel_at(i) * (1.0 - none * (1.0 - inside.x * inside.y));
+    vec2 inside = clamp(i + 0.5, v_bounds.xy, v_bounds.zw);
+    TEXEL texel = look_at(i);
+    texel.a = none > 0.5 && inside != i + 0.5 ? 0.0 : texel.a;
+    return texel;
 }
 #ifndef PLAIN
 SHARP_HERE
@@ -217,21 +232,49 @@ vec4 texel_here(out vec2 rest)
     vec4 d = texel_at(i + 1.0);
     vec4 share = vec4((1.0 - f.x) * (1.0 - f.y), f.x * (1.0 - f.y), (1.0 - f.x) * f.y, f.x * f.y);
     vec4 sum = part(a, share.x) + part(b, share.y) + part(c, share.z) + part(d, share.w);
-    if (holes > 0.5)
-        rest.x = clamp((sum.a - 0.5) * steep + 0.5, 0.0, 1.0);
-    if (holes > 0.5 ? rest.x <= 0.0 : sum.a < 0.5)
-        return vec4(0.0);
     float sum15 = dot(step(vec4(0.75), vec4(a.a, b.a, c.a, d.a)), share);
     rest.y = step(sum.a, sum15 * 2.0);
+    if (holes > 0.5)            // The edge is a pixel wide. What is seen through, as smoke, has none: it goes as the texels do.
+        rest.x = clamp((sum.a - 0.5) * mix(steep, 1.0, v_style.y * rest.y) + 0.5, 0.0, 1.0);
+    if (holes > 0.5 ? rest.x <= 0.0 : sum.a < 0.5)
+        return vec4(0.0);
     if (v_soft > 112.0 && v_soft < 160.0 && own.a > 0.25)       // holes only: elsewhere the texels are as they are
         return own;
     return vec4(sum.rgb / max(sum.a, 0.0001), 1.0);
 }
 #endif
 #endif
+#ifdef READY
+STRAIGHT vec2 over = vec2(0.0), down = vec2(0.0);       // from this pixel to the next ones, in the texture
+
+// The texture here, and `beside` it. A look mixes four texels. Where a pixel covers more than that, as on the road far away, it takes four looks all
+// over the pixel: with one it would show some of them only, and others in the next picture.
+vec4 looked(STRAIGHT vec2 beside)
+{
+#ifdef DERIVATIVES
+    STRAIGHT vec2 a = over * u_texels, b = down * u_texels;
+    if (max(dot(a, a), dot(b, b)) > 1.44) {
+#define LOOK(x, y) texture2D(u_texture, clamp(v_uv + over * (x) + down * (y), v_box.xy, v_box.zw) + beside)
+        vec4 sum = LOOK(-0.125, -0.375);        // added to one by one: a sum of nothing but looks has 16 bits
+        sum += LOOK(0.375, -0.125);
+        sum += LOOK(0.125, 0.375);
+        sum += LOOK(-0.375, 0.125);
+        return sum * 0.25;
+    }
+#endif
+#ifdef EDGES
+    return texture2D(u_texture, clamp(v_uv, v_box.xy, v_box.zw) + beside);
+#else
+    return texture2D(u_texture, v_uv + beside);
+#endif
+}
+#endif
 
 void main()
 {
+#if defined(READY) && defined(DERIVATIVES)
+    over = dFdx(v_uv), down = dFdy(v_uv);
+#endif
 #ifdef FULL
     vec3 value = clamp(v_colour, 0.0, 255.0);
 #else
@@ -241,9 +284,9 @@ void main()
     float bit15 = 0.0;
     float drawn = 1.0;          // of the pixel
 #ifdef SOLID
-#if defined(READY) && defined(EDGES)
-    vec4 texel = texture2D(u_texture, clamp(v_uv, v_box.xy, v_box.zw));
-#elif defined(READY) || !defined(INDEXED)
+#ifdef READY
+    vec4 texel = looked(vec2(0.0));
+#elif !defined(INDEXED)
     vec4 texel = texture2D(u_texture, v_uv);
 #elif defined(PLAIN)
     vec4 texel = texel_at(floor(v_uv));
@@ -253,7 +296,7 @@ void main()
 #ifdef FULL
     value = texel.rgb * value * 1.9921875;
 #elif defined(READY)
-    value = floor(texel.rgb * 31.875 * value * 0.0625 + 0.03125);
+    value = floor(texel.rgb * 31.875 * value * 0.0625 + 0.125);      // a look has 16 bits, and may be a trifle below the whole step that it stands for
 #else
     value = floor(floor(texel.rgb * 31.875 + 0.5) * value * 0.0625 + 0.03125);
 #endif
@@ -265,11 +308,7 @@ void main()
 #endif
 #else
 #ifdef READY
-#ifdef EDGES
-    vec4 sum = texture2D(u_texture, clamp(v_uv, v_box.xy, v_box.zw));
-#else
-    vec4 sum = texture2D(u_texture, v_uv);
-#endif
+    vec4 sum = looked(vec2(0.0));
     // The texels that are not drawn are 0 in all four, so this is what FINE adds up: the colour by its share, and the share.
 #ifdef DERIVATIVES
     vec2 step_uv = fwidth(v_uv) * u_texels;
@@ -277,6 +316,12 @@ void main()
 #else
     float steep = 2.0;
 #endif
+#ifndef DEPTH
+    bit15 = v_style.x * step(0.75, v_clut.x);
+    if (v_clut.x > 0.25 && v_clut.x < 0.75)
+        bit15 = step(sum.a, looked(v_second - v_uv).a * 2.0);
+#endif
+    steep = mix(steep, 1.0, semi * bit15);      // The edge is a pixel wide. What is seen through, as smoke, has none: it goes as the texels do.
     drawn = mix(step(0.5, sum.a), clamp((sum.a - 0.5) * steep + 0.5, 0.0, 1.0), step(0.5, v_clut.y));
     drawn = mix(1.0, drawn, v_style.x);
     if (u_pass.w > 0.5)         // without blending all of it or nothing. After the line above: v_style.x may be a trifle less than 1
@@ -284,15 +329,6 @@ void main()
     if (drawn <= 0.0)
         discard;
     vec4 texel = vec4(sum.rgb / max(sum.a, 0.001), 1.0);
-    bit15 = v_style.x * step(0.75, v_clut.x);
-    if (v_clut.x > 0.25 && v_clut.x < 0.75) {
-#ifdef EDGES
-        float sum15 = texture2D(u_texture, clamp(v_uv, v_box.xy, v_box.zw) + v_second - v_uv).a;
-#else
-        float sum15 = texture2D(u_texture, v_second).a;
-#endif
-        bit15 = step(sum.a, sum15 * 2.0);
-    }
 #endif
 #if defined(INDEXED) || defined(DIRECT)
 #if defined(PLAIN)
@@ -330,7 +366,11 @@ void main()
 #else
     vec3 five = floor(texel.rgb * 31.875 + 0.5);
 #endif
+#ifdef READY
+    value = mix(value, floor(five * value * 0.0625 + 0.125), v_style.x);
+#else
     value = mix(value, floor(five * value * 0.0625 + 0.03125), v_style.x);
+#endif
 #endif
 #endif
     if (v_clut.y - v_style.x > 0.4) {       // without a texture this is only so of a glow, see GLOW_RIM
@@ -358,11 +398,15 @@ void main()
 #else
     vec3 colour = clamp(floor(value * 0.125 + 0.0625), 0.0, 31.0);
 #endif
-#ifdef SOLID
+#if defined(DEPTH)
+    gl_FragColor = vec4(0.0);
+#elif defined(SOLID)
     gl_FragColor = vec4(colour * u_unit, 0.0);
 #else
+#if defined(INDEXED) || defined(DIRECT) || defined(READY)       // else both are always drawn, see draw_kind()
     if (mix(u_pass.x, u_pass.y, semi) < 0.5)
         discard;
+#endif
     // B/2 + F/2: the factor of what is there, a half, goes out in alpha. B + F/4: F cut to 5 bits first, as the hardware does.
 #ifdef FULL
     colour *= 1.0 - 0.75 * semi * mode3;
@@ -415,14 +459,14 @@ varying STRAIGHT vec2 v_uv;          // 0 to 1 over the picture, or, without the
 void main()
 {
 #ifdef PRECISE
-    vec2 p = clamp(v_uv * u_source.zw, vec2(0.5), u_source.zw - 0.5) - 0.5;
+    vec2 p = clamp(v_uv * u_source.zw - 0.5, vec2(0.0), u_source.zw - 1.0);
     vec2 i = floor(p);
-    vec2 f = clamp((p - i - 0.5) * u_sharp + 0.5, 0.0, 1.0);
-    vec3 c = texture2D(u_texture, (u_source.xy + i + 0.5 + f) / u_size).rgb;
+    vec2 f = clamp((p - i) * u_sharp + (0.5 - 0.5 * u_sharp), 0.0, 1.0);
+    vec3 c = texture2D(u_texture, (i + (u_source.xy + 0.5) + f) / u_size).rgb;
 #else
     vec3 c = texture2D(u_texture, v_uv).rgb;
 #endif
-    gl_FragColor = vec4(min(c * u_gain, vec3(1.0)), 1.0);
+    gl_FragColor = vec4(clamp(c * u_gain, 0.0, 1.0), 1.0);
 }
 )";
 
@@ -509,10 +553,26 @@ struct Gl2Backend : FastGles {
     bool tiled = false;                 // Television::can_tile(), and the shader has the bits for it
     unsigned buffer_at = 0;
 
+    // A program keeps its uniforms from picture to picture: what they have already is not sent again.
+    struct Uniform {
+        GLint at = -1;
+        float has[4] = {};
+        bool is_new(const float (&now)[4])
+        {
+            const bool other = at >= 0 && memcmp(has, now, sizeof has);
+            memcpy(has, now, sizeof has);
+            return other;
+        }
+        void set(float a, float b) { if (is_new({a, b, 0, 0})) glUniform2f(at, a, b); }
+        void set(float a, float b, float c) { if (is_new({a, b, c, 0})) glUniform3f(at, a, b, c); }
+        void set(float a, float b, float c, float d) { if (is_new({a, b, c, d})) glUniform4f(at, a, b, c, d); }
+    };
     struct Program {
         GLuint id = 0;
-        GLint squeeze = -1, pass = -1, haze = -1, texels = -1, back = -1;
-    } programs[4][2][2], solid_programs[4][2];         // by Source, with dithering, and for a State that is hard; READY always is
+        GLint back = -1;
+        Uniform squeeze, pass, haze, texels;
+    } programs[4][2][2], solid_programs[4][2];         // by Source, with dithering (full colour has none), and for a State that is hard; READY always is
+    Program depth_program;              // for what is READY and only gives its depth
     GLuint copy_program = 0, present_program = 0;
     GLint copy_view = -1, out_gain = -1, out_source = -1, out_size = -1, out_sharp = -1, out_share = -1, out_shift = -1;
 
@@ -529,7 +589,8 @@ struct Gl2Backend : FastGles {
     // off near the camera. The triangles stay in the game's order: a draw is only parted where it goes from one kind to the other. The solid ones
     // and the others are apart: some chips take all vertices between the first and the last that a draw has. So there are four lots, each with
     // numbers from 0 on, as GLES 2 promises 16 bits for them and no more. Most chips can do 32: they are used if a lot is that large. A picture that
-    // is not shown again has all among the kept ones.
+    // is not shown again has all among the kept ones. If the bits are enough for both, the others go on after the solid ones when all is sent
+    // (in_one): then where the corners are has to be said anew only between the kept and the loose ones.
     static constexpr uint32_t IS_LOOSE = 1u << 24;      // in the numbers that wait
     static constexpr size_t MOST_LOOSE = 12000, MOST_RUNS = 24;     // more draws than that are not worth it: all are sent again
     size_t most_numbers = 65535;
@@ -549,7 +610,7 @@ struct Gl2Backend : FastGles {
     unsigned kept_at = 0;
     std::vector<uint32_t> marked;       // the numbers with IS_LOOSE, if there are loose ones
     std::vector<uint32_t> large_order;  // in place of `order` if there are more corners than 16 bits can say
-    bool many = false;
+    bool many = false, in_one = false;
     std::vector<size_t> runs;           // where in them it goes from one kind to the other
     GpuMemo *halves = nullptr;          // of a quad that is drawn as two triangles, and which one it is
     int half = 0;
@@ -656,6 +717,7 @@ struct Gl2Backend : FastGles {
         GLint range[2] = {}, bits = 0;
         glGetShaderPrecisionFormat(GL_FRAGMENT_SHADER, GL_HIGH_FLOAT, range, &bits);
         precise = bits > 0 && !g_few_bits;
+        gles_clears.find();
 
         glActiveTexture(GL_TEXTURE0);
         // 8 bits a channel are not promised by GLES 2, only 5: but nearly every chip has them
@@ -667,18 +729,19 @@ struct Gl2Backend : FastGles {
                 return false;
             picture_fbo = gles_framebuffer(picture);
         }
-        small = target(VRAM_W, VRAM_H, GL_NEAREST);
-        small_fbo = gles_framebuffer(small);
+        if (scale > 1) {
+            small = target(VRAM_W, VRAM_H, GL_NEAREST);
+            small_fbo = gles_framebuffer(small);
+        }
         indices = texture(GL_LUMINANCE, GL_UNSIGNED_BYTE, INDEX_SIZE, INDEX_SIZE, GL_NEAREST, GL_REPEAT);
         direct = texture(GL_RGBA, GL_UNSIGNED_BYTE, VRAM_W, VRAM_H, GL_NEAREST, GL_REPEAT);
         cluts = texture(GL_RGBA, GL_UNSIGNED_BYTE, 256, 256, GL_NEAREST, GL_REPEAT);
-        movie = texture(GL_RGBA, GL_UNSIGNED_BYTE, VRAM_W, VRAM_H, GL_LINEAR, GL_REPEAT);
         const int steps[16] = {-4, 0, -3, 1, 2, -2, 3, -1, -3, 1, -4, 0, 3, -1, 2, -2};
         uint8_t table[16];
         for (int i = 0; i < 16; i++)
             table[i] = uint8_t((steps[i] + 4) * 8);
         dither = texture(GL_LUMINANCE, GL_UNSIGNED_BYTE, 4, 4, GL_NEAREST, GL_REPEAT, table);
-        if (!picture_fbo || !small_fbo || !gl_ok("making the textures") || scale > g_highest_scale)
+        if (!picture_fbo || (scale > 1 && !small_fbo) || !gl_ok("making the textures") || scale > g_highest_scale)
             return false;
         glGenBuffers(4, buffers);
         glGenBuffers(4, orders);
@@ -701,7 +764,7 @@ struct Gl2Backend : FastGles {
             beside_x = beside_y = 0.5f;
         find_hidden();
         step = unit();
-        if (soft)
+        if (soft && g_true_depth)       // it is only for textures of the world with exact points
             make_readies(READY_SMALL);
         const char *able = reinterpret_cast<const char *>(glGetString(GL_EXTENSIONS)), *with = reinterpret_cast<const char *>(glGetString(GL_VERSION));
         const bool large = (able && strstr(able, "GL_OES_element_index_uint")) || (with && strstr(with, "OpenGL ES 3"));
@@ -714,35 +777,35 @@ struct Gl2Backend : FastGles {
 
         const std::string better_head = std::string(full ? "#define FULL\n" : "") + (better.haze ? "#define HAZE\n" : "");
         const char *extensions = reinterpret_cast<const char *>(glGetString(GL_EXTENSIONS));
-        const std::string derivatives = holes && extensions && strstr(extensions, "GL_OES_standard_derivatives") ? "#extension GL_OES_standard_derivatives : enable\n#define DERIVATIVES\n" : "";
+        const std::string derivatives = extensions && strstr(extensions, "GL_OES_standard_derivatives") ? "#extension GL_OES_standard_derivatives : enable\n#define DERIVATIVES\n" : "";
         std::string draw_fs = DRAW_FS;
         draw_fs.replace(draw_fs.find("SHARP_HERE"), strlen("SHARP_HERE"), SHARP_GLSL);
         const std::string head = std::string(precise ? "precision highp float;\n#define PRECISE\n" : "precision mediump float;\n") +
                                  (bits > 0 ? "#define STRAIGHT highp\n" : "#define STRAIGHT\n");       // from the vertices straight to a texture
         // With full colour the plain shader needs no more than 16 bits, and many chips do twice as much with those. The PS1's own rounding does.
         const std::string few = std::string("precision mediump float;\n") + (bits > 0 ? "#define STRAIGHT highp\n" : "#define STRAIGHT\n");
-        const auto draw_program = [&](Program &p, int source, bool dithered, bool hard, bool solid) {
-            const std::string kind = source == INDEXED ? "#define INDEXED\n" : source == DIRECT ? "#define DIRECT\n" : source == READY ? smooth_fbo ? "#define READY\n#define EDGES\n" : "#define READY\n" : "";
-            const std::string look = better_head + (solid ? "#define SOLID\n" : "") + (source == READY ? "" : hard ? "#define FINE\n" : smooth_fbo ? "#define FINE\n#define PLAIN\n" : "");
+        const auto draw_program = [&](Program &p, int source, bool dithered, bool hard, bool solid, bool depth = false) {
+            const std::string kind = source == INDEXED ? "#define INDEXED\n" : source == DIRECT ? "#define DIRECT\n" : source == READY ? smooth_fbo || !derivatives.empty() ? "#define READY\n#define EDGES\n" : "#define READY\n" : "";
+            const std::string look = better_head + (solid ? "#define SOLID\n" : depth ? "#define DEPTH\n" : "") + (source == READY ? "" : hard ? "#define FINE\n" : smooth_fbo ? "#define FINE\n#define PLAIN\n" : "");
             p.id = gles_program((look + (source == READY ? kind : "") + with_back(DRAW_VS)).c_str(),
-                                ((hard && !solid ? derivatives : "") + (!full || (source != READY && (hard || smooth_fbo)) ? head : few) + look + kind +
-                                                          (dithered && !full ? "#define DITHER\n" : "") + draw_fs).c_str(), solid ? "solid" : "draw", DRAW_ATTRIBUTES);
+                                ((source == READY || (holes && hard && !solid) ? derivatives : "") + (!full || (source != READY && (hard || smooth_fbo)) ? head : few) + look + kind +
+                                                          (dithered ? "#define DITHER\n" : "") + draw_fs).c_str(), solid ? "solid" : depth ? "depth" : "draw", DRAW_ATTRIBUTES);
             if (!p.id)
                 return false;
             glUseProgram(p.id);
-            p.squeeze = glGetUniformLocation(p.id, "u_squeeze");
-            p.pass = glGetUniformLocation(p.id, "u_pass"), p.back = glGetUniformLocation(p.id, "u_back");
-            p.haze = glGetUniformLocation(p.id, "u_haze");
+            p.squeeze.at = glGetUniformLocation(p.id, "u_squeeze");
+            p.pass.at = glGetUniformLocation(p.id, "u_pass"), p.back = glGetUniformLocation(p.id, "u_back");
+            p.haze.at = glGetUniformLocation(p.id, "u_haze");
             glUniform1f(glGetUniformLocation(p.id, "u_scale"), float(scale));
             glUniform2f(glGetUniformLocation(p.id, "u_size"), float(VRAM_W * scale), float(VRAM_H * scale));
             glUniform1f(glGetUniformLocation(p.id, "u_dither_step"), 1.0f / float(4 * scale));
             glUniform1f(glGetUniformLocation(p.id, "u_unit"), unit());
             if (source == DIRECT)
-                glUniform2f(glGetUniformLocation(p.id, "u_texels"), VRAM_W, VRAM_H);
+                glUniform2f(glGetUniformLocation(p.id, "u_texel"), 1.0f / VRAM_W, 1.0f / VRAM_H);
             else if (source == READY)
-                p.texels = glGetUniformLocation(p.id, "u_texels");     // it may grow
+                p.texels.at = glGetUniformLocation(p.id, "u_texels");     // it may grow
             else
-                glUniform2f(glGetUniformLocation(p.id, "u_texels"), INDEX_SIZE, INDEX_SIZE);
+                glUniform2f(glGetUniformLocation(p.id, "u_texel"), 1.0f / INDEX_SIZE, 1.0f / INDEX_SIZE);
             glUniform1i(glGetUniformLocation(p.id, "u_texture"), 0);
             glUniform1i(glGetUniformLocation(p.id, "u_cluts"), 1);
             glUniform1i(glGetUniformLocation(p.id, "u_dither"), 2);
@@ -750,15 +813,17 @@ struct Gl2Backend : FastGles {
         };
         for (int n = 0; n < 16; n++) {
             const int source = n / 4, dithered = n / 2 % 2, hard = n % 2;
-            if (source == READY ? !hard || !readies : hard && (!fine || source == FLAT))
+            if ((full && dithered) || (source == READY ? !hard || !readies : hard && (!fine || source == FLAT)))
                 continue;                   // submit() does not ask for it
             if (!draw_program(programs[source][dithered][hard], source, dithered, hard, false))
                 return false;
         }
         for (int n = 0; n < 4 && hidden.on; n++)
-            if (n / 2 == 0 || readies)
+            if ((n / 2 == 0 || readies) && !(full && n % 2))
                 if (!draw_program(solid_programs[n / 2 ? READY : INDEXED][n % 2], n / 2 ? READY : INDEXED, n % 2, n / 2, true))
                     hidden.on = false;      // all is painted then
+        if (hidden.on && readies && g_true_depth && !draw_program(depth_program, READY, false, true, false, true))
+            hidden.on = false;
         copy_program = gles_program(QUAD_VS, (head + COPY_FS).c_str(), "copy", QUAD_ATTRIBUTES);
         tiled = precise && Television::can_tile();
         const std::string tiles = tiled ? "#define TILED\n" : "";
@@ -783,8 +848,9 @@ struct Gl2Backend : FastGles {
         // Everything black, on both sides.
         common();
         glBindFramebuffer(GL_FRAMEBUFFER, picture_fbo);
+        glViewport(0, 0, VRAM_W * scale, VRAM_H * scale);
         glClearColor(0, 0, 0, 0);
-        glClear(GL_COLOR_BUFFER_BIT);
+        gles_clears(GL_COLOR_BUFFER_BIT);
         start_anew();
         missing = Cells();
         for (Cells &c : old)
@@ -807,6 +873,7 @@ struct Gl2Backend : FastGles {
             glDeleteBuffers(4, orders);
             glDeleteBuffers(4, loose_buffers);
             glDeleteBuffers(3, kept_buffers);
+            glDeleteProgram(depth_program.id);
             for (auto &two : solid_programs)
                 for (Program &p : two)
                     glDeleteProgram(p.id);
@@ -826,6 +893,7 @@ struct Gl2Backend : FastGles {
         memset(orders, 0, sizeof orders);
         memset(loose_buffers, 0, sizeof loose_buffers);
         memset(kept_buffers, 0, sizeof kept_buffers);
+        depth_program = Program();
         for (auto &two : solid_programs)
             for (Program &p : two)
                 p = Program();
@@ -1158,8 +1226,10 @@ struct Gl2Backend : FastGles {
             }
             glEnable(GL_SCISSOR_TEST);
         };
+        GLuint used = 0, texels_of = 0;     // the program and the texture that are bound, and the scissor
+        Box cut_to = {0, 0, 0, 0};
         // The target and the clip; false if nothing of the batch can be seen.
-        const auto clip_to = [&](const State &s, GLuint program, GLint squeeze) {
+        const auto clip_to = [&](const State &s, GLuint program, Uniform &squeeze) {
             target(s);
             const float left = s.still * float(scale) * (1 - s.width);
             const Box all = on >= 0 ? stages[on].area : Box{0, 0, VRAM_W, VRAM_H};
@@ -1167,22 +1237,25 @@ struct Gl2Backend : FastGles {
                                  s.clip.y1 * scale}.cut({all.x0 * scale, all.y0 * scale, all.x1 * scale, all.y1 * scale});
             if (clip.empty())
                 return false;
-            glScissor(clip.x0 - all.x0 * scale, clip.y0 - all.y0 * scale, clip.x1 - clip.x0, clip.y1 - clip.y0);
-            glUseProgram(program);
-            glUniform2f(squeeze, s.width, left);
+            const Box place = {clip.x0 - all.x0 * scale, clip.y0 - all.y0 * scale, clip.x1 - clip.x0, clip.y1 - clip.y0};
+            if (!same(place, cut_to))
+                cut_to = place, glScissor(place.x0, place.y0, place.x1, place.y1);
+            if (program != used)
+                glUseProgram(used = program);
+            squeeze.set(s.width, left);
             return true;
         };
-        const auto cover = [&](const State &s) { return clip_to(s, cover_program, cover_squeeze); };
-        const auto ready_for = [&](const State &s) -> const Program * {
-            const Program &p = s.solid ? solid_programs[s.source][s.dither] : programs[s.source][s.dither][s.hard];
+        Uniform cover_place = {cover_squeeze, {}};
+        const auto cover = [&](const State &s) { return clip_to(s, cover_program, cover_place); };
+        const auto ready_for = [&](const State &s, bool depth = false) -> Program * {
+            Program &p = depth && s.source == READY ? depth_program : s.solid ? solid_programs[s.source][s.dither] : programs[s.source][s.dither][s.hard];
             if (!clip_to(s, p.id, p.squeeze))
                 return nullptr;
             if (s.source == READY)
-                glUniform2f(p.texels, float(ready_size), float(ready_size));
-            if (p.haze >= 0)
-                glUniform3f(p.haze, float(s.haze >> 16 & 255), float(s.haze >> 8 & 255), float(s.haze & 255));
-            if (s.source != FLAT)
-                bind(0, s.source == DIRECT ? direct : s.source == READY ? readies : indices);
+                p.texels.set(float(ready_size), float(ready_size));
+            p.haze.set(float(s.haze >> 16 & 255), float(s.haze >> 8 & 255), float(s.haze & 255));
+            if (const GLuint wanted = s.source == DIRECT ? direct : s.source == READY ? readies : indices; s.source != FLAT && wanted != texels_of)
+                bind(0, texels_of = wanted);
             return &p;
         };
         const size_t solid_ones = solids.order.size();
@@ -1192,7 +1265,7 @@ struct Gl2Backend : FastGles {
             auto next = std::upper_bound(runs.begin(), runs.end(), first);
             while (first < end) {
                 const size_t to = next == runs.end() ? end : std::min(*next++, end);
-                const int lot = (first < solid_ones ? 0 : 1) + (!marked.empty() && marked[first] & IS_LOOSE ? 2 : 0);
+                const int lot = (first < solid_ones || in_one ? 0 : 1) + (!marked.empty() && marked[first] & IS_LOOSE ? 2 : 0);
                 if (lot != bound)
                     look_at(from[lot]), bound = lot;
                 gpu_gles_work.batches++;
@@ -1203,9 +1276,9 @@ struct Gl2Backend : FastGles {
         draw_layers(solids, rest, fronts, target, ready_for, cover, draw,
             [&](const Batch &b, size_t first) {
                 const State &s = b.state;
-                if (const Program *p = ready_for(s))
+                if (Program *p = ready_for(s))
                     draw_kind(s.kind, s.set_mask && s.kind != OPAQUE, [&](int pass, bool blended) {
-                        glUniform4f(p->pass, pass != 2, pass != 1, pass == 3 || (s.set_mask && !blended), !blended);
+                        p->pass.set(pass != 2, pass != 1, pass == 3 || (s.set_mask && !blended), !blended);
                         draw(first, b.count);
                     });
             },
@@ -1213,8 +1286,8 @@ struct Gl2Backend : FastGles {
                 if (b.state.source == FLAT) {
                     if (cover(b.state))
                         draw(first, b.count);
-                } else if (const Program *p = ready_for(b.state)) {
-                    glUniform4f(p->pass, 1, 1, 0, 2);
+                } else if (Program *p = ready_for(b.state, true)) {
+                    p->pass.set(1, 1, 0, 2);
                     glUniform1f(p->back, hidden.front());
                     draw(first, b.count);
                     glUniform1f(p->back, 0);
@@ -1313,12 +1386,14 @@ struct Gl2Backend : FastGles {
     void put_in_order()
     {
         runs.clear(), marked.clear();
-        many = std::max(kept.lots[0].corners.size(), kept.lots[1].corners.size()) > 65535;
+        const size_t solid_ones = kept.lots[0].corners.size(), others = kept.lots[1].corners.size();
+        many = std::max(solid_ones, others) > 65535;
+        in_one = many || solid_ones + others <= 65535;
         if (!loose[0].corners.size() && !loose[1].corners.size()) {
             if (many)
-                order_of(solids, turned(solids), rest, fronts, large_order);
+                without_loose(large_order);
             else
-                order_of(solids, turned(solids), rest, fronts, order);
+                without_loose(order);
             return;
         }
         order_of(solids, turned(solids), rest, fronts, marked);
@@ -1332,11 +1407,22 @@ struct Gl2Backend : FastGles {
             without_marks(order);
         gpu_gles_times.runs += unsigned(runs.size());
     }
+    template <class To> void without_loose(std::vector<To> &to) const
+    {
+        order_of(solids, turned(solids), rest, fronts, to);
+        To *at = to.data();
+        const To before = To(kept.lots[0].corners.size());
+        for (size_t i = solids.order.size(), end = in_one ? to.size() : 0; i < end; i++)
+            at[i] = To(at[i] + before);
+    }
     template <class To> void without_marks(std::vector<To> &to) const
     {
+        const size_t others = in_one ? solids.order.size() : marked.size(), before[2] = {kept.lots[0].corners.size(), loose[0].corners.size()};
         to.resize(marked.size());
-        for (size_t i = 0; i < marked.size(); i++)
+        for (size_t i = 0; i < others; i++)
             to[i] = To(marked[i] & ~IS_LOOSE);
+        for (size_t i = others; i < marked.size(); i++)
+            to[i] = To((marked[i] & ~IS_LOOSE) + before[marked[i] / IS_LOOSE]);
     }
 
     // Where a lot is: its places and all else, in bytes from the beginning of a buffer
@@ -1396,7 +1482,7 @@ struct Gl2Backend : FastGles {
         size_t begin[4], low[4], high[4], all = 0;
         for (int i = 0; i < 4; i++) {
             low[i] = i < 2 ? std::min(lots[i]->low, lots[i]->high) : 0, high[i] = i < 2 ? lots[i]->high : lots[i]->places.size();
-            begin[i] = all, all += high[i];
+            begin[i] = all, all += i ? high[i] : a.corners.size();      // the numbers may go on, see in_one
         }
         glBindBuffer(GL_ARRAY_BUFFER, buffers[turn]);
         glBufferData(GL_ARRAY_BUFFER, GLsizeiptr(all * sizeof(Spot)), nullptr, GL_STREAM_DRAW);
@@ -1431,14 +1517,15 @@ struct Gl2Backend : FastGles {
             return;
         State s = rest.batches.back().state;    // it may have joined one that takes another program
         if (front_flat)
-            s.source = FLAT, s.hard = false;
-        const bool fits = fronts.is_open && fronts.batches.back().state.source == s.source && fronts.batches.back().state.hard == s.hard &&
+            s.source = FLAT, s.hard = s.dither = false;
+        // Those of all parts of a view are drawn before anything of it is painted: they go on from one part to the next.
+        const bool fits = fronts.batches.size() > layers.back().fronts && fronts.batches.back().state.source == s.source && fronts.batches.back().state.hard == s.hard &&
                           fronts.batches.back().state.dither == s.dither;
-        if (!fronts.is_open || !fits) {
+        if (!fits) {
             fronts.close();
             fronts.batches.push_back({s, fronts.order.size(), 0});
-            fronts.is_open = true;
         }
+        fronts.is_open = true;
         memcpy(fronts.order.more(n), rest.order.at + front_from, n * sizeof *rest.order.at);
     }
 
@@ -1515,8 +1602,9 @@ struct Gl2Backend : FastGles {
             if (want.kind == SUB_TEXTURED)
                 for (const Box &b : boxes)
                     fits = fits && !b.meets(area);
-            // What is plain may go along with what is hard: draws cost too. The other way round all of the open one would become hard.
-            fits = fits && (s.hard || !want.hard || s.source == FLAT);
+            // What is plain may go along with what is hard: draws cost too. The other way round all of the open one would become hard, and that shader is
+            // many times as long, also for what has no texture. Without smooth edges the short one has 16 bits only: there it stays with the hard one.
+            fits = fits && (s.hard || !want.hard || (s.source == FLAT && !smooth_fbo));
             fits = fits && join(s.kind, want.kind) && join_haze(s.haze, want.haze);
             if (fits)
                 s.source = std::max(s.source, want.source), s.hard |= want.hard;
@@ -1574,7 +1662,7 @@ struct Gl2Backend : FastGles {
             stop_merging("the mask");
         want.kind = kind_in_part(s, merge);
         want.source = source_of(s, ready);
-        want.dither = s.dither && !s.raw_texture;
+        want.dither = !full && s.dither && !s.raw_texture;
         want.set_mask = s.set_mask;
         start(want, area, s, solid, exact, most ? most : ready ? FEW : most_of(s));
         return true;
@@ -1635,7 +1723,7 @@ struct Gl2Backend : FastGles {
             return -1;
         State want;
         want.hard = s.textured && how, want.haze = haze, want.clip = clip_of(s), want.width = width, want.still = still;
-        want.kind = kind_in_part(s, merge), want.source = source_of(s, true), want.dither = s.dither && !s.raw_texture;
+        want.kind = kind_in_part(s, merge), want.source = source_of(s, true), want.dither = !full && s.dither && !s.raw_texture;
         if (going >= 0 && alike(all_ways[size_t(going)], s, want, solid))
             return going;
         for (size_t n = all_ways.size(); n-- > 0;)
@@ -1744,8 +1832,31 @@ struct Gl2Backend : FastGles {
         }
     }
 
+    // What was found out lately. It holds as long as vram has nothing new and nothing has been drawn where nothing was (`news`), and the CLUT is where
+    // it was. That is so for all that is shown again.
+    struct Wanted {
+        uint64_t key = 0;
+        uint32_t part = 0, news = 0, owner = 0;
+        Texture t;
+    };
+    static constexpr size_t WANTED = 1024;      // a power of 2
+    std::vector<Wanted> wanted = std::vector<Wanted>(WANTED);
+
     // The texels u0..u1 x v0..v1, inclusive, have to be there.
     Texture want_texture(const GpuStyle &s, int u0, int v0, int u1, int v1)
+    {
+        if (s.depth == 2 || ((u0 | v0 | u1 | v1) & ~255))
+            return find_texture(s, u0, v0, u1, v1);
+        const uint64_t key = look_key(s);
+        const uint32_t part = uint32_t(u0) | uint32_t(v0) << 8 | uint32_t(u1) << 16 | uint32_t(v1) << 24;
+        Wanted &w = wanted[size_t(((key ^ key >> 31) * 0x9E3779B97F4A7C15ull ^ uint64_t(part) * 0xD6E8FEB86659FD93ull) >> 48) & (WANTED - 1)];
+        if (w.key != key || w.part != part || w.news != news || places[size_t(w.t.clut)].owner != w.owner) {
+            w.t = find_texture(s, u0, v0, u1, v1);
+            w.key = key, w.part = part, w.news = news, w.owner = places[size_t(w.t.clut)].owner;
+        }
+        return w.t;
+    }
+    Texture find_texture(const GpuStyle &s, int u0, int v0, int u1, int v1)
     {
         Texture t;
         t.u = Axis(s.window_mask_x, s.window_x);
@@ -1885,9 +1996,9 @@ struct Gl2Backend : FastGles {
     }
 
     // Of exact points, without a texture
-    void flat_polygon(const GpuStyle &s, const GpuVertex *v, int count, const Box &box)
+    void flat_polygon(const GpuStyle &s, const GpuVertex *v, int count, const Box &box, bool seen)
     {
-        whole_polygon(s, v, count, box, 0, false, true, false, false, [&](Vertex *into) {
+        const auto make = [&](Vertex *into) {
             Vertex m = model(s, Texture());
             m.uv[0] = m.uv[1] = 0.5f;
             if (s.glow)
@@ -1899,7 +2010,13 @@ struct Gl2Backend : FastGles {
                 m.style[3] = v[i].haze;
                 into[i] = m;
             }
-        });
+        };
+        if (!seen) {
+            noted = false;
+            keep(count, false, make);
+            return;
+        }
+        whole_polygon(s, v, count, box, 0, false, true, false, false, make);
     }
 
     static Vertex model(const GpuStyle &s, const Texture &t)
@@ -1944,17 +2061,26 @@ struct Gl2Backend : FastGles {
         return c;
     }
 
+    // The corners of a triangle and of what is left of it when it is cut, along four lines at most. Each adds one, or a few by rounding.
+    struct Few {
+        Corner at[16];
+        size_t count = 0;
+        Few() {}
+        explicit Few(const Corner c[3]) : count(3) { std::copy(c, c + 3, at); }
+        Corner *begin() { return at; }
+        Corner *end() { return at + count; }
+    };
     // What of a polygon has its u or v on one side of a line
-    static std::vector<Corner> side(const std::vector<Corner> &from, float Corner::*what, float at, bool above)
+    static Few side(const Few &from, float Corner::*what, float at, bool above)
     {
-        std::vector<Corner> to;
-        for (size_t i = 0; i < from.size(); i++) {
-            const Corner &a = from[i], &b = from[(i + 1) % from.size()];
+        Few to;
+        for (size_t i = 0; i < from.count; i++) {
+            const Corner &a = from.at[i], &b = from.at[i + 1 < from.count ? i + 1 : 0];
             const float da = above ? a.*what - at : at - a.*what, db = above ? b.*what - at : at - b.*what;
             if (da >= 0)
-                to.push_back(a);
+                to.at[to.count++] = a;
             if ((da > 0 && db < 0) || (da < 0 && db > 0))
-                to.push_back(between(a, b, what, at));
+                to.at[to.count++] = between(a, b, what, at);
         }
         return to;
     }
@@ -1977,10 +2103,10 @@ struct Gl2Backend : FastGles {
     }
 
     // Any polygon, as triangles
-    void pieces(const GpuStyle &s, const Texture &t, const std::vector<Corner> &all)
+    void pieces(const GpuStyle &s, const Texture &t, const Few &all)
     {
-        for (size_t i = 2; i < all.size(); i++) {
-            const Corner c[3] = {all[0], all[i - 1], all[i]};
+        for (size_t i = 2; i < all.count; i++) {
+            const Corner c[3] = {all.at[0], all.at[i - 1], all.at[i]};
             pieces(s, t, c);
         }
     }
@@ -1989,12 +2115,13 @@ struct Gl2Backend : FastGles {
     void pieces(const GpuStyle &s, const Texture &t, const Corner c[3])
     {
         Vertex m = model(s, t);
-        if (!s.textured) {
+        if (s.textured)
+            line_used[t.clut / 16] = submitted;
+        if (!s.textured || !(t.u.mask | t.v.mask)) {
             for (int i = 0; i < 3; i++)
                 corner(m, s, t, c[i], 0, 0);
             return;
         }
-        line_used[t.clut / 16] = submitted;
         if (texels && t.u.one() && t.v.one()) {       // the shader does the window
             m.clut[2] = uint8_t(t.u.size - 1), m.clut[3] = uint8_t(t.v.size - 1);
             m.origin[0] = uint16_t(m.origin[0] + t.u.offset), m.origin[1] = uint16_t(m.origin[1] + t.v.offset);
@@ -2024,26 +2151,32 @@ struct Gl2Backend : FastGles {
                 corner(m, s, t, c[i], moved(t.u, u0), moved(t.v, v0));
             return;
         }
-        const std::vector<Corner> whole = {c[0], c[1], c[2]};
+        const Few whole(c);
         for (int i = u0; i <= u1; i++) {
-            const std::vector<Corner> column = side(side(whole, &Corner::u, float(i * t.u.size), true), &Corner::u, float((i + 1) * t.u.size), false);
-            for (int j = v0; j <= v1 && column.size() > 2; j++) {
-                const std::vector<Corner> part = side(side(column, &Corner::v, float(j * t.v.size), true), &Corner::v, float((j + 1) * t.v.size), false);
+            const Few column = side(side(whole, &Corner::u, float(i * t.u.size), true), &Corner::u, float((i + 1) * t.u.size), false);
+            for (int j = v0; j <= v1 && column.count > 2; j++) {
+                const Few part = side(side(column, &Corner::v, float(j * t.v.size), true), &Corner::v, float((j + 1) * t.v.size), false);
                 bound(i, j);
-                for (size_t k = 2; k < part.size(); k++)
+                for (size_t k = 2; k < part.count; k++)
                     for (size_t n : {size_t(0), k - 1, k})
-                        corner(m, s, t, part[n], moved(t.u, i), moved(t.v, j));
+                        corner(m, s, t, part.at[n], moved(t.u, i), moved(t.v, j));
             }
         }
     }
 
     // u along x, or v along y, of a flat picture, see is_flat(). What is drawn texel for pixel has the texel of the PS1's pixel over all of it:
     // true, and u is right. What is stretched has over the PS1's last pixel the texel of that, and not the one after, which is something else in
-    // VRAM: false, and where that pixel begins, and its u.
+    // VRAM: false, and where that pixel begins, and its u. cut: it has to be cut off for that. A polygon of the world is flat only by chance, and most
+    // that are so are small and far: where the texture is made so much smaller that no pixel comes to that texel, it is drawn like those beside it.
+    // Squeezed, the last pixel may lie anywhere before the end, and would come to it all the same: there such a one ends half a texel earlier. With smooth
+    // edges its middle may even lie beyond the end, so that texel is not among the polygon's own. after: 1 if it is the greatest of them, -1 if the least.
     struct Last {
+        bool cut = false;
+        int after = 0;
         float from = 0, texel = 0;
     };
-    bool flat_axis(const GpuVertex v[3], int16_t GpuVertex::*place, uint8_t GpuVertex::*texel, Corner c[3], float Corner::*what, float beside, Last &last) const
+    bool flat_axis(const GpuVertex v[3], int16_t GpuVertex::*place, uint8_t GpuVertex::*texel, Corner c[3], float Corner::*what, float beside, bool world,
+                   bool squeezed, Last &last) const
     {
         const GpuVertex *a = &v[0], *b = &v[0];
         for (int i = 1; i < 3; i++) {
@@ -2055,6 +2188,12 @@ struct Gl2Backend : FastGles {
         const int size = b->*place - a->*place, steps = b->*texel - a->*texel;
         float at_a = float(a->*texel) + 0.5f, at_b = float(b->*texel) + 0.5f;
         if (std::abs(steps) != size) {
+            const bool smaller = world && std::abs(steps) * 16 > size * scale * 9;      // more than half a texel for a pixel, and what straighten() adds
+            last.cut = scale > 1 && !smaller;
+            last.after = !smaller || !squeezed ? 0 : steps > 0 ? 1 : -1;
+            for (int i = 0; i < 3 && last.after; i++)
+                if (v[i].*place == b->*place)
+                    c[i].*what -= 0.51f * float(last.after);
             last.from = float((b->*place - 1) * scale) + 0.5f - beside;
             last.texel = at_a + float(steps) * float(size - 1) / float(size) + 1.0f / 256;
             return false;
@@ -2089,9 +2228,10 @@ struct Gl2Backend : FastGles {
         const float large = float(scale);
         const Box clip = clip_of(s);
         seen = box.meets(clip) && (smooth_fbo || width != 1 || !between_pixels(x0 * large, y0 * large, x1 * large, y1 * large));
-        // It may come into the picture while that is shown again: then its corners are there already.
+        // It may come into the picture while that is shown again: then its corners are there already. Or onto a pixel: a shadow is made of many pieces, and
+        // those far away are lower than one. As loose ones, one here and one there, they would part the draws.
         constexpr int ASIDE = 20, ABOVE = 8;
-        if (!seen && (!memory.first || !memory.place || !s.textured || !readies || !kept.show || kept.show != memory.show || corners_full(FEW) || s.set_mask ||
+        if (!seen && (!memory.first || !memory.place || (s.textured && !readies) || !kept.show || kept.show != memory.show || corners_full(FEW) || s.set_mask ||
                       s.check_mask || !box.meets({clip.x0 - ASIDE, clip.y0 - ABOVE, clip.x1 + ASIDE, clip.y1 + ABOVE})))
             return {0, 0, 0, 0};
         return box;
@@ -2108,7 +2248,7 @@ struct Gl2Backend : FastGles {
             if (box.empty())
                 return;
             if (!s.textured)
-                return flat_polygon(s, v, 4, box);
+                return flat_polygon(s, v, 4, box, seen);
             if (!memory.check && remembers())       // only one that was drawn in one piece is remembered
                 return known_polygon(s, v, 4, box, seen);
             const GpuTexels shown(v, s.flat), other(v + 1, s.flat);
@@ -2144,7 +2284,7 @@ struct Gl2Backend : FastGles {
             if (box.empty())
                 return;
             if (!s.textured)
-                return flat_polygon(s, v, 3, box);
+                return flat_polygon(s, v, 3, box, seen);
             if (!memory.check && remembers())
                 return known_polygon(s, v, 3, box, seen);
         } else {
@@ -2177,11 +2317,13 @@ struct Gl2Backend : FastGles {
             (backwards(&GpuVertex::x, &GpuVertex::u) ? t.u0 : t.u1) += backwards(&GpuVertex::x, &GpuVertex::u) ? 1 : -1;
             (backwards(&GpuVertex::y, &GpuVertex::v) ? t.v0 : t.v1) += backwards(&GpuVertex::y, &GpuVertex::v) ? 1 : -1;
         }
+        GpuStyle style = s;
+        style.semi = s.semi && !(s.textured && without15(s, shown));     // as in ready_polygon()
         t.how = uint8_t(exact ? (soft ? SMOOTH : 0) | (holes && s.holes ? HOLES : 0) : sharp && s.sharp ? SHARP : 0);
         // of those that are not ready the ones without smooth texels: the shader for solid ones takes a texel as it is
-        const bool solid = hidden.on && s.textured && !s.semi && !(t.how & (SMOOTH | SHARP)) && all_drawn(s, shown);
+        const bool solid = hidden.on && s.textured && !style.semi && !(t.how & (SMOOTH | SHARP)) && all_drawn(s, shown);
         depths_of(v, 3);
-        if (!begin(s, box, t.how, better.haze ? haze_of(s, v) : 0, false, solid, exact))
+        if (!begin(style, box, t.how, better.haze ? haze_of(s, v) : 0, false, solid, exact))
             return;
         memory.drew += exact;
         Corner c[3];
@@ -2198,35 +2340,34 @@ struct Gl2Backend : FastGles {
         if (!exact && s.textured) {
             const bool flat = is_flat(v);
             Last right, bottom;
-            const bool u_right = flat && flat_axis(v, &GpuVertex::x, &GpuVertex::u, c, &Corner::u, beside_x, right);
-            const bool v_right = flat && flat_axis(v, &GpuVertex::y, &GpuVertex::v, c, &Corner::v, beside_y, bottom);
+            const bool u_right = flat && flat_axis(v, &GpuVertex::x, &GpuVertex::u, c, &Corner::u, beside_x, s.whole, width != 1, right);
+            const bool v_right = flat && flat_axis(v, &GpuVertex::y, &GpuVertex::v, c, &Corner::v, beside_y, s.whole, false, bottom);
+            t.u0 += right.after < 0, t.u1 -= right.after > 0;
             if (!u_right)
                 straighten(c, &Corner::u);
             if (!v_right)
                 straighten(c, &Corner::v);
-            if (flat && scale > 1 && !(u_right && v_right)) {
-                std::vector<Corner> parts[2] = {{c[0], c[1], c[2]}, {}};       // without the last column, and it
-                if (!u_right) {
-                    parts[1] = side(parts[0], &Corner::x, right.from, true);
-                    parts[0] = side(parts[0], &Corner::x, right.from, false);
-                    for (Corner &k : parts[1])
-                        k.u = right.texel;
-                }
-                for (const std::vector<Corner> &part : parts) {
-                    if (v_right) {
-                        pieces(s, t, part);
-                        continue;
-                    }
-                    pieces(s, t, side(part, &Corner::y, bottom.from, false));
-                    std::vector<Corner> row = side(part, &Corner::y, bottom.from, true);
+            if (right.cut || bottom.cut) {
+                const auto rows = [&](const Few &part) {        // without the last row, and it
+                    if (!bottom.cut)
+                        return pieces(style, t, part);
+                    pieces(style, t, side(part, &Corner::y, bottom.from, false));
+                    Few row = side(part, &Corner::y, bottom.from, true);
                     for (Corner &k : row)
                         k.v = bottom.texel;
-                    pieces(s, t, row);
-                }
-                return;
+                    pieces(style, t, row);
+                };
+                const Few all(c);
+                if (!right.cut)
+                    return rows(all);
+                rows(side(all, &Corner::x, right.from, false));
+                Few column = side(all, &Corner::x, right.from, true);
+                for (Corner &k : column)
+                    k.u = right.texel;
+                return rows(column);
             }
         }
-        pieces(s, t, c);
+        pieces(style, t, c);
     }
 
     void rectangle(const Vertex &m, int x0, int y0, int x1, int y1, float u0 = 0, float v0 = 0, float u1 = 0, float v1 = 0)
@@ -2465,7 +2606,7 @@ struct Gl2Backend : FastGles {
         const double worked = gpu_gles_thread_ms();
         glViewport(0, 0, window_w, window_h);
         glClearColor(0, 0, 0, 1);
-        glClear(GL_COLOR_BUFFER_BIT);
+        gles_clears(GL_COLOR_BUFFER_BIT);
         if (shown) {
             int w = 0, h = 0;
             place(d, w, h);
@@ -2477,6 +2618,8 @@ struct Gl2Backend : FastGles {
                 source[0] = source[1] = 0, source[2] = size[0] = float(d.w * enlarged.times), source[3] = size[1] = float(d.h * enlarged.times);
             } else if (d.rgb24) {
                 bind(0, movie);
+                if (!movie)             // mostly `enlarged` has them
+                    movie = texture(GL_RGBA, GL_UNSIGNED_BYTE, VRAM_W, VRAM_H, GL_LINEAR, GL_REPEAT);
                 movie_picture(d);
                 source[0] = source[1] = 0, source[2] = float(d.w), source[3] = float(d.h);
                 size[0] = VRAM_W, size[1] = VRAM_H;

@@ -8,6 +8,7 @@
     <string name="language_label">Språk</string>
     <string name="help">Hjälp</string>
     <string name="advanced">Avancerat</string>
+    <string name="back">Tillbaka</string>
 
     <string name="images_title">Skivavbilder</string>
     <string name="image_none">För att kunna spela behöver du en skivavbild av Need for Speed III till PS1: den amerikanska (SLUS-00620), europeiska (SLES-01154) eller japanska (SLPS-01593) versionen.</string>
@@ -90,6 +91,7 @@
 
     <string name="display_note">Ändringarna börjar gälla nästa gång du startar spelet.</string>
     <string name="resolution">Upplösning</string>
+    <string name="resolution_auto">Vald efter din skärm och enhet. Ju högre, desto skarpare, men det kräver en snabbare enhet.</string>
     <string name="resolution_ps1">Samma som på PS1.</string>
     <string name="resolution_times">PS1-upplösningen × %1$d. Ju högre, desto skarpare, men det kräver en snabbare enhet.</string>
     <string name="steady">Inget polygondarr</string>
@@ -190,6 +192,7 @@
     <string name="update_none">Du har den senaste versionen.</string>
     <string name="skip_hidden">Hoppa över dolda pixlar</string>
     <string name="skip_hidden_note">EXPERIMENTELLT. Det som skyms av andra föremål ritas inte. Bilden blir densamma och grafikkretsen får mindre att göra. Om bilden blir fel stänger du av det. Börjar gälla nästa gång du startar spelet.</string>
+    <string name="skip_hidden_steady">Med ”%1$s” ritas aldrig det som skyms i loppen. Reglaget påverkar då bara menyerna.</string>
     <string name="show_fps">Visa FPS</string>
     <string name="show_fps_note">Visar högst upp i bilden hur många bilder per sekund som når skärmen. Börjar gälla nästa gång du startar spelet.</string>
     <string name="debug">Felsökningsläge</string>
@@ -222,7 +225,7 @@
     <string name="help_two">Ni kan köra mot varandra på delad skärm. Välj två spelare i spelets första meny. Spelare 1 kan använda knapparna på skärmen, spelare 2 behöver en handkontroll. Har du bara en ger du den till spelare 2 under <b>Kontroller</b> → <b>Handkontroller</b>.</string>
     <string name="help_controls"><b>Pekkontroller</b> – slå på eller av knapparna på skärmen, ändra storlek och opacitet och flytta dem dit du vill ha dem. Lopp och menyer har varsin layout. Du kan också ändra dem från pausmenyn.\n<b>Handkontroller</b> – välj vem som använder vilken handkontroll.</string>
     <string name="help_controls_tv"><b>Handkontroller</b> – välj vem som använder vilken handkontroll.\n\nDu kan också spela med tv:ns fjärrkontroll: pilarna fungerar som styrkors och mittenknappen är ✕.</string>
-    <string name="help_display"><b>Upplösning</b> – högre är skarpare men långsammare.\n<b>Bildförhållande</b> – originalets 4:3, bredbild eller utsträckt.\n<b>Bildfrekvens i lopp</b> – 30, 60 eller 120 fps. Spelet går inte fortare.\n<b>Grafik</b> – OpenGL ES 2 är snabbare, OpenGL ES 3 mer exakt.\n<b>Inga introvideor</b> – så kommer du till menyn snabbare.</string>
+    <string name="help_display"><b>Upplösning</b> – högre är skarpare men långsammare.\n<b>Bildförhållande</b> – originalets 4:3, bredbild eller utsträckt.\n<b>Bildfrekvens i lopp</b> – 30, 60 eller 120 fps, eller så många som din skärm kan visa (Max). Spelet går inte fortare.\n<b>Grafik</b> – OpenGL ES 2 är snabbare, OpenGL ES 3 mer exakt.\n<b>Inga introvideor</b> – så kommer du till menyn snabbare.</string>
     <string name="help_better_title">Snyggare grafik</string>
     <string name="help_better"><b>Inget polygondarr</b> – modellerna darrar inte, texturerna vrider sig inte, och staket och träd har rena kanter.\n<b>True color</b> – mjuka färgövergångar utan ränder.\n<b>Texturfiltrering</b> – inga stora pixlar på nära håll, i menyerna eller i filmerna.\n<b>Kantutjämning</b> – inga hackiga kanter.\n<b>Slät HUD</b> – rena konturer på hastighetsmätare, tider och karta.\n<b>Mjuka skuggor och ljus</b> – inga hårda kanter på skuggor och ljussken.\n<b>Dis i fjärran</b> – vägen och kullarna tonar mjukt bort i fjärran.\n<b>CRT-filter</b> – bildlinjer och färgkanter, som på en gammal tjock-tv.\n<b>Maximal detaljnivå</b> – bilar och omgivningar långt bort ser lika bra ut som nära.\n<b>Ritavstånd</b> – se två eller fyra gånger längre fram längs banan.\n\n<b>Utseende som på PS1</b> stänger av allt det här.</string>
     <string name="help_data"><b>Skivavbilder</b> – lägg till, välj, byt namn på eller ta bort avbilder.\n<b>Sparfiler</b> – importera sparfiler från en emulator eller säkerhetskopiera dina egna.\n<b>Loggar</b> – skicka dem till utvecklaren om något krånglar.\n\nOm du avinstallerar appen försvinner även dina avbilder och sparfiler. Säkerhetskopiera sparfilerna först.</string>

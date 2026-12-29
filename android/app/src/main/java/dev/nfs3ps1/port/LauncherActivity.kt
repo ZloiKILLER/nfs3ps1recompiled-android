@@ -51,9 +51,11 @@ class LauncherActivity : ComponentActivity() {
 
     internal val touches by lazy { Device.touches(this) }
 
-    /** What the phone's screen can do, in Hz. */
+    /** What the phone's screen can do, in Hz. Some do more with fewer pixels, but the game leaves those as they are (GameActivity.askForRefresh). */
     @Suppress("DEPRECATION")            // the newer way asks for Android 11
-    internal fun fastestRefresh(): Int = windowManager.defaultDisplay.supportedModes.maxOf { Math.round(it.refreshRate) }
+    internal fun fastestRefresh(): Int = windowManager.defaultDisplay.run {
+        supportedModes.filter { it.physicalWidth == mode.physicalWidth && it.physicalHeight == mode.physicalHeight }.maxOfOrNull { Math.round(it.refreshRate) } ?: Math.round(refreshRate)
+    }
 
     /** Looked for each time the launcher comes to the front: an image may be put into the folder from outside. */
     internal var image by mutableStateOf<GameImage?>(null)
@@ -66,6 +68,9 @@ class LauncherActivity : ComponentActivity() {
     /** The image a new name is asked for. */
     internal var renaming by mutableStateOf<Image?>(null)
     internal var cards by mutableStateOf<List<Card?>>(listOf(null, null))
+        private set
+    /** A card is being read or written. */
+    internal var cardBusy by mutableStateOf(false)
         private set
     /** How the last import or export of a card went. */
     internal var cardNotice by mutableStateOf<String?>(null)
@@ -100,9 +105,12 @@ class LauncherActivity : ComponentActivity() {
     /* The one download or install that runs. */
     private var updateWorker: Thread? = null
     private var updateChecks = false
-    /* The APK that waits while the player is in Android's settings to allow the install. Kept over a new start of the launcher: Android 11 ends an
-     * application when it gives that leave. */
+    /* The player waits for what the check that runs finds. */
+    private var updateAsked = false
+    /* The APK that waits while the player is in Android's settings to allow the install, or anywhere else but here. Kept over a new start of the
+     * launcher: Android 11 ends an application when it gives that leave. */
     private var updateWaiting: File? = null
+    @Volatile private var inFront = false
 
     private val pickImage = registerForActivityResult(ActivityResultContracts.OpenDocument()) { it?.let(::bringImage) }
     /* A TV's own window for this is often an empty one; there a file manager that is installed answers this other question. */
@@ -123,13 +131,16 @@ class LauncherActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         enableEdgeToEdge()
         super.onCreate(savedInstanceState)
+        // The icon, for a task that something else has begun ("Open with", the installer): Android then puts a new launcher over the game.
+        if (intent?.action == Intent.ACTION_MAIN && covering) return finish()
         cardAsked = savedInstanceState?.getInt(CARD_ASKED) ?: 0
         updateWaiting = savedInstanceState?.getString(UPDATE_WAITING)?.let(::File)?.takeIf { it.isFile }
         hideStatusBar()
+        GamePreferences.begin(this)
         ImageImport.tidy(this)
         (getSystemService(INPUT_SERVICE) as InputManager).registerInputDeviceListener(pads, null)
-        // "Open with" in a file manager
-        if (savedInstanceState == null && intent?.action == Intent.ACTION_VIEW)
+        // "Open with" in a file manager; a start from the recent applications has the same intent once more
+        if (savedInstanceState == null && intent?.action == Intent.ACTION_VIEW && intent.flags and Intent.FLAG_ACTIVITY_LAUNCHED_FROM_HISTORY == 0)
             intent.data?.takeIf { it.scheme == "content" }?.let { withoutGame { bringImage(it) } }
         setContent { GameTheme { LauncherScreens(this) } }
         if (savedInstanceState == null) AppUpdater.clearDownloads(this)
@@ -155,14 +166,12 @@ class LauncherActivity : ComponentActivity() {
         returned++
         starting = false
         lookAround()
-        val waiting = updateWaiting
-        if (waiting != null && updateWorker == null && AppUpdater.mayInstall(this)) {
-            updateWaiting = null
-            startUpdate(100) { waiting }
-        }
+        inFront = true
+        installWaiting()
     }
 
     override fun onPause() {
+        inFront = false
         capturingSlot = -1
         handler.removeCallbacksAndMessages(null)
         super.onPause()
@@ -242,6 +251,9 @@ class LauncherActivity : ComponentActivity() {
 
     // ---- the game ----
 
+    /* Whether this launcher lies in its own task over the game or over another launcher, and not in a file manager's. */
+    private val covering get() = !isTaskRoot && intent.flags and Intent.FLAG_ACTIVITY_NEW_TASK != 0
+
     fun startGame() {
         if (starting) return
         starting = true
@@ -249,13 +261,17 @@ class LauncherActivity : ComponentActivity() {
         startWhenGone(SystemClock.uptimeMillis() + GONE_WITHIN_MS)
     }
 
-    /* Right after the game was left its process may still be ending. A game started into it would end with it. */
+    /* Right after the game was left its process may still be ending. A game started into it would end with it. If it does not end, the game was not
+     * left but waits in the background, and a second one would take its race down with it. */
     private fun startWhenGone(until: Long) {
-        if (GameProcess.running(this) && SystemClock.uptimeMillis() < until) {
+        if (!GameProcess.running(this)) {
+            startActivity(Intent(this, GameActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP))
+        } else if (SystemClock.uptimeMillis() < until) {
             handler.postDelayed({ startWhenGone(until) }, 50)
-            return
+        } else {
+            starting = false
+            if (covering) finish() else withoutGame(::startGame)
         }
-        startActivity(Intent(this, GameActivity::class.java).addFlags(Intent.FLAG_ACTIVITY_SINGLE_TOP))
     }
 
     fun editTouch(menu: Boolean) =
@@ -302,17 +318,36 @@ class LauncherActivity : ComponentActivity() {
         }
     }
 
+    /* `work` on a thread of its own: the file may lie in a cloud, and its provider takes the time it likes. `then` gets what came of it. */
+    private fun <T> withCard(work: () -> T, then: (T) -> Unit) {
+        cardBusy = true
+        Thread({
+            val got = work()
+            runOnUiThread {
+                cardBusy = false
+                then(got)
+            }
+        }, "card").start()
+    }
+
     private fun bringCard(picked: Uri) {
         val slot = cardAsked
-        val card = try {
-            contentResolver.openInputStream(picked)?.use { MemoryCard.read(atMost(it, MemoryCard.MOST)) }
-        } catch (e: Exception) {          // a provider throws what it likes
-            null
+        withCard({
+            try {
+                contentResolver.openInputStream(picked)?.use { MemoryCard.read(atMost(it, MemoryCard.MOST)) }
+            } catch (e: Exception) {          // a provider throws what it likes
+                null
+            }
+        }) { card ->
+            when {
+                card == null -> cardNotice = getString(R.string.card_wrong)
+                GameProcess.running(this) -> cardNotice = getString(R.string.game_first)        // started meanwhile
+                else -> takeCard(slot, card)
+            }
         }
-        if (card == null) {
-            cardNotice = getString(R.string.card_wrong)
-            return
-        }
+    }
+
+    private fun takeCard(slot: Int, card: ByteArray) {
         val write = {
             cardNotice = try {
                 val part = File(cardFile(slot).path + ".part")
@@ -332,13 +367,16 @@ class LauncherActivity : ComponentActivity() {
     }
 
     private fun copyCardTo(place: Uri) {
-        cardNotice = try {
-            val card = cardFile(cardAsked).readBytes()
-            (contentResolver.openOutputStream(place, "wt") ?: throw IOException()).use { it.write(card) }
-            getString(R.string.card_exported, cardAsked + 1)
-        } catch (e: Exception) {
-            getString(R.string.went_wrong, e.message ?: "")
-        }
+        val slot = cardAsked
+        withCard({
+            try {
+                val card = cardFile(slot).readBytes()
+                (contentResolver.openOutputStream(place, "wt") ?: throw IOException()).use { it.write(card) }
+                getString(R.string.card_exported, slot + 1)
+            } catch (e: Exception) {
+                getString(R.string.went_wrong, e.message ?: "")
+            }
+        }) { cardNotice = it }
     }
 
     /* One byte more than that is enough to see that the file is no card. */
@@ -425,11 +463,15 @@ class LauncherActivity : ComponentActivity() {
 
     // ---- updates ----
 
-    /** Asks GitHub for a newer version. `asked` by the player: what it found is said, and a version skipped before is offered again. */
+    /** Asks GitHub for a newer version. `asked` by the player: what it found is said, and a version skipped before is offered again. That goes for
+     *  a check too that is already under way: without a network it can hang for long. */
     internal fun checkForUpdate(asked: Boolean) {
+        if (asked) {
+            updateAsked = true
+            updateNotice = getString(R.string.update_checking)
+        }
         if (updateChecks) return
         updateChecks = true
-        if (asked) updateNotice = getString(R.string.update_checking)
         Thread({
             var release: AppUpdater.Release? = null
             var failure: Exception? = null
@@ -441,13 +483,15 @@ class LauncherActivity : ComponentActivity() {
             }
             runOnUiThread {
                 updateChecks = false
-                if (asked) updateNotice = when {
+                val said = updateAsked
+                updateAsked = false
+                if (said) updateNotice = when {
                     failure != null -> getString(R.string.update_check_failed, reason(failure))
                     release == null -> getString(R.string.update_none)
                     else -> null            // it is offered right there
                 }
                 if (failure != null) return@runOnUiThread
-                if (asked) GamePreferences.get(this).edit().remove(GamePreferences.UPDATE_SKIPPED).commit()
+                if (said) GamePreferences.get(this).edit().remove(GamePreferences.UPDATE_SKIPPED).commit()
                 offer(release)
             }
         }, "update check").start()
@@ -483,6 +527,14 @@ class LauncherActivity : ComponentActivity() {
         }
     }
 
+    private fun installWaiting() {
+        val waiting = updateWaiting
+        if (waiting != null && updateWorker == null && AppUpdater.mayInstall(this)) {
+            updateWaiting = null
+            startUpdate(100) { waiting }
+        }
+    }
+
     /* Checks the APK that `source` gives and hands it to Android's installer, if Android allows it already. All of it on a thread of its own: the
      * installer takes a copy of the whole file. */
     private fun startUpdate(percent: Int, source: (Thread) -> File) {
@@ -494,8 +546,15 @@ class LauncherActivity : ComponentActivity() {
                 val apk = source(running)
                 AppUpdater.verify(this, apk)
                 if (running.isInterrupted) return@Thread
-                if (AppUpdater.mayInstall(this)) AppUpdater.install(this, apk)
-                else next = { askToInstall(apk) }
+                when {
+                    !AppUpdater.mayInstall(this) -> next = { askToInstall(apk) }
+                    inFront -> AppUpdater.install(this, apk)
+                    // From Android 10 on the installer's window does not come up over other applications, and nobody is told: it waits for onResume.
+                    else -> next = {
+                        updateWaiting = apk
+                        if (inFront) installWaiting()
+                    }
+                }
             } catch (e: Exception) {
                 if (running.isInterrupted) return@Thread
                 Log.w("LauncherActivity", "The update failed", e)

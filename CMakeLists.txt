@@ -14,6 +14,11 @@ add_compile_options(-Wall -Wno-unused-label -Wno-unused-but-set-variable -Wno-se
 if(NOT ANDROID AND NOT PSX_FAST)
     add_compile_definitions(PSX_STRICT)
 endif()
+# Within a library its own functions and variables are reached directly, not by a table for the case that another library has them too. Not hidden: the
+# log of a crash takes the functions' names from there (journal.cpp).
+if(ANDROID)
+    add_compile_options(-fvisibility=protected)
+endif()
 include_directories(runtime third_party/libchdr/deps/miniz-3.1.2)
 
 # the game's code, made by tools/recomp/gen.py

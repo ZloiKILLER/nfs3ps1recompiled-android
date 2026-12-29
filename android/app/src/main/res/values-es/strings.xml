@@ -8,6 +8,7 @@
     <string name="language_label">Idioma</string>
     <string name="help">Ayuda</string>
     <string name="advanced">Avanzado</string>
+    <string name="back">Atrás</string>
 
     <string name="images_title">Imágenes de disco</string>
     <string name="image_none">Para jugar, añade una imagen de disco de Need for Speed III de PS1. Vale la estadounidense (SLUS-00620), la europea (SLES-01154) o la japonesa (SLPS-01593).</string>
@@ -90,6 +91,7 @@
 
     <string name="display_note">Los cambios se aplican la próxima vez que abras el juego.</string>
     <string name="resolution">Resolución</string>
+    <string name="resolution_auto">Elegida según tu pantalla y tu dispositivo. Cuanto más alta, más nítido se ve, pero hace falta un dispositivo más potente.</string>
     <string name="resolution_ps1">La misma que en PS1.</string>
     <string name="resolution_times">Resolución de PS1 × %1$d. Cuanto más alta, más nítido se ve, pero hace falta un dispositivo más potente.</string>
     <string name="steady">Sin temblor de polígonos</string>
@@ -190,6 +192,7 @@
     <string name="update_none">Tienes la última versión.</string>
     <string name="skip_hidden">No dibujar lo que no se ve</string>
     <string name="skip_hidden_note">EXPERIMENTAL. Lo que queda tapado por otros objetos no se dibuja. La imagen es la misma y el chip gráfico trabaja menos. Si la imagen se ve mal, desactívalo. Se aplica la próxima vez que abras el juego.</string>
+    <string name="skip_hidden_steady">Con «%1$s», en las carreras nunca se dibuja lo que queda tapado. Entonces esta opción solo afecta a los menús.</string>
     <string name="show_fps">Mostrar FPS</string>
     <string name="show_fps_note">Muestra arriba de la imagen cuántos fotogramas por segundo llegan a la pantalla. Se aplica la próxima vez que abras el juego.</string>
     <string name="debug">Modo de depuración</string>
@@ -222,7 +225,7 @@
     <string name="help_two">Podéis competir a pantalla partida. Elige dos jugadores en el primer menú del juego. El jugador 1 puede usar los botones en pantalla y el jugador 2 necesita un mando. Si solo tienes uno, asígnaselo al jugador 2 en <b>Controles</b> → <b>Mandos</b>.</string>
     <string name="help_controls"><b>Controles táctiles</b> – activa o quita los botones en pantalla, cambia su tamaño y opacidad y colócalos donde quieras. La carrera y los menús tienen cada uno su distribución. También puedes cambiarlos desde el menú de pausa.\n<b>Mandos</b> – elige qué mando usa cada jugador.</string>
     <string name="help_controls_tv"><b>Mandos</b> – elige qué mando usa cada jugador.\n\nTambién puedes jugar con el mando a distancia de la tele: las flechas hacen de cruceta y el botón central es ✕.</string>
-    <string name="help_display"><b>Resolución</b> – cuanto más alta, más nítido y más lento.\n<b>Relación de aspecto</b> – 4:3 como el original, panorámica o estirada.\n<b>FPS en carrera</b> – 30, 60 o 120. El juego va a la misma velocidad.\n<b>Gráficos</b> – OpenGL ES 2 es más rápido y OpenGL ES 3, más preciso.\n<b>Sin vídeos de introducción</b> – para llegar antes al menú.</string>
+    <string name="help_display"><b>Resolución</b> – cuanto más alta, más nítido y más lento.\n<b>Relación de aspecto</b> – 4:3 como el original, panorámica o estirada.\n<b>FPS en carrera</b> – 30, 60, 120 o todo lo que dé tu pantalla (Max). El juego va a la misma velocidad.\n<b>Gráficos</b> – OpenGL ES 2 es más rápido y OpenGL ES 3, más preciso.\n<b>Sin vídeos de introducción</b> – para llegar antes al menú.</string>
     <string name="help_better_title">Mejores gráficos</string>
     <string name="help_better"><b>Sin temblor de polígonos</b> – los modelos no tiemblan, las texturas no se deforman y las vallas y los árboles tienen bordes limpios.\n<b>Color real</b> – degradados suaves, sin franjas.\n<b>Filtrado de texturas</b> – adiós a los píxeles gordos de cerca, en los menús y en los vídeos.\n<b>Antialiasing</b> – bordes sin dientes de sierra.\n<b>HUD suavizado</b> – contornos limpios en el velocímetro, los tiempos y el mapa.\n<b>Sombras y luces suaves</b> – sombras y halos de luz sin bordes duros.\n<b>Bruma a lo lejos</b> – la carretera y las colinas se difuminan a lo lejos.\n<b>Filtro CRT</b> – líneas y bordes de color, como en una tele de tubo.\n<b>Máximo detalle</b> – los coches y el paisaje lejanos se ven tan bien como los cercanos.\n<b>Distancia de dibujado</b> – ves el circuito dos o cuatro veces más lejos.\n\n<b>Aspecto original de PS1</b> desactiva todo esto.</string>
     <string name="help_data"><b>Imágenes de disco</b> – añade, elige, renombra o elimina imágenes.\n<b>Partidas guardadas</b> – trae tus partidas de un emulador o haz una copia de las tuyas.\n<b>Registros</b> – envíaselos al desarrollador si algo falla.\n\nSi desinstalas la app, también se borran las imágenes y las partidas. Haz antes una copia de las partidas.</string>

@@ -8,6 +8,7 @@
     <string name="language_label">Nyelv</string>
     <string name="help">Súgó</string>
     <string name="advanced">Haladó</string>
+    <string name="back">Vissza</string>
 
     <string name="images_title">Lemezképek</string>
     <string name="image_none">A játékhoz adj hozzá egy PS1-es Need for Speed III lemezképet: amerikai (SLUS-00620), európai (SLES-01154) vagy japán (SLPS-01593) változatot.</string>
@@ -90,6 +91,7 @@
 
     <string name="display_note">A módosítások a játék következő indításakor lépnek életbe.</string>
     <string name="resolution">Felbontás</string>
+    <string name="resolution_auto">A kijelződhöz és az eszközödhöz igazítva. Minél nagyobb, annál élesebb a kép, de erősebb eszköz kell hozzá.</string>
     <string name="resolution_ps1">Ugyanaz, mint a PS1-en.</string>
     <string name="resolution_times">PS1-felbontás × %1$d. Minél nagyobb, annál élesebb a kép, de erősebb eszköz kell hozzá.</string>
     <string name="steady">Remegésmentes poligonok</string>
@@ -190,6 +192,7 @@
     <string name="update_none">A legújabb verziót használod.</string>
     <string name="skip_hidden">Takart képpontok kihagyása</string>
     <string name="skip_hidden_note">KÍSÉRLETI. Amit más tárgyak eltakarnak, azt a játék nem rajzolja ki. A kép ugyanaz marad, a grafikus chipnek pedig kevesebb a dolga. Ha hibás a kép, kapcsold ki. A játék következő indításakor lép életbe.</string>
+    <string name="skip_hidden_steady">A(z) „%1$s” mellett a versenyben a játék sosem rajzolja ki a takart részeket. Ez a kapcsoló ilyenkor csak a menükre hat.</string>
     <string name="show_fps">FPS kijelzése</string>
     <string name="show_fps_note">A kép tetején mutatja, hány képkocka jelenik meg másodpercenként. A játék következő indításakor lép életbe.</string>
     <string name="debug">Hibakereső mód</string>
@@ -222,7 +225,7 @@
     <string name="help_two">Osztott képernyőn ketten is versenyezhettek. A játék első menüjében válaszd a kétjátékos módot. Az 1. játékos használhatja a képernyőgombokat, a 2. játékosnak kontroller kell. Ha csak egy van, rendeld a 2. játékoshoz itt: <b>Irányítás</b> → <b>Kontrollerek</b>.</string>
     <string name="help_controls"><b>Érintős irányítás</b> – a képernyőgombok be- és kikapcsolása, méretük és átlátszatlanságuk állítása, áthelyezésük tetszés szerint. A versenyeknek és a menüknek külön elrendezése van. A szünetmenüből is módosíthatod őket.\n<b>Kontrollerek</b> – válaszd ki, melyik játékos melyik kontrollert használja.</string>
     <string name="help_controls_tv"><b>Kontrollerek</b> – válaszd ki, melyik játékos melyik kontrollert használja.\n\nA tévé távirányítójával is játszhatsz: a nyilak helyettesítik a D-padet, a középső gomb pedig a ✕.</string>
-    <string name="help_display"><b>Felbontás</b> – minél nagyobb, annál élesebb, de annál lassabb.\n<b>Képarány</b> – az eredeti 4:3, szélesvásznú vagy nyújtott.\n<b>Képkockaszám versenyben</b> – 30, 60 vagy 120 fps. A játék sebessége nem változik.\n<b>Grafika</b> – az OpenGL ES 2 gyorsabb, az OpenGL ES 3 pontosabb.\n<b>Intróvideók kihagyása</b> – így hamarabb a menübe jutsz.</string>
+    <string name="help_display"><b>Felbontás</b> – minél nagyobb, annál élesebb, de annál lassabb.\n<b>Képarány</b> – az eredeti 4:3, szélesvásznú vagy nyújtott.\n<b>Képkockaszám versenyben</b> – 30, 60 vagy 120 fps, vagy amennyit a kijelződ tud (Max). A játék sebessége nem változik.\n<b>Grafika</b> – az OpenGL ES 2 gyorsabb, az OpenGL ES 3 pontosabb.\n<b>Intróvideók kihagyása</b> – így hamarabb a menübe jutsz.</string>
     <string name="help_better_title">Szebb grafika</string>
     <string name="help_better"><b>Remegésmentes poligonok</b> – nem remegnek a modellek, nem torzulnak a textúrák, és sima a kerítések és a fák széle.\n<b>24 bites színek</b> – sima átmenetek, színsávok nélkül.\n<b>Textúraszűrés</b> – nincsenek nagy kockák közelről, a menükben és a videókban sem.\n<b>Élsimítás</b> – nincsenek recés szélek.\n<b>Sima HUD</b> – sima körvonalú sebességmérő, időmérők és térkép.\n<b>Lágy árnyékok és fények</b> – éles szélek nélküli árnyékok és fények.\n<b>Pára a távolban</b> – az út és a dombok lágyan elhalványulnak a távolban.\n<b>CRT-szűrő</b> – képsorok és színes szegélyek, mint egy régi tévén.\n<b>Maximális részletesség</b> – a távoli autók és a táj ugyanolyan szépek, mint a közeliek.\n<b>Látótávolság</b> – kétszer vagy négyszer messzebb látod a pályát.\n\nAz <b>Olyan, mint a PS1-en</b> gomb mindezt kikapcsolja.</string>
     <string name="help_data"><b>Lemezképek</b> – lemezképek hozzáadása, kiválasztása, átnevezése vagy törlése.\n<b>Mentések</b> – mentések importálása emulátorból, vagy a sajátjaid biztonsági mentése.\n<b>Naplók</b> – küldd el őket a fejlesztőnek, ha valami elromlik.\n\nHa törlöd az alkalmazást, a lemezképek és a mentések is törlődnek. Előtte mentsd ki a mentéseidet.</string>

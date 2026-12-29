@@ -22,6 +22,8 @@ struct GpuTimes {
     unsigned runs = 0;                          // draws that were parted for that
     unsigned alone = 0, went_on = 0;            // polygons given one by one, and those of them that went the way of an earlier one
     unsigned looked = 0, found = 0;             // how often a texture was asked for, and how often it had been found out before
+    unsigned emptied = 0;                       // how often the smooth textures that are made ready had to be made anew, for want of room
+    int filled = 0;                             // how much of that room they take, of 1000
 };
 inline GpuTimes gpu_gles_times;
 // Called before the chip gets any draws of a picture: whoever has put off handing over the one before has to do it then. Later some drivers would

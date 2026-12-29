@@ -94,12 +94,16 @@ final class GameImage
         return new Check(answer[0].equals("0"), answer[1], answer[2], answer[3].equals("1"));
     }
 
-    /** Which edition the image to play is, "" if there is none. Quick enough for the start of the game: it reads two files of the disc. */
+    /** Which edition the image to play is, "" if there is none. Quick enough for the UI's thread: the game itself looks whether the rest is right. */
     static String serial(Context context)
     {
         GameImage image = find(context);
-        return image.file == null ? "" : check(image.file, null).serial;
+        if (image.file == null)
+            return "";
+        System.loadLibrary("image");
+        return nativeSerial(image.file.getPath().getBytes(StandardCharsets.UTF_8));
     }
 
+    private static native String nativeSerial(byte[] path);
     private static native String[] nativeCheck(byte[] path, String[] texts);
 }

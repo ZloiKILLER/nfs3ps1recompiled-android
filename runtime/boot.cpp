@@ -25,9 +25,10 @@ void port_run(Disc *disc)
 {
     std::string program;
     std::string serial, why;
-    if (disc_edition(disc, serial, why) != Edition::RIGHT)
+    u32 lba, length;
+    if (disc_edition(disc, serial, why, &program) != Edition::RIGHT)
         host_stop(why.c_str());
-    if (!disc_read_file(disc, EDITION_PROGRAM, program))
+    if (!disc_find(disc, EDITION_PROGRAM, lba, length))
         psx_fatal(nullptr, "%s is not the edition this library is made of", serial.c_str());
     u32 entry = word(program, 0x10), to = word(program, 0x18), size = word(program, 0x1C);
     if (size > program.size() - 0x800 || (to & 0x1FFFFF) + size > RAM_SIZE)

@@ -294,7 +294,7 @@ struct Disc {
     std::vector<Hunk> cache;
     uint64_t clock = 0;
     std::map<std::string, Entry> files;
-    int folders = 0;
+    uint64_t folders = 0;               // the bytes of all of them
     std::unique_ptr<Ahead> ahead;
 
     ~Disc() {
@@ -385,8 +385,8 @@ struct Disc {
 
     bool walk(uint32_t lba, uint32_t size, const std::string &prefix, int depth) {
         std::string dir;
-        // ISO 9660 allows eight levels; more, or a huge directory, is a broken or looping tree
-        if (depth > 8 || ++folders > 1000 || size > 1u << 20 || !extent(lba, size, dir)) return false;
+        // ISO 9660 allows eight levels; more, or more than 2 MB of directories (many may be one and the same), is a broken or looping tree
+        if (depth > 8 || (folders += size) > 2u << 20 || !extent(lba, size, dir)) return false;
         const uint8_t *d = (const uint8_t *)dir.data();
         for (size_t p = 0; p < dir.size();) {
             size_t n = d[p];

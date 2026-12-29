@@ -92,6 +92,7 @@ private:
         uint8_t *at = nullptr;
         size_t size = 0, room = 0;
         bool shows = false;                 // it ends with a picture
+        bool whole = false;                 // some of it is GpuStyle::whole
         Picture picture;
         Scene scene;                        // of one that is kept
         GpuDisplay display = {};            // where the last picture in it is
@@ -146,7 +147,7 @@ private:
     const Tape *of_ = nullptr;              // that tape
     uint32_t shows_ = 0;                    // so many were shown for the first time
     int polygons_ = 0;
-    unsigned again_ = 0;                    // so many pictures were shown again
+    unsigned again_ = 0;                    // so many pictures of this race were shown again
     bool mistaken_ = false;                 // something was not as it was remembered: from then on nothing is
     double idle_ = 0, drawn_ = 0;           // since the last picture
 };

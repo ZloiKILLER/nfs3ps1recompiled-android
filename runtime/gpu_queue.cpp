@@ -10,9 +10,9 @@
 
 namespace {
 constexpr size_t MOST = 4 << 20;            // a tape this long is handed over before its picture is complete: menus that load a lot
-// Of so many pictures that are shown again one is made both ways and compared, and of ten times as many one is made anew, to know what the memory
-// is good for.
-constexpr unsigned ROUND = 29;
+// Of so many pictures that are shown again one is made both ways and compared. It takes several times as long as the others, so once so many of a race have
+// agreed it is only every fourth of these. For the debug mode one is made anew in ten times as many, to know what the memory is good for.
+constexpr unsigned ROUND = 29, PROVED = 100;
 constexpr size_t whole(size_t bytes) { return (bytes + 3) & ~size_t(3); }
 
 struct Area { int x, y, w, h; };
@@ -88,6 +88,7 @@ void GpuQueue::style(const GpuStyle &s)
         return;
     memcpy(&last_, &s, sizeof s);           // with what lies between its fields, or the comparison would never agree
     styled_ = true;
+    mine_->whole |= s.whole;
     put(STYLE, last_);
 }
 
@@ -220,7 +221,7 @@ void GpuQueue::hand(const Picture *p)
     rests_ = false;
     lock.unlock();
     turn_.notify_all();
-    mine_->size = 0;
+    mine_->size = 0, mine_->whole = false;
     styled_ = false;
 }
 
@@ -273,8 +274,11 @@ bool GpuQueue::next_picture(When time, std::unique_lock<std::mutex> &lock)
     if (first)
         turn_.notify_all();
     if (!first) {
-        const unsigned turn = ++again_ % ROUND;
-        p.way = mistaken_ || (turn == ROUND / 2 && again_ / ROUND % 10 == 0) ? Picture::ANEW : turn == 0 ? Picture::CHECKED : Picture::REMEMBERED;
+        const unsigned turn = ++again_ % ROUND, round = again_ / ROUND;
+        p.way = mistaken_ || (measures && turn == ROUND / 2 && round % 10 == 0) ? Picture::ANEW
+            : turn == 0 && (round <= PROVED || round % 4 == 0) ? Picture::CHECKED : Picture::REMEMBERED;
+    } else if (kept_->scene.anew) {
+        again_ = 0;
     }
     real_.memory = GpuMemory();
     const auto from = std::chrono::steady_clock::now();
@@ -287,7 +291,7 @@ bool GpuQueue::next_picture(When time, std::unique_lock<std::mutex> &lock)
     idle_ = drawn_ = 0;
     if (calls_.show)
         calls_.show(p);
-    if (p.way == Picture::CHECKED && measures && of_ == kept_ && again_ / ROUND % 8 == 0) {
+    if (p.way == Picture::CHECKED && measures && (of_ == kept_ || kept_->whole) && again_ / ROUND % 8 == 0) {
         Nothing nothing;
         const auto start = std::chrono::steady_clock::now();
         nothing.able = real_.quick();
@@ -433,8 +437,9 @@ void GpuQueue::shorten(const Tape &tape)
 void GpuQueue::repeat(const Tape &tape, bool first, const Between::Shown *shown, Picture::Way way)
 {
     GpuBackend &real = *to_;
-    // The first time all is found out, and remembered for the next.
-    const bool anew = first || of_ != &tape, keeps = tape.picture.kept && !mistaken_ && (anew || way != Picture::ANEW);
+    // The first time all is found out, and remembered for the next. Not of polygons that are drawn from whole pixels: with each pixel that a corner moves
+    // the texture lies otherwise on them, so every other one would have new corners, and a draw would be parted at each of those.
+    const bool anew = first || of_ != &tape, keeps = tape.picture.kept && !tape.whole && !mistaken_ && (anew || way != Picture::ANEW);
     if (anew)
         of_ = keeps ? &tape : nullptr;
     real.memory.check = way == Picture::CHECKED;

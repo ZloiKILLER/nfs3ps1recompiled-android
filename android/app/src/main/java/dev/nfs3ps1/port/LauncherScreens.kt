@@ -407,7 +407,8 @@ private fun RenameDialog(a: LauncherActivity, image: LauncherActivity.Image) {
         text = {
             OutlinedTextField(
                 value = field,
-                onValueChange = { if (it.text.length <= TITLE_MOST) field = it },
+                // a file's name may be longer than that: then the cursor still moves in it, and letters can go
+                onValueChange = { if (it.text.length <= maxOf(TITLE_MOST, field.text.length)) field = it },
                 singleLine = true,
                 keyboardOptions = KeyboardOptions(capitalization = KeyboardCapitalization.Sentences, imeAction = ImeAction.Done),
                 keyboardActions = KeyboardActions(onDone = { confirm() }),
@@ -435,8 +436,8 @@ private fun CardsScreen(a: LauncherActivity, onBack: () -> Unit) {
                     color = GameColors.Silver,
                 )
                 Row(horizontalArrangement = Arrangement.spacedBy(12.dp)) {
-                    MenuButton(stringResource(R.string.import_saves), { a.askForCard(slot) }, Modifier.weight(1f))
-                    MenuButton(stringResource(R.string.export_saves), { a.exportCard(slot) }, Modifier.weight(1f), enabled = card != null)
+                    MenuButton(stringResource(R.string.import_saves), { a.askForCard(slot) }, Modifier.weight(1f), enabled = !a.cardBusy)
+                    MenuButton(stringResource(R.string.export_saves), { a.exportCard(slot) }, Modifier.weight(1f), enabled = card != null && !a.cardBusy)
                 }
             }
             a.cardNotice?.let { Hint(it, color = GameColors.Gold) }
@@ -544,6 +545,7 @@ private fun GamepadsScreen(a: LauncherActivity, onBack: () -> Unit) {
 private fun DisplayScreen(a: LauncherActivity, onBack: () -> Unit) {
     val preferences = remember { GamePreferences.get(a) }
     var scale by remember { mutableIntStateOf(GamePreferences.scale(preferences)) }
+    val suits = remember { Device.scale(a) }
     var steady by remember { mutableStateOf(preferences.getBoolean(GamePreferences.STEADY, false)) }
     var fullColour by remember { mutableStateOf(preferences.getBoolean(GamePreferences.FULL_COLOUR, true)) }
     var softTextures by remember { mutableStateOf(preferences.getBoolean(GamePreferences.SOFT_TEXTURES, true)) }
@@ -566,16 +568,21 @@ private fun DisplayScreen(a: LauncherActivity, onBack: () -> Unit) {
             Label(stringResource(R.string.resolution))
             BoxWithConstraints(Modifier.fillMaxWidth()) {
                 val inRow = if (maxWidth < NARROW) 3 else GamePreferences.MAX_SCALE
+                val automatic = stringResource(R.string.gamepad_auto_now, "${240 * GamePreferences.scale(GamePreferences.SCALE_AUTO, format, suits)}p")
                 Column(verticalArrangement = Arrangement.spacedBy(6.dp)) {
-                    (1..GamePreferences.MAX_SCALE).chunked(inRow).forEach { row ->
-                        SegmentedChoice(row.map { "${240 * it}p" }, row.indexOf(scale), { index ->
+                    (listOf(listOf(GamePreferences.SCALE_AUTO)) + (1..GamePreferences.MAX_SCALE).chunked(inRow)).forEach { row ->
+                        SegmentedChoice(row.map { if (it == GamePreferences.SCALE_AUTO) automatic else "${240 * it}p" }, row.indexOf(scale), { index ->
                             scale = row[index]
                             preferences.edit().putInt(GamePreferences.SCALE, scale).commit()
                         })
                     }
                 }
             }
-            Hint(if (scale == 1) stringResource(R.string.resolution_ps1) else stringResource(R.string.resolution_times, scale))
+            Hint(when {
+                scale == GamePreferences.SCALE_AUTO -> stringResource(R.string.resolution_auto)
+                scale == 1 -> stringResource(R.string.resolution_ps1)
+                else -> stringResource(R.string.resolution_times, scale)
+            })
         }
         Panel {
             SwitchRow(
@@ -730,7 +737,7 @@ private fun DisplayScreen(a: LauncherActivity, onBack: () -> Unit) {
                     skipHidden = it
                     preferences.edit().putBoolean(GamePreferences.SKIP_HIDDEN, it).commit()
                 },
-                stringResource(R.string.skip_hidden_note),
+                if (steady) stringResource(R.string.skip_hidden_steady, stringResource(R.string.steady)) else stringResource(R.string.skip_hidden_note),
             )
         }
         Panel {

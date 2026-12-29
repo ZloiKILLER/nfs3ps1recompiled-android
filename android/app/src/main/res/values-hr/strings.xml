@@ -8,6 +8,7 @@
     <string name="language_label">Jezik</string>
     <string name="help">Pomoć</string>
     <string name="advanced">Napredno</string>
+    <string name="back">Natrag</string>
 
     <string name="images_title">Slike diska</string>
     <string name="image_none">Za igranje dodaj sliku diska igre Need for Speed III za PS1: američku (SLUS-00620), europsku (SLES-01154) ili japansku (SLPS-01593).</string>
@@ -90,6 +91,7 @@
 
     <string name="display_note">Promjene vrijede od sljedećeg pokretanja igre.</string>
     <string name="resolution">Rezolucija</string>
+    <string name="resolution_auto">Odabrana prema tvom zaslonu i uređaju. Što je veća, slika je oštrija, ali treba jači uređaj.</string>
     <string name="resolution_ps1">Ista kao na PS1.</string>
     <string name="resolution_times">Rezolucija s PS1 × %1$d. Što je veća, slika je oštrija, ali treba jači uređaj.</string>
     <string name="steady">Bez podrhtavanja modela</string>
@@ -190,6 +192,7 @@
     <string name="update_none">Imaš najnoviju verziju.</string>
     <string name="skip_hidden">Preskoči skrivene piksele</string>
     <string name="skip_hidden_note">EKSPERIMENTALNO. Ono što zaklanjaju drugi objekti ne crta se. Slika ostaje ista, a grafički čip ima manje posla. Ako se slika kvari, isključi ovo. Vrijedi od sljedećeg pokretanja igre.</string>
+    <string name="skip_hidden_steady">Uz „%1$s” se u utrkama nikad ne crta ono što je zaklonjeno. Ova opcija tada utječe samo na izbornike.</string>
     <string name="show_fps">Prikaži FPS</string>
     <string name="show_fps_note">Na vrhu slike pokazuje koliko se sličica u sekundi prikazuje na zaslonu. Vrijedi od sljedećeg pokretanja igre.</string>
     <string name="debug">Debug način rada</string>
@@ -222,7 +225,7 @@
     <string name="help_two">Možete se utrkivati na podijeljenom zaslonu. U prvom izborniku igre odaberi dva igrača. Prvi igrač može koristiti gumbe na zaslonu, a drugom treba kontroler. Ako imate samo jedan, dodijeli ga drugom igraču u <b>Upravljanje</b> → <b>Kontroleri</b>.</string>
     <string name="help_controls"><b>Upravljanje dodirom</b> – uključi ili isključi gumbe na zaslonu, promijeni im veličinu i neprozirnost i razmjesti ih po želji. Utrke i izbornici imaju zasebne rasporede. Isto možeš i iz izbornika pauze.\n<b>Kontroleri</b> – odaberi tko igra na kojem kontroleru.</string>
     <string name="help_controls_tv"><b>Kontroleri</b> – odaberi tko igra na kojem kontroleru.\n\nMožeš igrati i daljinskim od televizora: strelice rade kao križić za smjer, a srednja tipka kao ✕.</string>
-    <string name="help_display"><b>Rezolucija</b> – veća je oštrija, ali sporija.\n<b>Omjer slike</b> – izvornih 4:3, široki zaslon ili rastegnuto.\n<b>FPS u utrkama</b> – 30, 60 ili 120. Brzina igre ostaje ista.\n<b>Grafika</b> – OpenGL ES 2 je brži, OpenGL ES 3 precizniji.\n<b>Bez uvodnih videa</b> – da brže dođeš do izbornika.</string>
+    <string name="help_display"><b>Rezolucija</b> – veća je oštrija, ali sporija.\n<b>Omjer slike</b> – izvornih 4:3, široki zaslon ili rastegnuto.\n<b>FPS u utrkama</b> – 30, 60, 120 ili koliko god tvoj zaslon može prikazati (Max). Brzina igre ostaje ista.\n<b>Grafika</b> – OpenGL ES 2 je brži, OpenGL ES 3 precizniji.\n<b>Bez uvodnih videa</b> – da brže dođeš do izbornika.</string>
     <string name="help_better_title">Ljepša grafika</string>
     <string name="help_better"><b>Bez podrhtavanja modela</b> – modeli se ne tresu, teksture se ne krive, a ograde i drveće imaju glatke rubove.\n<b>True Color</b> – glatko sjenčanje bez pruga.\n<b>Filtriranje tekstura</b> – nema kockica izbliza, u izbornicima ni u videima.\n<b>Zaglađivanje rubova</b> – nema nazubljenih rubova.\n<b>Glatki HUD</b> – glatki obrisi brzinomjera, vremena i karte.\n<b>Meke sjene i svjetla</b> – sjene i sjaj svjetala bez oštrih rubova.\n<b>Izmaglica u daljini</b> – cesta i brda blago se gube u daljini.\n<b>CRT filtar</b> – linije i obojeni rubovi, kao na starom televizoru.\n<b>Maksimalni detalji</b> – udaljeni auti i okoliš izgledaju jednako dobro kao bliski.\n<b>Udaljenost iscrtavanja</b> – stazu vidiš dva ili četiri puta dalje.\n\n<b>Izgled kao na PS1</b> sve to isključuje.</string>
     <string name="help_data"><b>Slike diska</b> – dodavanje, odabir, preimenovanje i brisanje.\n<b>Spremljene igre</b> – uvoz iz emulatora ili sigurnosna kopija tvojih.\n<b>Logovi</b> – pošalji ih programeru ako nešto ne radi.\n\nDeinstaliraš li aplikaciju, brišu se i slike i spremljene igre. Prije toga napravi kopiju.</string>

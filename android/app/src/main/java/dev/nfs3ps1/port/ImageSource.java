@@ -1,11 +1,16 @@
 package dev.nfs3ps1.port;
 
+import android.os.Build;
+
 import java.io.BufferedInputStream;
 import java.io.FilterInputStream;
 import java.io.IOException;
 import java.io.InputStream;
+import java.io.PushbackInputStream;
+import java.nio.charset.StandardCharsets;
 import java.util.Locale;
 import java.util.zip.ZipEntry;
+import java.util.zip.ZipException;
 import java.util.zip.ZipInputStream;
 
 /** A file the player has picked as the disc image: the image itself, or a ZIP with it. What the image is, is for GameImage.check. */
@@ -58,7 +63,7 @@ final class ImageSource implements AutoCloseable
         for (int got; count < head.length && (got = picked.read(head, count, head.length - count)) > 0; )
             count += got;
         picked.reset();
-        String start = new String(head, 0, count, java.nio.charset.StandardCharsets.ISO_8859_1);
+        String start = new String(head, 0, count, StandardCharsets.ISO_8859_1);
         if (start.equals("Rar!") || start.equals("7z\u00BC\u00AF"))
             throw new Refused(Refusal.ARCHIVE);
         if (!start.equals("PK\3\4"))
@@ -66,7 +71,9 @@ final class ImageSource implements AutoCloseable
             String kind = kind(name);
             return new ImageSource(picked, kind.isEmpty() ? "bin" : kind, picked);
         }
-        ZipInputStream zip = new ZipInputStream(picked);
+        // Archivers write names in old code pages too (Cyrillic, Japanese), and taken for UTF-8 one such name ends the import. Only the ending is
+        // looked at, which is ASCII.
+        ZipInputStream zip = Build.VERSION.SDK_INT >= 24 ? new ZipInputStream(picked, StandardCharsets.ISO_8859_1) : new AsciiNames(picked);
         for (ZipEntry entry; (entry = zip.getNextEntry()) != null; )
         {
             String kind = kind(entry.getName().substring(entry.getName().lastIndexOf('/') + 1));
@@ -81,6 +88,46 @@ final class ImageSource implements AutoCloseable
 
     @Override
     public void close() throws IOException { data.close(); }
+
+    /** For Android 6, where nobody asks for the names' charset: what is not ASCII in a name becomes "_" on its way to the reader. */
+    private static final class AsciiNames extends ZipInputStream
+    {
+        /** How many bytes of an entry's header are read by now. The name's length is at 26 and 27, the name itself comes at 30. */
+        private int at;
+
+        AsciiNames(InputStream file)
+        {
+            super(file);
+            in = new PushbackInputStream(file, buf.length)      // as the reader's own, which has read nothing yet
+            {
+                private int length;
+
+                @Override public int read(byte[] to, int offset, int count) throws IOException
+                {
+                    int got = super.read(to, offset, count);
+                    if (got < 0 && at >= 30 + length)
+                        throw new ZipException("cut off");       // the reader itself would ask for the rest of the entry for ever
+                    for (int i = offset; i < offset + got && at < 30 + length; i++, at++)
+                    {
+                        if (at == 26)
+                            length = to[i] & 0xFF;
+                        else if (at == 27)
+                            length |= (to[i] & 0xFF) << 8;
+                        else if (at >= 30 && to[i] < 0)
+                            to[i] = '_';
+                    }
+                    return got;
+                }
+            };
+        }
+
+        @Override public ZipEntry getNextEntry() throws IOException
+        {
+            closeEntry();           // reads the rest of the one before
+            at = 0;
+            return super.getNextEntry();
+        }
+    }
 
     private static final class Counted extends FilterInputStream
     {

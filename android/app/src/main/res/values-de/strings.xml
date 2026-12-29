@@ -8,6 +8,7 @@
     <string name="language_label">Sprache</string>
     <string name="help">Hilfe</string>
     <string name="advanced">Erweitert</string>
+    <string name="back">Zurück</string>
 
     <string name="images_title">Disc-Images</string>
     <string name="image_none">Zum Spielen brauchst du ein Disc-Image von Need for Speed III für die PS1: die US-Version (SLUS-00620), die europäische (SLES-01154) oder die japanische (SLPS-01593).</string>
@@ -90,6 +91,7 @@
 
     <string name="display_note">Änderungen gelten ab dem nächsten Spielstart.</string>
     <string name="resolution">Auflösung</string>
+    <string name="resolution_auto">Passend zu deinem Display und Gerät gewählt. Je höher, desto schärfer, aber dafür braucht es ein schnelleres Gerät.</string>
     <string name="resolution_ps1">Wie auf der PS1.</string>
     <string name="resolution_times">PS1-Auflösung × %1$d. Je höher, desto schärfer, aber dafür braucht es ein schnelleres Gerät.</string>
     <string name="steady">Kein Polygonzittern</string>
@@ -127,7 +129,7 @@
     <string name="rate_60_note">Doppelt so flüssig wie auf der PS1. Das Spieltempo bleibt gleich.</string>
     <string name="rate_120_note">Noch flüssiger, aber das Gerät wird wärmer und der Akku ist schneller leer.</string>
     <string name="rate_120_screen">Dein Display schafft nur %1$d Hz, deshalb laufen Rennen mit %2$d FPS.</string>
-    <string name="rate_max_note">So viel, wie dein Display zeigen kann, bis zu %1$d FPS. Kommt das Gerät nicht mit, läuft das Spiel langsamer, aber gleichmäßig weiter.</string>
+    <string name="rate_max_note">So viel, wie dein Display zeigen kann, bis zu %1$d FPS. Kommt das Gerät nicht mit, wird die Bildrate niedriger, bleibt aber gleichmäßig.</string>
     <string name="renderer">Grafik</string>
     <string name="renderer_2_note">Schneller und läuft auf jedem Gerät. Startet es nicht, wechselt das Spiel zu OpenGL ES 3.</string>
     <string name="renderer_3_note">Genauer, aber langsamer. Probiere es aus, wenn mit OpenGL ES 2 etwas komisch aussieht.</string>
@@ -190,6 +192,7 @@
     <string name="update_none">Du hast die neueste Version.</string>
     <string name="skip_hidden">Verdecktes nicht zeichnen</string>
     <string name="skip_hidden_note">EXPERIMENTELL. Was hinter anderen Objekten liegt, wird nicht gezeichnet. Das Bild bleibt gleich, der Grafikchip hat weniger zu tun. Bei Bildfehlern schalte es aus. Gilt ab dem nächsten Spielstart.</string>
+    <string name="skip_hidden_steady">Mit „%1$s“ wird Verdecktes im Rennen nie gezeichnet. Dieser Schalter wirkt dann nur in den Menüs.</string>
     <string name="show_fps">FPS anzeigen</string>
     <string name="show_fps_note">Zeigt oben im Bild, wie viele Bilder pro Sekunde auf deinem Display ankommen. Gilt ab dem nächsten Spielstart.</string>
     <string name="debug">Debug-Modus</string>
@@ -222,7 +225,7 @@
     <string name="help_two">Ihr könnt im Splitscreen gegeneinander fahren. Wähle dafür im ersten Menü des Spiels zwei Spieler. Spieler 1 kann die Bildschirmtasten benutzen, Spieler 2 braucht ein Gamepad. Habt ihr nur eins, weise es unter <b>Steuerung</b> → <b>Gamepads</b> Spieler 2 zu.</string>
     <string name="help_controls"><b>Touch-Steuerung</b> – Bildschirmtasten ein- oder ausschalten, Größe und Deckkraft ändern und die Tasten dahin schieben, wo du sie haben willst. Rennen und Menüs haben jeweils ein eigenes Layout. Das geht auch direkt aus dem Pausenmenü.\n<b>Gamepads</b> – festlegen, wer mit welchem Gamepad spielt.</string>
     <string name="help_controls_tv"><b>Gamepads</b> – festlegen, wer mit welchem Gamepad spielt.\n\nDu kannst auch mit der TV-Fernbedienung spielen: Die Pfeiltasten sind das Steuerkreuz, die mittlere Taste ist ✕.</string>
-    <string name="help_display"><b>Auflösung</b> – höher ist schärfer, aber langsamer.\n<b>Seitenverhältnis</b> – das originale 4:3, Breitbild oder gestreckt.\n<b>Bildrate im Rennen</b> – 30, 60 oder 120 FPS. Das Spieltempo bleibt gleich.\n<b>Grafik</b> – OpenGL ES 2 ist schneller, OpenGL ES 3 genauer.\n<b>Keine Intro-Videos</b> – so bist du schneller im Menü.</string>
+    <string name="help_display"><b>Auflösung</b> – höher ist schärfer, aber langsamer.\n<b>Seitenverhältnis</b> – das originale 4:3, Breitbild oder gestreckt.\n<b>Bildrate im Rennen</b> – 30, 60 oder 120 FPS oder so viel, wie dein Display zeigen kann (Max). Das Spieltempo bleibt gleich.\n<b>Grafik</b> – OpenGL ES 2 ist schneller, OpenGL ES 3 genauer.\n<b>Keine Intro-Videos</b> – so bist du schneller im Menü.</string>
     <string name="help_better_title">Bessere Grafik</string>
     <string name="help_better"><b>Kein Polygonzittern</b> – keine zitternden Modelle, keine verzogenen Texturen, keine ausgefransten Zäune und Bäume.\n<b>True Color</b> – weiche Farbverläufe ohne Streifen.\n<b>Texturfilterung</b> – keine groben Pixel aus der Nähe, in den Menüs und in den Videos.\n<b>Kantenglättung</b> – keine ausgefransten Kanten.\n<b>Glattes HUD</b> – saubere Konturen bei Tacho, Zeiten und Karte.\n<b>Weiche Schatten und Lichter</b> – keine harten Kanten an Schatten und Lichtschein.\n<b>Dunst in der Ferne</b> – Straße und Hügel verschwimmen sanft in der Ferne.\n<b>CRT-Filter</b> – Bildzeilen und Farbsäume wie auf einem alten Fernseher.\n<b>Maximale Details</b> – entfernte Autos und Landschaften sehen so gut aus wie nahe.\n<b>Sichtweite</b> – die Strecke zwei- oder viermal so weit sehen.\n\n<b>Aussehen wie auf der PS1</b> schaltet das alles aus.</string>
     <string name="help_data"><b>Disc-Images</b> – Images hinzufügen, auswählen, umbenennen oder löschen.\n<b>Spielstände</b> – Spielstände aus einem Emulator importieren oder deine eigenen sichern.\n<b>Logs</b> – an den Entwickler schicken, wenn etwas nicht klappt.\n\nWenn du die App deinstallierst, werden auch deine Images und Spielstände gelöscht. Sichere vorher deine Spielstände.</string>

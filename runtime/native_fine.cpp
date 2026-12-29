@@ -486,7 +486,7 @@ void fast_picture(Ctx &c)
     }
     scene = Scene{};
     scene.step = last_step;
-    scene.steps_a_second = 64 * speed();
+    scene.steps_a_second = 64 * speed() * (ev_fixed() ? 1 : ev_speed());     // the menus have fitted the beat to the screen, and it stays so in the race
     scene.turned = (beat & 1) || since > 2;
     scene.stands = LW(REPLAY) == 2 && LW(REPLAY_STOPPED);
     scene.anew = !kept || since < 0 || last_step < drawn_step;

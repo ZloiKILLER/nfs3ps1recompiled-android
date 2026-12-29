@@ -182,7 +182,7 @@ public:
     // more and more seldom if that makes pictures late.
     void waited(double ns)
     {
-        held += ns > R * 0.15;
+        held += ns > R * 0.15, roomless = ns;
         if (++heard_of < WINDOW)
             return;
         calm = held > WINDOW / 2 ? calm + 1 : 0;
@@ -218,7 +218,17 @@ public:
         }
         for (; (double)number < at + lead - std::fmin(1, lead / 2); went += went != 0)
             number += every;
+        // A turn is left out though the last picture took no longer than it may, but for the wait for room, and they do not come late: the screen's queue
+        // has room for fewer pictures than the lead asks for. With such a lead there would be a picture at every second refresh for good (Keeping).
+        // Where Android does not say when they came, nothing would tell that the shorter lead is too short.
+        crowded += went > 1 && roomless > R * 0.15 && (double)now - begun - roomless < every * R * 0.9;
+        if (++turns == WINDOW) {
+            if (known && crowded > WINDOW / 20 && late <= WINDOW / 40 && lead > SHORTEST)
+                lead = std::fmax(lead - 0.5, SHORTEST), first = std::fmin(first, lead), longest = std::fmax(longest - 0.5, lead);
+            turns = crowded = 0;
+        }
         const double wait = std::fmax((double)number - lead - at, 0), till = ((double)number - at) * R;
+        begun = (double)now + wait * R, roomless = 0;
         return {(double)now + till, known ? now + (int64_t)(till - 0.5 * R) : 0, now + (int64_t)(wait * R), went};
     }
     void restart() { *this = Rhythm(); }
@@ -228,7 +238,8 @@ private:
     static constexpr double AHEAD = 25e6, SHORTEST = 1.5;       // from the beginning of the drawing to the screen: ns, and refreshes
     static constexpr int LEAST_PATIENCE = 3, MOST_PATIENCE = 96, PROVED = 20;     // times WINDOW pictures
     double lead = 3, first = 3, longest = 5;
-    int seen = 0, late = 0, given = 0, blocked = 0;
+    double begun = 0, roomless = 0;             // of the last picture: when its drawing began, and how long that had to wait for room
+    int seen = 0, late = 0, given = 0, blocked = 0, turns = 0, crowded = 0;
     int heard_of = 0, held = 0, calm = 0, since = 0, patience = LEAST_PATIENCE;
     bool tried = false;                         // the lead has just been taken back
     int64_t number = 0;
