@@ -12,16 +12,18 @@ android {
         applicationId = "dev.nfs3ps1.port"
         minSdk = 23
         targetSdk = 36
-        versionCode = 7
-        versionName = "0.07"
+        versionCode = 8
+        versionName = "0.08"
         ndk {
             abiFilters 'arm64-v8a', 'armeabi-v7a'
         }
         externalNativeBuild {
             cmake {
                 arguments "-DANDROID_STL=c++_shared", "-DSDL_ASSERTIONS=release", "-DSDL_TEST_LIBRARY=OFF"
-                // libmain.so and what it needs, and the launcher's libimage.so; the root CMakeLists.txt has targets for the computer too.
-                targets "main", "main_europe", "main_japan", "image"
+                // libmain.so and what it needs, and the launcher's libimage.so; the root CMakeLists.txt has targets for the computer too. Of the other
+                // editions those that python build.py gen has made: the root CMakeLists.txt has no targets for the rest.
+                def others = ["europe", "japan"].findAll { !fileTree("$rootDir/../work/gen_$it") { include "*.cpp" }.empty }
+                targets(*["main", *others.collect { "main_$it".toString() }, "image"])
                 abiFilters 'arm64-v8a', 'armeabi-v7a'
             }
         }

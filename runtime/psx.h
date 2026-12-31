@@ -58,8 +58,15 @@ void psx_call(Ctx &c, u32 addr);        // a function of the game, or a table of
 extern std::atomic<int> g_due;
 inline bool psx_due() { return __builtin_expect(g_due.load(std::memory_order_relaxed), 0); }
 void psx_poll(Ctx &c);
-u32 psx_io_read(u32 addr, int size);    // everything that is neither RAM nor scratchpad
-void psx_io_write(u32 addr, u32 value, int size);
+// Nearly every load and store of the game may end in one of these two, and next to none does. So they are set apart from the code around, and what is in
+// registers stays there over the call: else each of the game's functions would have to put it elsewhere for the case. That is a quarter of its code.
+#if defined(__clang__) && (defined(__aarch64__) || defined(__x86_64__)) && !defined(_WIN32)
+#define PSX_RARE __attribute__((cold, preserve_most))
+#else
+#define PSX_RARE __attribute__((cold))
+#endif
+PSX_RARE u32 psx_io_read(u32 addr, int size);       // everything that is neither RAM nor scratchpad
+PSX_RARE void psx_io_write(u32 addr, u32 value, int size);
 void psx_bios(Ctx &c, u32 table);       // the function's number is in t1
 void psx_syscall(Ctx &c, u32 pc);
 [[noreturn]] void psx_break(Ctx &c, u32 pc);

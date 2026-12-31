@@ -87,9 +87,9 @@ final class GamePreferences
         SharedPreferences preferences = get(context);
         File folder = context.getExternalFilesDir(null);
         String[] files = folder == null ? null : folder.list();
-        if (files == null || !preferences.getAll().isEmpty())
+        if (!preferences.getAll().isEmpty())
             return;
-        boolean fresh = files.length == 0;
+        boolean fresh = files != null && files.length == 0;
         try
         {
             PackageInfo info = context.getPackageManager().getPackageInfo(context.getPackageName(), 0);
@@ -99,6 +99,8 @@ final class GamePreferences
         {
             // this app is always there
         }
+        if (files == null && !fresh)
+            return;                 // the folder is not to be had now, and what the player had cannot be told
         preferences.edit().putInt(SCALE, fresh ? SCALE_AUTO : 1).putBoolean(STEADY, fresh).commit();
     }
 

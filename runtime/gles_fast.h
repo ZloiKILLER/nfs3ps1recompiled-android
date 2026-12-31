@@ -63,6 +63,7 @@ template <class T> struct Row {
     ~Row() { free(at); }
     size_t size() const { return count; }
     void clear() { count = 0; }
+    void swap(Row &other) { std::swap(at, other.at), std::swap(count, other.count), std::swap(room, other.room); }
     T *more(size_t n)
     {
         if (count + n > room) {
@@ -149,6 +150,11 @@ struct Depth {
     Storage storage = nullptr;          // for several samples a pixel
     Discard discard = nullptr;          // the depths are of no use after the draws: then a chip with tiles never writes them to memory
     bool fine = false;                  // 24 bits; else 16
+    // An Adreno has coarse depths, a value for each block of pixels, and leaves out what lies behind them before anything is done for its pixels (LRZ).
+    // A draw that writes depth with the colours masked off makes it give them up till the next clear. So there what only gives its depth writes a
+    // colour, too: each such pixel is painted after that by the very thing whose depth it has. Other chips are quicker without, and so are the Adrenos
+    // before the 500s, which have no such depths.
+    bool paints = false;
     static constexpr int MOST = 32000;  // numbers: 16 bits, two steps for each
     // As gl_Position.z / w: for the solid one with this number, or for the others that come after it. Those are one step nearer, never at the same
     // depth and never at the near plane: there the chip's rounding would decide.
@@ -190,6 +196,8 @@ struct Depth {
             d.storage = reinterpret_cast<Storage>(eglGetProcAddress(several.img ? "glRenderbufferStorageMultisampleIMG" : "glRenderbufferStorageMultisampleEXT"));
         d.on = !several.attach || d.storage;
         d.fine = (version && strstr(version, "OpenGL ES 3")) || (all && strstr(all, "GL_OES_depth24"));
+        const char *const adreno = chip ? strstr(chip, "Adreno") : nullptr, *const series = adreno ? strpbrk(adreno, "0123456789") : nullptr;
+        d.paints = adreno && !(series && *series < '5');
         return d;
     }
 
@@ -300,22 +308,24 @@ struct Depth {
     // And before the others
     static void others() { glDepthMask(GL_FALSE); }
 
-    // True depth: first what is nearest, without colours and a little farther than it is (BACK_GLSL); then all of it.
-    static void begin_nearest(bool again)
+    // True depth: first what is nearest, a little farther than it is (BACK_GLSL); then all of it. again: another view has been here, see Share
+    void begin_nearest(bool again) const
     {
         glDepthMask(GL_TRUE);
-        if (again) {                    // another view has been here
+        if (again) {
             glDisable(GL_SCISSOR_TEST);
             gles_clears(GL_DEPTH_BUFFER_BIT);
             glEnable(GL_SCISSOR_TEST);
         }
         glDepthFunc(GL_GEQUAL);
-        glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
+        if (!paints)
+            glColorMask(GL_FALSE, GL_FALSE, GL_FALSE, GL_FALSE);
     }
-    static void end_nearest()
+    void end_nearest() const
     {
         glDepthMask(GL_FALSE);
-        glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
+        if (!paints)
+            glColorMask(GL_TRUE, GL_TRUE, GL_TRUE, GL_TRUE);
     }
 };
 
@@ -362,6 +372,28 @@ struct FastGles : GlesBackend {
     Cells drawn;                        // here something was drawn that vram has not
     uint32_t version[VRAM_H] = {};      // of a line of vram
     uint32_t news = 1;                  // goes up when vram has something new, or `drawn` has
+    uint32_t block_news[32] = {};       // and what it was then, for each block of 64 x 256: a texture on other ones is as it was
+    // The blocks that an area lies in, as bits
+    static uint32_t blocks_of(const Box &b)
+    {
+        if (b.empty())
+            return 0;
+        const uint32_t row = (2u << ((b.x1 - 1) >> 6)) - (1u << (b.x0 >> 6));
+        return (b.y0 < 256 ? row : 0) | (b.y1 > 256 ? row << 16 : 0);
+    }
+    void now_new(const Box &b)
+    {
+        news++;
+        for (uint32_t left = blocks_of(b); left; left &= left - 1)
+            block_news[__builtin_ctz(left)] = news;
+    }
+    bool is_new(uint32_t blocks, uint32_t since) const
+    {
+        for (uint32_t left = blocks; left; left &= left - 1)
+            if (int32_t(block_news[__builtin_ctz(left)] - since) > 0)
+                return true;
+        return false;
+    }
     uint32_t moves = 1;                 // goes up when a ready texture gets another place
     float step = 8.0f / 255;            // of 31, in the picture
 
@@ -472,6 +504,93 @@ struct FastGles : GlesBackend {
     // Of what has no true depth
     float depth_without(bool sky, bool solid) const { return !in_view() ? Depth::at(number, solid) : sky ? Depth::SKY : Depth::FLAT; }
 
+    // What a view may use of the depths there are. A clear in the middle of a pass costs a chip with tiles its coarse depths, and some the whole pass. So a
+    // view that lies over another one, as the mirror's does, has a share of its own, nearer than all of that one's; those beside one another, as two
+    // players', have all. The first gets the most: it goes much farther than the mirror's. clear: there are too few bits for that, part of a view has
+    // been drawn before this submit() or will be after it, or what is there is not of a view.
+    struct Share {
+        float from = 0, to = 1;
+        bool clear = false;
+        int level = 0;
+    };
+    std::vector<Share> shares;          // of each of `layers`
+    static constexpr int MOST_SHARES = 1;       // after the first
+    static constexpr float FIRST_SHARE = 0.75f;
+    static bool meet(const Layer &a, const Layer &b)
+    {
+        return !a.real || !b.real || (a.clip.y0 < b.clip.y1 && b.clip.y0 < a.clip.y1 &&
+                                      (a.width != b.width || a.still != b.still || (a.clip.x0 < b.clip.x1 && b.clip.x0 < a.clip.x1)));
+    }
+    void share_out()
+    {
+        shares.assign(layers.size(), Share());
+        int most = 0;
+        size_t since = 0;               // the last clear
+        const bool parts_of = hidden.fine && !halfway && !layers[0].resumes;
+        for (int turn = parts_of ? 0 : 1; turn < 2; turn++) {
+            most = 0, since = 0;
+            for (size_t k = 0; k < layers.size(); k++) {
+                Share &s = shares[k] = Share();
+                if (layers[k].goes_on) {
+                    s = shares[k - 1], s.clear = false;
+                    continue;
+                }
+                if (k + 1 < layers.size() && !layers[k + 1].goes_on && layers[k + 1].solids == layers[k].solids && layers[k + 1].rest == layers[k].rest)
+                    continue;           // nothing came
+                bool anew = false;
+                for (size_t i = since; i < k; i++)      // one without true depth has written some only if it has solid ones
+                    if (!layers[i].goes_on && (layers[i].real || layers[i + 1].solids > layers[i].solids) && layers[k].real && meet(layers[i], layers[k]))
+                        s.level = std::max(s.level, shares[i].level + 1), anew = anew || !layers[i].real;
+                if (anew || (turn && s.level))
+                    s.level = 0, s.clear = true, since = k;
+                most = std::max(most, s.level);
+            }
+            if (most <= MOST_SHARES)
+                break;
+        }
+        const float each = (1 - FIRST_SHARE) / float(std::max(most, 1));
+        for (Share &s : shares)
+            if (most)
+                s.from = s.level ? FIRST_SHARE + each * float(s.level - 1) : 0, s.to = s.level == most ? 1 : FIRST_SHARE + each * float(s.level);
+    }
+
+    // For those that only give their depth the order is of no account. So the ones for one program go together, and of these the kept corners and the loose
+    // ones: that makes a few draws of what were dozens. key(state): which program; loose(number): of a corner
+    template <class P, class Key, class Loose> void gather(P &fronts, P &gathered, Key key, Loose loose)
+    {
+        if (fronts.batches.size() < 2)
+            return;
+        gathered.clear();
+        size_t k = 0;
+        while (k < layers.size()) {
+            size_t whole = k + 1;
+            while (whole < layers.size() && layers[whole].goes_on)
+                whole++;
+            const size_t begin = layers[k].fronts, end = whole == layers.size() ? fronts.batches.size() : layers[whole].fronts, now = gathered.batches.size();
+            for (size_t i = begin; i < end; i++) {
+                bool had = false;
+                for (size_t j = begin; j < i && !had; j++)
+                    had = key(fronts.batches[j].state) == key(fronts.batches[i].state);
+                if (had)
+                    continue;
+                gathered.batches.push_back({fronts.batches[i].state, gathered.order.size(), 0});
+                for (int which = 0; which < 2; which++)
+                    for (size_t j = i; j < end; j++)
+                        if (key(fronts.batches[j].state) == key(fronts.batches[i].state)) {
+                            const uint32_t *from = fronts.order.at + fronts.batches[j].first;
+                            for (size_t n = 0; n < fronts.batches[j].count; n += 3)
+                                if (loose(from[n]) == bool(which))
+                                    memcpy(gathered.order.more(3), from + n, 3 * sizeof *from);
+                        }
+                gathered.batches.back().count = gathered.order.size() - gathered.batches.back().first;
+            }
+            for (size_t i = k; i < whole; i++)
+                layers[i].fronts = now;
+            k = whole;
+        }
+        gathered.order.swap(fronts.order), gathered.batches.swap(fronts.batches);
+    }
+
     // Draws all that waits from the buffer that order_of() has made the numbers for:
     //   to(state)                  binds the target
     //   use(state)                 the state and the program for a batch, false if nothing of it is seen
@@ -491,8 +610,11 @@ struct FastGles : GlesBackend {
         const size_t after = solids.order.size(), last = after + rest.order.size(), backwards = turned(solids);
         if (layers.empty())
             layers.push_back(Layer());
+        share_out();
+        float share_from = 0, share_to = 1;
         for (size_t k = 0; k < layers.size(); k++) {
             const Layer &l = layers[k];
+            const Share &share = shares[k];
             const bool ends = k + 1 == layers.size();
             const size_t solids_end = ends ? solids.batches.size() : layers[k + 1].solids, rest_end = ends ? rest.batches.size() : layers[k + 1].rest;
             size_t whole = k + 1;               // the end of its view
@@ -504,6 +626,8 @@ struct FastGles : GlesBackend {
             // All that waits is for one target if that has depths; see `elsewhere` in the backends.
             const auto &state = l.solids < covers_end ? solids.batches[l.solids].state : rest.batches[l.rest].state;
             to(state);
+            if (share.from != share_from || share.to != share_to)
+                share_from = share.from, share_to = share.to, glDepthRangef(share_from, share_to);
             if (!l.real) {
                 for (size_t i = solids_end; i-- > l.solids;)
                     if (use(solids.batches[i].state))
@@ -512,12 +636,12 @@ struct FastGles : GlesBackend {
                     Depth::others();
             } else {
                 if (!l.goes_on) {
-                    Depth::begin_nearest(k > 0);
+                    hidden.begin_nearest(share.clear);
                     if (l.solids < covers_end && cover(state))
                         draw(solids.batches[l.solids].first, solids.batches[covers_end - 1].first + solids.batches[covers_end - 1].count - solids.batches[l.solids].first);
                     for (size_t i = l.fronts; i < fronts_end; i++)
                         front(fronts.batches[i], last + fronts.batches[i].first);
-                    Depth::end_nearest();
+                    hidden.end_nearest();
                 }
                 for (size_t i = l.solids; i < solids_end; i++)
                     if (use(solids.batches[i].state))
@@ -526,13 +650,15 @@ struct FastGles : GlesBackend {
             for (size_t i = l.rest; i < rest_end; i++)
                 others(rest.batches[i], after + rest.batches[i].first);
         }
+        if (share_from != 0 || share_to != 1)
+            glDepthRangef(0, 1);
         layers.clear();
     }
 
     // vram has something new there.
     void written(const Box &b)
     {
-        news++;
+        now_new(b);
         for (int y = b.y0; y < b.y1; y++)
             version[y]++;
     }
@@ -545,7 +671,8 @@ struct FastGles : GlesBackend {
             first |= all & ~drawn.line[y];
             drawn.line[y] |= all;
         }
-        news += first != 0;
+        if (first)
+            now_new(b);
     }
 
     // ---- targets of their own -----------------------------------------------------
@@ -783,6 +910,7 @@ struct FastGles : GlesBackend {
         uint64_t key = 0;               // never 0 for a used one
         uint64_t of = 0;                // what is there, as a number
         uint32_t news = 0, versions = 0;        // when it was last looked at, and the sum of `version` of its lines then
+        uint32_t blocks = 0;            // where it lies, and its CLUT
         int u0 = 0, v0 = 0, u1 = -1, v1 = -1;   // inclusive, before the window
         int x = 0, y = 0;               // the place of u0 v0
         bool partly = false;            // vram has not the newest of all of it: whoever wants a part has to ask for that first
@@ -946,8 +1074,10 @@ struct FastGles : GlesBackend {
         const auto has = [&](const Ready &r) { return r.key == key && r.u0 <= t.u0 && r.v0 <= t.v0 && r.u1 >= t.u1 && r.v1 >= t.v1; };
         if (ready[ready_last].key != key)
             ready_last = ready_place(key);
-        if (has(ready[ready_last]) && ready[ready_last].news == news && !ready[ready_last].partly)
-            return &ready[ready_last];
+        if (Ready &r = ready[ready_last]; has(r) && !r.partly && (r.news == news || !is_new(r.blocks, r.news))) {
+            r.news = news;
+            return &r;
+        }
 
         Ready r = ready[ready_last];
         const bool grows = !has(r);
@@ -968,14 +1098,18 @@ struct FastGles : GlesBackend {
             return nullptr;
         r.versions = colours ? version[clut_y] : 0;
         r.partly = false;
+        r.blocks = 0;
+        if (colours)
+            wrapped(s.clut_x, clut_y, colours, 1, [&](int px, int py, int pw, int ph, int, int) { r.blocks |= blocks_of({px, py, px + pw, py + ph}); });
         places_of(s, u, v, r.u0, r.v0, r.u1, r.v1, [&](const Box &b) {
             r.partly = r.partly || drawn.any(b);
+            r.blocks |= blocks_of(b);
             for (int y = b.y0; y < b.y1; y++)
                 r.versions += version[y];
         });
         r.news = news;
         if (!grows && r.versions == ready[ready_last].versions) {
-            ready[ready_last].news = news, ready[ready_last].partly = r.partly;
+            ready[ready_last].news = news, ready[ready_last].partly = r.partly, ready[ready_last].blocks = r.blocks;
             return &ready[ready_last];
         }
 
@@ -1046,11 +1180,23 @@ struct FastGles : GlesBackend {
     // textures come picture after picture. vram has to have them; if it has not, the answer is no.
     struct Answer {
         uint64_t key = 0;
-        uint32_t part = 0, news = 0, versions = 0;
+        uint32_t part = 0, news = 0, versions = 0, blocks = 0;
         bool all = false, none15 = false;
     };
-    bool all_drawn(const GpuStyle &s, const GpuTexels &t) { return answer(s, t).all; }
-    bool without15(const GpuStyle &s, const GpuTexels &t) { return answer(s, t).none15; }       // nothing is seen through it, whatever its command says
+    // By what the finds are found: the texture with its CLUT and window, the part of it, and a number of both
+    struct Piece {
+        uint64_t key, number;
+        uint32_t part;
+        Piece(const GpuStyle &s, const GpuTexels &t) : Piece(look_key(s), t.u0, t.v0, t.u1, t.v1) {}
+        Piece(uint64_t k, int u0, int v0, int u1, int v1) : key(k), part(uint32_t(u0) | uint32_t(v0) << 8 | uint32_t(u1) << 16 | uint32_t(v1) << 24)
+        {
+            number = (key ^ key >> 31) * 0x9E3779B97F4A7C15ull ^ uint64_t(part) * 0xD6E8FEB86659FD93ull;
+        }
+    };
+    bool all_drawn(const GpuStyle &s, const GpuTexels &t) { return answer(s, t, Piece(s, t)).all; }
+    bool all_drawn(const GpuStyle &s, const GpuTexels &t, const Piece &k) { return answer(s, t, k).all; }
+    bool without15(const GpuStyle &s, const GpuTexels &t) { return answer(s, t, Piece(s, t)).none15; }       // nothing is seen through it, whatever its command says
+    bool without15(const GpuStyle &s, const GpuTexels &t, const Piece &k) { return answer(s, t, k).none15; }
     static constexpr size_t ANSWERS = 4096;
     std::vector<Answer> answers = std::vector<Answer>(ANSWERS);
     static uint64_t look_key(const GpuStyle &s)         // never 0
@@ -1059,29 +1205,35 @@ struct FastGles : GlesBackend {
                uint64_t(s.depth) << 20 | uint64_t(s.page_x / 64) << 22 | uint64_t(s.page_y / 256) << 26 |
                (s.depth == 2 ? 0 : uint64_t(s.clut_x / 16) << 27 | uint64_t(s.clut_y) << 33);
     }
-    Answer answer(const GpuStyle &s, const GpuTexels &t)
+    const Answer &answer(const GpuStyle &s, const GpuTexels &t, const Piece &k)
     {
-        if (t.u1 > 255 || t.v1 > 255 || t.u0 < 0 || t.v0 < 0 || s.depth == 2)
-            return Answer();
-        const uint64_t key = look_key(s);
-        const uint32_t part = uint32_t(t.u0) | uint32_t(t.v0) << 8 | uint32_t(t.u1) << 16 | uint32_t(t.v1) << 24;
-        Answer &a = answers[size_t(((key ^ key >> 31) * 0x9E3779B97F4A7C15ull ^ uint64_t(part) * 0xD6E8FEB86659FD93ull) >> 52) & (ANSWERS - 1)];
+        static const Answer NO;
+        if (((t.u0 | t.v0 | t.u1 | t.v1) & ~255) || s.depth == 2)
+            return NO;
+        const uint64_t key = k.key;
+        const uint32_t part = k.part;
+        Answer &a = answers[size_t(k.number >> 52) & (ANSWERS - 1)];
         const bool mine = a.key == key && a.part == part;
-        if (mine && a.news == news)
+        if (mine && (a.news == news || !is_new(a.blocks, a.news))) {
+            a.news = news;
             return a;
+        }
         const Axis u(s.window_mask_x, s.window_x), v(s.window_mask_y, s.window_y);
         const int colours = s.depth ? 256 : 16, clut_y = s.clut_y & (VRAM_H - 1);
-        uint32_t versions = version[clut_y];
+        uint32_t versions = version[clut_y], blocks = 0;
         bool here = true;
         const auto look = [&](const Box &b) {
             here = here && !drawn.any(b);
+            blocks |= blocks_of(b);
             for (int y = b.y0; y < b.y1; y++)
                 versions += version[y];
         };
         places_of(s, u, v, t.u0, t.v0, t.u1, t.v1, look);
-        wrapped(s.clut_x, clut_y, colours, 1, [&](int px, int py, int pw, int ph, int, int) { here = here && !drawn.any({px, py, px + pw, py + ph}); });
+        wrapped(s.clut_x, clut_y, colours, 1, [&](int px, int py, int pw, int ph, int, int) {
+            here = here && !drawn.any({px, py, px + pw, py + ph}), blocks |= blocks_of({px, py, px + pw, py + ph});
+        });
         if (!here)
-            return Answer();
+            return NO;
         if (!mine || a.versions != versions) {
             uint8_t kinds[256], some = 0, seen = 0;     // 1: not drawn, 2: with bit 15; what the CLUT has, and what of it was seen
             for (int i = 0; i < colours; i++) {
@@ -1095,7 +1247,7 @@ struct FastGles : GlesBackend {
                     seen |= kinds[s.depth ? line[(s.page_x + x / 2) & (VRAM_W - 1)] >> (x % 2 * 8) & 255 : line[(s.page_x + x / 4) & (VRAM_W - 1)] >> (x % 4 * 4) & 15];
                 }
             }
-            a = {key, part, news, versions, !(seen & 1), !(seen & 2)};
+            a = {key, part, news, versions, blocks, !(seen & 1), !(seen & 2)};
         }
         a.news = news;
         return a;

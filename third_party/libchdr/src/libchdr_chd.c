@@ -3293,6 +3293,15 @@ static chd_error hunk_read_into_memory(chd_file *chd, uint32_t hunknum, uint8_t 
 				/* only an earlier hunk: a crafted map would recurse forever */
 				if (entry->offset >= hunknum)
 					return CHDERR_DECOMPRESSION_ERROR;
+#if !LOWRAM_TARGET
+				/* nor by one call for each step of a long chain: the stack ends before a map does */
+				while ((chd->map[entry->offset].flags & MAP_ENTRY_FLAG_TYPE_MASK) == V34_MAP_ENTRY_TYPE_SELF_HUNK)
+				{
+					if (chd->map[entry->offset].offset >= entry->offset)
+						return CHDERR_DECOMPRESSION_ERROR;
+					entry = &chd->map[entry->offset];
+				}
+#endif
 				return hunk_read_into_memory(chd, entry->offset, dest);
 
 			/* parent-referenced data */
@@ -3436,6 +3445,15 @@ static chd_error hunk_read_into_memory(chd_file *chd, uint32_t hunknum, uint8_t 
 				/* only an earlier hunk: a crafted map would recurse forever */
 				if (target >= hunknum)
 					return CHDERR_DECOMPRESSION_ERROR;
+#if !LOWRAM_TARGET
+				/* nor by one call for each step of a long chain: the stack ends before a map does */
+				while ((rawmap = &chd->header.rawmap[(size_t)chd->header.mapentrybytes * target])[0] == COMPRESSION_SELF)
+				{
+					if (get_bigendian_uint48(&rawmap[4]) >= target)
+						return CHDERR_DECOMPRESSION_ERROR;
+					target = (uint32_t)get_bigendian_uint48(&rawmap[4]);
+				}
+#endif
 
 				/* the whole point of the cache: a self-reference otherwise
 				 * costs a backward seek plus a full re-decode of a hunk that

@@ -543,6 +543,19 @@ inline Box clip_of(const GpuStyle &s)
     return Box{s.clip_x0, s.clip_y0, s.clip_x1 + 1, s.clip_y1 + 1}.cut({0, 0, VRAM_W, VRAM_H});
 }
 
+// All that decides how a primitive goes into the piles but for the target, in a few numbers: this is asked for every polygon. look: the backend's own part
+struct WayKey {
+    uint64_t what, clip;
+    float width, still;
+    WayKey(const GpuStyle &s, Kind kind, unsigned look, uint32_t haze, bool solid, const Box &c, float width, float still)
+        : what(uint64_t(haze) << 32 | look << 16 | unsigned(kind) << 8 | unsigned(solid) << 7 | unsigned(s.sky) << 6 | unsigned(s.page_y < 256) << 5 |
+               (s.semi ? 1u << 4 | unsigned(s.textured) << 3 | unsigned(s.glow) << 2 | (s.blend & 3u) : 0u)),
+          clip(uint64_t(uint16_t(c.x0)) << 48 | uint64_t(uint16_t(c.y0)) << 32 | uint64_t(uint16_t(c.x1)) << 16 | uint16_t(c.y1)), width(width), still(still)
+    {
+    }
+    bool operator==(const WayKey &o) const { return what == o.what && clip == o.clip && width == o.width && still == o.still; }
+};
+
 // A rectangle of VRAM that may run over the edges, as up to four that do not: f(x, y, w, h, offset x, offset y).
 template <class F> void wrapped(int x, int y, int w, int h, F f)
 {
